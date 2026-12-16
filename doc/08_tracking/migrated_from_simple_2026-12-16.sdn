@@ -1,0 +1,17 @@
+# Tracking DB Migration Manifest (simple-ide)
+
+migration_metadata |key, value|
+    destination_repo, https://github.com/ormastes/simple-ide
+    donor_repo, https://github.com/ormastes/simple
+    donor_branch, release/1.0.0
+    donor_sha, a7f8889c39a5d5fd9b37a76ab9a1410e2cac4211
+    migrated_at, 2026-12-16
+    migrated_bugs, 2
+    migrated_todos, 1
+
+migrated_bugs |bug_id, status, severity, source_shard|
+    cli_closure_required_field_init_omitted_2026-12-12, verification_pending, P1, doc/08_tracking/bug/db/cli_closure_required_field_init_omitted_2026-12-12.sdn
+    office_native_sheets_render_segv_2026-12-03, open, P2, doc/08_tracking/bug/db/office_native_sheets_render_segv_2026-12-03.sdn
+
+migrated_todos |todo_id, status, priority, linked_bug_id|
+    1365, open, P2, office_native_sheets_render_segv_2026-12-03

@@ -1,0 +1,23 @@
+# Migrated TODO database subset from ormastes/simple (release/1.0.0 @ a7f8889c39a5d5fd9b37a76ab9a1410e2cac4211)
+# Date: 2026-12-16
+
+todos |id, keyword, area, priority, description, file, line, issue, blocked, status, valid|
+    1365, TODO, office, P2, "Isolate the crashing Sheets call in _office_render_state between _office_demo_sheet_session and body drawing. Verify the native host renders the sheet and exits normally instead of status 139.", doc/08_tracking/bug/db/office_native_sheets_render_segv_2026-12-03.sdn, 5, office_native_sheets_render_segv_2026-12-03, , open, true
+
+todo_work_claims |todo_id, state, session_id, claimed_at, heartbeat_at, prev_status, note|
+
+todo_classification |todo_id, applicability, component_id, work_kind, confidence, root_owner_ref, review_ref, assessed_at, assessed_by|
+    1365, common, apps.office, implementation, reviewed, src/app/office/gui_native_host.spl, doc/08_tracking/bug/db/office_native_sheets_render_segv_2026-12-03.sdn; _office_render_state at gui_native_host.spl:174 crashes with status 139 rendering Sheets, 2026-12-15, plan11-wave2-triage
+
+todo_effort |todo_id, estimate_id, phase, metric, state, low_min, likely_min, high_min, confidence, unknown_reason, basis_ref, assessed_at, assessed_by|
+    1365, est_init_active, remaining, active, unknown, , , , unknown, untriaged, , 2026-12-14, codex-rel100
+
+todo_acceptance |todo_id, criterion_id, test_ref, route_ref, policy, requirement_ref|
+
+todo_acceptance_receipts |todo_id, criterion_id, receipt_id, result, executed_count, environment_id, execution_mode, backend, stage, source_sha, artifact_digest, evidence_ref, recorded_at|
+
+todo_disposition |todo_id, disposition, accepted_receipt_set, decision_ref, decided_at, decided_by|
+
+todo_scope_selectors |todo_id, group_id, dimension, value|
+
+todo_blockers |todo_id, blocker_id, kind, target_ref, resume_condition, recorded_at|
