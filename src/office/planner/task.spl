@@ -63,6 +63,13 @@ fn new_task(id: text, title: text) -> Task:
         column: "Todo"
     )
 
+fn task_count(tasks: [Task]) -> i32:
+    """Count tasks while preserving the planner UI's i32 counters."""
+    var count: i32 = 0
+    for t in tasks:
+        count = count + 1
+    return count
+
 # =========================================================================
 # Display Helpers
 # =========================================================================

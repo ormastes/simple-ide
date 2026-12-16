@@ -6,6 +6,7 @@ use common.ui.widget.{WidgetNode}
 use common.ui.builder.{column, row, panel, label, text_widget, with_flex, with_width}
 use app.office.planner.task.{Task, priority_icon}
 use app.office.planner.board.{Project}
+use common.office.number.{office_parse_non_negative_i32}
 
 # =========================================================================
 # Timeline Builder
@@ -154,24 +155,8 @@ fn _date_to_day_number(date: text) -> i32:
     val year_str = date.substring(0, 4)
     val month_str = date.substring(5, 7)
     val day_str = date.substring(8, 10)
-    val year = _parse_int(year_str)
-    val month = _parse_int(month_str)
-    val day = _parse_int(day_str)
+    val year = office_parse_non_negative_i32(year_str)
+    val month = office_parse_non_negative_i32(month_str)
+    val day = office_parse_non_negative_i32(day_str)
     # Approximate: 365.25 * year + 30.44 * month + day
     return year * 365 + month * 30 + day
-
-fn _parse_int(s: text) -> i32:
-    """Parse a non-negative integer from text. Returns 0 on failure."""
-    if s.len() == 0:
-        return 0
-    var result: i32 = 0
-    var i: i32 = 0
-    while i < s.len():
-        val c = s.char_at(i)
-        val code = c.char_code_at(0)
-        if code >= 48 and code <= 57:
-            result = result * 10 + (code - 48)
-        else:
-            return 0
-        i = i + 1
-    return result

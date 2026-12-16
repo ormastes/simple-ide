@@ -71,3 +71,11 @@ bin/simple build
 ## License
 
 MIT
+
+## Phase 1 Reconciliation & Verification (`2026-12-16`)
+
+- Reconciled `src/app/ide/` (22 files -> `src/ide/`) and `src/app/office/` (131 files -> `src/office/`) from `ormastes/simple` `release/1.0.0` at `e4b3a8fa0fbc2dae61c081ce1db44860a0d17571`.
+- Standalone SDK check (`rc-1.0.0-rc.74` `linux-aarch64`):
+  - `compile src/ide/capabilities.spl --format=smf` -> PASS (`exit 0`, `sha256: e751d81a3c99c58e5e97f52d5858470fcb485d85c7c8ffe5dcdbff715388bf1b`)
+  - `compile src/office/counter.spl --format=smf` -> PASS (`exit 0`, `sha256: 9a9b20f3711b342e2983f181e62406cd8a98e2a3c8eb04f089ada73b0f2d59e7`)
+  - Deliberate arity error -> `exit 1`

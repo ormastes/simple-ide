@@ -1,0 +1,15 @@
+baseline:
+  destination_repo: https://github.com/ormastes/simple-ide
+  destination_branch: main
+  donor_repo: https://github.com/ormastes/simple
+  donor_branch: release/1.0.0
+  donor_commit: e4b3a8fa0fbc2dae61c081ce1db44860a0d17571
+  donor_paths: "src/app/ide (22 files) + src/app/office (131 files)"
+  upstream_base_commit: bc7110fce667ab91eab3095e6b78bb013df034dd
+  tested_sdk: rc-1.0.0-rc.74
+  tested_target: linux-aarch64
+
+sdk_compile_proofs |label, source_path, exit_code, smf_sha256|
+  ide_leaf, src/ide/capabilities.spl, 0, e751d81a3c99c58e5e97f52d5858470fcb485d85c7c8ffe5dcdbff715388bf1b
+  office_leaf, src/office/counter.spl, 0, 9a9b20f3711b342e2983f181e62406cd8a98e2a3c8eb04f089ada73b0f2d59e7
+  deliberate_fail, /tmp/repo-split-phase1-rest-20261216/proof-out/deliberate_fail.spl, 1, none

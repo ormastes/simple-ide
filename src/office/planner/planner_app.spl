@@ -6,7 +6,7 @@ use common.ui.widget.{WidgetNode, UITree, UIEvent}
 use common.ui.builder.{column, row, panel, label, button, statusbar, build_tree_with_title, with_flex}
 use common.ui.theme_registry.{ThemeId, theme_id_key}
 use common.ui.ios.builder.{navigation_bar, segmented_control, search_bar}
-use app.office.planner.task.{Task, TaskStatus, TaskPriority, new_task, status_name}
+use app.office.planner.task.{Task, TaskStatus, TaskPriority, new_task, status_name, task_count}
 use app.office.planner.board.{Project, Board, empty_project, tasks_in_column, move_task, add_task_to_project}
 use app.office.planner.kanban.{build_kanban_view}
 use app.office.planner.list_view.{build_list_view}
@@ -72,9 +72,9 @@ impl PlannerApp:
                 build_kanban_view(filtered_project)
 
         # Task counts for status bar
-        val total = _count_tasks(me.project.tasks)
-        val in_progress = _count_tasks(tasks_in_column(me.project, "In Progress"))
-        val done = _count_tasks(tasks_in_column(me.project, "Done"))
+        val total = task_count(me.project.tasks)
+        val in_progress = task_count(tasks_in_column(me.project, "In Progress"))
+        val done = task_count(tasks_in_column(me.project, "Done"))
 
         val status = statusbar("statusbar",
             "{total} tasks | {in_progress} in progress | {done} done",
@@ -127,7 +127,7 @@ impl PlannerApp:
 
     me add_task(title: text):
         """Add a new task with the given title to the project."""
-        val task_id = "task_{_count_tasks(me.project.tasks)}"
+        val task_id = "task_{task_count(me.project.tasks)}"
         val task = new_task(task_id, title)
         me.project = add_task_to_project(me.project, task)
         me.modified = true
@@ -183,10 +183,3 @@ fn _view_to_index(view: text) -> i32:
         "calendar": return 2
         "timeline": return 3
         _: return 0
-
-fn _count_tasks(tasks: [Task]) -> i32:
-    """Count items in a task list."""
-    var count: i32 = 0
-    for t in tasks:
-        count = count + 1
-    return count
