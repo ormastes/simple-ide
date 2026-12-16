@@ -1,0 +1,12 @@
+package:
+  id: simple-office
+  name: simple-office
+  version: 0.1.0
+  license: Apache-2.0
+  repository: https://github.com/ormastes/simple-ide
+  suite_member: true
+  entrypoints:
+    - src/office/mod.spl
+  donor_repository: https://github.com/ormastes/simple
+  donor_branch: release/1.0.0
+  donor_commit: e4b3a8fa0fbc2dae61c081ce1db44860a0d17571

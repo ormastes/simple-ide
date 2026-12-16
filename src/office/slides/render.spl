@@ -1,9 +1,10 @@
 # Slide Rendering
 #
 # Functions to render slides as text labels and positioned widget nodes.
+use app.common.text_preview.{text_preview}
 
 use common.ui.widget.{WidgetNode}
-use app.office.slides.slide.{Slide, SlideLayout, SlideElement, SlideElementKind}
+use app.office.slides.slide.{Slide, SlideElement, SlideElementKind, slide_layout_short_name}
 
 # =========================================================================
 # Thumbnail Rendering
@@ -12,26 +13,12 @@ use app.office.slides.slide.{Slide, SlideLayout, SlideElement, SlideElementKind}
 fn render_slide_thumbnail(slide: Slide, index: i32) -> text:
     """Return a short text label for a slide thumbnail, e.g. 'Slide 1: Title'."""
     val num = index + 1
-    val layout_label = _layout_short_name(slide.layout)
+    val layout_label = slide_layout_short_name(slide.layout)
     val hint = _first_text_content(slide)
     if hint != "":
         val preview = _truncate(hint, 24)
         return "Slide {num}: {preview}"
     return "Slide {num}: ({layout_label})"
-
-fn _layout_short_name(layout: SlideLayout) -> text:
-    """Short display name for a slide layout."""
-    match layout:
-        SlideLayout.TitleSlide:
-            return "Title"
-        SlideLayout.TitleContent:
-            return "Content"
-        SlideLayout.TwoColumn:
-            return "Two Column"
-        SlideLayout.Blank:
-            return "Blank"
-        SlideLayout.SectionHeader:
-            return "Section"
 
 fn _first_text_content(slide: Slide) -> text:
     """Return the content of the first TextBox element, or empty string."""
@@ -46,9 +33,7 @@ fn _first_text_content(slide: Slide) -> text:
 
 fn _truncate(s: text, max_len: i32) -> text:
     """Truncate a string to max_len characters, appending ... if truncated."""
-    if s.len() <= max_len:
-        return s
-    return "{s.substring(0, max_len)}..."
+    text_preview(s, max_len.to_i64())
 
 # =========================================================================
 # Canvas Rendering
@@ -77,6 +62,8 @@ fn _element_display_text(element: SlideElement) -> text:
             return "[Image: {src}]"
         SlideElementKind.ShapeEl(shape_type: shape_type, fill_color: fill_color):
             return "[{shape_type}]"
+        SlideElementKind.TableEl(rows: rows):
+            return "[Table: {rows}]"
 
 fn _element_kind_tag(kind: SlideElementKind) -> text:
     """Return a short tag name for the element kind."""
@@ -87,3 +74,5 @@ fn _element_kind_tag(kind: SlideElementKind) -> text:
             return "image"
         SlideElementKind.ShapeEl(shape_type: shape_type, fill_color: fill_color):
             return "shape"
+        SlideElementKind.TableEl(rows: rows):
+            return "table"

@@ -5,7 +5,7 @@
 use common.ui.widget.{WidgetNode}
 use common.ui.builder.{row, panel, scroll, label, button, with_flex}
 use common.ui.ios.builder.{card}
-use app.office.planner.task.{Task, priority_icon, priority_name, status_name}
+use app.office.planner.task.{Task, priority_icon, priority_name, status_name, task_count}
 use app.office.planner.board.{Project, BoardColumn, tasks_in_column}
 
 # =========================================================================
@@ -29,8 +29,8 @@ fn build_kanban_view(project: Project) -> WidgetNode:
 fn _build_column_widget(project: Project, col: BoardColumn, col_idx: i32) -> WidgetNode:
     """Build a single kanban column panel with its task cards."""
     val col_tasks = tasks_in_column(project, col.name)
-    val task_count = _count_items(col_tasks)
-    val header_text = if col.wip_limit > 0: "{col.name} ({task_count}/{col.wip_limit})" else: "{col.name} ({task_count})"
+    val col_task_count = task_count(col_tasks)
+    val header_text = if col.wip_limit > 0: "{col.name} ({col_task_count}/{col.wip_limit})" else: "{col.name} ({col_task_count})"
 
     var card_widgets: [WidgetNode] = []
     var t_idx: i32 = 0
@@ -72,14 +72,3 @@ fn _build_task_card(task: Task, col_idx: i32, t_idx: i32) -> WidgetNode:
     var task_card = card("task_{task.id}", task.title, card_children)
     task_card = task_card.set_prop("action", "select_task_{task.id}")
     return task_card
-
-# =========================================================================
-# Helpers
-# =========================================================================
-
-fn _count_items(tasks: [Task]) -> i32:
-    """Count items in a task list."""
-    var count: i32 = 0
-    for t in tasks:
-        count = count + 1
-    return count
