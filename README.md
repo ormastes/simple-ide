@@ -79,3 +79,23 @@ MIT
   - `compile src/ide/capabilities.spl --format=smf` -> PASS (`exit 0`, `sha256: e751d81a3c99c58e5e97f52d5858470fcb485d85c7c8ffe5dcdbff715388bf1b`)
   - `compile src/office/counter.spl --format=smf` -> PASS (`exit 0`, `sha256: 9a9b20f3711b342e2983f181e62406cd8a98e2a3c8eb04f089ada73b0f2d59e7`)
   - Deliberate arity error -> `exit 1`
+
+## Visual Gallery
+
+All captures are `1280x800` Pure-Simple Engine2D renders using the `studio_icon_catalog_v2` 60-app icon system, Golden Layering Law (`100%` opaque content wells, `0px` interior blur, translucent glass chrome only), and WCAG AAA body text contrast (`>= 16.5:1`).
+
+### Simple IDE
+
+| Theme | Preview |
+|---|---|
+| **Liquid Dark** | ![Simple IDE Liquid Dark](doc/screenshots/ide_liquid_dark.png) |
+| **Liquid Light** | ![Simple IDE Liquid Light](doc/screenshots/ide_liquid_light.png) |
+| **Aqua Light** | ![Simple IDE Aqua Light](doc/screenshots/ide_aqua_light.png) |
+
+### Simple Office Suite
+
+| Theme | Preview |
+|---|---|
+| **Aqua Light** | ![Simple Office Aqua Light](doc/screenshots/office_aqua_light.png) |
+| **Liquid Dark** | ![Simple Office Liquid Dark](doc/screenshots/office_liquid_dark.png) |
+
