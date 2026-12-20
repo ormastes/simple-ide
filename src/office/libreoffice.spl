@@ -46,7 +46,7 @@ fn libreoffice_apps() -> [LibreOfficeApp]:
         description: "Vector graphics", implemented: true))
     apps.push(LibreOfficeApp(
         libre_name: "Base", component: "db",
-        module: "app.office.base_db",
+        module: "office.base_db",
         description: "Database", implemented: true))
     apps.push(LibreOfficeApp(
         libre_name: "Math", component: "math",
