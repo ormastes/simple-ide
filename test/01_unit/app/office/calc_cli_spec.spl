@@ -6,7 +6,7 @@ Audience: compiler and tooling engineers who maintain this spec.
 # @req: REQ-APP-OFFICE-001 — stable requirement identity for this spec.
 
 use std.spec.*
-use app.office.calc_cli.{parse_calc_cli}
+use office.calc_cli_options.{parse_calc_cli}
 use app.office.sheets.calc_tui.{calc_tui_new, calc_tui_frame, calc_tui_apply_byte}
 use app.office.sheets.spreadsheet.{Sheet}
 use app.office.sheets.cell.{cell_display_text}
@@ -45,6 +45,12 @@ describe "standalone Office Calc CLI":
             case Ok(_): fail("unknown option was accepted")
             case Err(message): expect(message).to_contain("unknown option")
 
+    it "rejects a second workbook path":
+        step("Verify: rejects a second workbook path")
+        match parse_calc_cli(["first.csv", "--tui", "second.csv"]):
+            case Ok(_): fail("a second workbook path was accepted")
+            case Err(message): expect(message).to_equal("only one workbook path is supported")
+
     it "parses validated opt-in UI access for the TUI":
         step("Verify: parses validated opt-in UI access for the TUI")
         val parsed = parse_calc_cli(["book.csv", "--tui", "--ui-access-port", "38123"])
@@ -79,6 +85,9 @@ describe "standalone Office Calc CLI":
         step("Verify: rejects invalid or frame-only UI access ports")
         match parse_calc_cli(["--tui", "--ui-access-port", "0"]):
             case Ok(_): fail("port zero was accepted")
+            case Err(message): expect(message).to_contain("between 1 and 65535")
+        match parse_calc_cli(["--tui", "--ui-access-port", "not-a-port"]):
+            case Ok(_): fail("a nonnumeric port was accepted")
             case Err(message): expect(message).to_contain("between 1 and 65535")
         match parse_calc_cli(["--frame-once", "--ui-access-port", "38123"]):
             case Ok(_): fail("frame-only access transport was accepted")
