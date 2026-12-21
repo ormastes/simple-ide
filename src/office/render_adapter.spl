@@ -25,7 +25,7 @@ use app.office.planner.html_render.{render_board_html}
 use app.office.planner.planner_app.{PlannerApp}
 use app.office.slides.deck_format.{parse_deck}
 use common.drawing.vector_shapes.{DrawShape, DrawCanvas, empty_canvas, add_shape, canvas_to_svg}
-use office.base_db.{DbTable, new_table, insert_row}
+use app.office.base_db.{DbTable, new_table, insert_row}
 use app.office.math_editor.{math_to_mathml}
 use app.office.sheets.cond_format.{CondRule, cond_css_for_cell}
 use app.office.sheets.chart.{sheet_bar_chart_svg}
