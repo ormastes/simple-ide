@@ -1,0 +1,31 @@
+# Standalone executable probe of the Office entrypoint's argv normalization.
+
+use office_cli.argv.{office_user_args}
+
+fn _matches(actual: [text], expected: [text]) -> bool:
+    actual.len() == expected.len() and actual.join("\n") == expected.join("\n")
+
+fn main() -> i64:
+    if not _matches(office_user_args(["simple-office", "run", "custom.spl", "calc"]), ["run", "custom.spl", "calc"]):
+        print "Office native argv lost its run command"
+        return 1
+    if not _matches(office_user_args(["office.exe", "custom.spl", "--help"]), ["custom.spl", "--help"]):
+        print "Office native argv lost its first operand"
+        return 1
+    if not _matches(office_user_args(["office.exe", "--", "calc", "run", "--"]), ["calc", "run", "--"]):
+        print "Office native argv lost a trailing operand or delimiter"
+        return 1
+
+    val windows: [text] = ["C:\\Tools\\SIMPLE.EXE", "run", "D:\\ide\\src\\office_cli\\main.spl", "--", "office", "calc", "book.csv", "--tui"]
+    if not _matches(office_user_args(windows), ["calc", "book.csv", "--tui"]):
+        print "Office source argv failed for a Windows launcher path"
+        return 1
+    if not _matches(office_user_args(["/usr/bin/simple_runtime", "/src/office_cli/main.spl", "calc"]), ["calc"]):
+        print "Office source argv failed for a direct Simple invocation"
+        return 1
+    if not _matches(office_user_args(["src/office_cli/main.spl", "calc", "--help"]), ["calc", "--help"]):
+        print "Office source argv failed with script path at argv zero"
+        return 1
+
+    print "OFFICE_ENTRY_ARGV_SMOKE_PASS"
+    0

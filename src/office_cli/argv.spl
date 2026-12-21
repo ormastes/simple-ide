@@ -1,0 +1,28 @@
+# Decode process argv for the native Office binary and Simple source launches.
+
+fn _is_simple_launcher(program: text) -> bool:
+    val parts = program.replace("\\", "/").to_lower().split("/")
+    val name = parts[parts.len() - 1]
+    [
+        "simple", "simple.exe", "simple_runtime", "simple_runtime.exe",
+        "simple-interp", "simple-interp.exe"
+    ].contains(name)
+
+fn office_user_args(raw: [text]) -> [text]:
+    var start = 1
+    if raw.len() > 1 and _is_simple_launcher(raw[0]):
+        if raw.len() > 2 and raw[1] == "run" and raw[2].ends_with(".spl"):
+            start = 3
+        elif raw[1].ends_with(".spl"):
+            start = 2
+
+    if raw.len() > start and raw[start] == "--":
+        start = start + 1
+    if raw.len() > start and raw[start] == "office":
+        start = start + 1
+
+    var out: [text] = []
+    while start < raw.len():
+        out.push(raw[start])
+        start = start + 1
+    out
