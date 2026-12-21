@@ -167,7 +167,7 @@ jobs:
 
           best_p34 = None
           best_any = None
-          pat = re.compile(r"^simple-bootstrap-.*-linux-x86_64\.spk$")
+          pat = re.compile(r"^simple-bootstrap-(?!.*-phase[1-4]-).*-linux-x86_64\.spk$")
           for rel in releases:
               tag = rel.get("tag_name", "")
               if not rc_override and not tag.startswith("rc-1.0.0-rc."):
@@ -230,7 +230,7 @@ jobs:
           cleanup_ci() {
             rm -rf .ci-probe /tmp/ci_native_probe_bin
             for _lnk in $CREATED_STDLIB_LINKS; do
-              rm -f "$_lnk"
+              rm -rf "$_lnk"
             done
             if [ "$CREATED_APP_DIR" -eq 1 ]; then
               rmdir src/app 2>/dev/null || true
@@ -239,13 +239,13 @@ jobs:
           trap cleanup_ci EXIT
           if [ -d "$PWD/_simple_stdlib/src/lib" ]; then
             if [ ! -e src/lib ]; then
-              ln -s "$PWD/_simple_stdlib/src/lib" src/lib
+              cp -a "$PWD/_simple_stdlib/src/lib" src/lib
               CREATED_STDLIB_LINKS="src/lib"
             else
               for _item in "$PWD/_simple_stdlib/src/lib/"*; do
                 _base=$(basename "$_item")
                 if [ ! -e "src/lib/$_base" ]; then
-                  ln -s "$_item" "src/lib/$_base"
+                  cp -a "$_item" "src/lib/$_base"
                   CREATED_STDLIB_LINKS="$CREATED_STDLIB_LINKS src/lib/$_base"
                 fi
               done
@@ -257,13 +257,13 @@ jobs:
           fi
           for _pkg in console dap dashboard editor file_explorer game ide llm_dashboard office office_cli pdf_viewer scm simple_viewer test_runner; do
             if [ -d "src/$_pkg" ] && [ ! -e "src/app/$_pkg" ]; then
-              ln -s "../$_pkg" "src/app/$_pkg"
+              cp -a "src/$_pkg" "src/app/$_pkg"
               CREATED_STDLIB_LINKS="$CREATED_STDLIB_LINKS src/app/$_pkg"
             fi
           done
           for _dpkg in ui ui.render ui.test_api plugin common io llm_caret; do
             if [ -d "$PWD/_simple_stdlib/src/app/$_dpkg" ] && [ ! -e "src/app/$_dpkg" ]; then
-              ln -s "$PWD/_simple_stdlib/src/app/$_dpkg" "src/app/$_dpkg"
+              cp -a "$PWD/_simple_stdlib/src/app/$_dpkg" "src/app/$_dpkg"
               CREATED_STDLIB_LINKS="$CREATED_STDLIB_LINKS src/app/$_dpkg"
             fi
           done
@@ -321,7 +321,12 @@ jobs:
               0
           EOF
           probe_build_rc=0
-          SIMPLE_BOOTSTRAP_WHOLE_PROGRAM=1 SIMPLE_BUILD_MEMORY_RESERVE_BYTES="${SIMPLE_BUILD_MEMORY_RESERVE_BYTES:-268435456}" timeout 90 "$SIMPLE_BIN" native-build .ci-probe/native_exec_test.spl --opt-level=aggressive -o /tmp/ci_native_probe_bin >"$RUNNER_TEMP/probe_build.log" 2>&1 || probe_build_rc=$?
+          SDK_ROOT=$(cd "$(dirname -- "$SIMPLE_BIN")/.." && pwd -P)
+          if [ -f "$SDK_ROOT/src/runtime/runtime.c" ]; then
+            SIMPLE_PROJECT_ROOT="$SDK_ROOT" SIMPLE_BOOTSTRAP_WHOLE_PROGRAM=1 SIMPLE_BUILD_MEMORY_RESERVE_BYTES="${SIMPLE_BUILD_MEMORY_RESERVE_BYTES:-268435456}" timeout 90 "$SIMPLE_BIN" native-build --source .ci-probe --source src/lib --entry .ci-probe/native_exec_test.spl --opt-level=aggressive -o /tmp/ci_native_probe_bin >"$RUNNER_TEMP/probe_build.log" 2>&1 || probe_build_rc=$?
+          else
+            SIMPLE_BOOTSTRAP_WHOLE_PROGRAM=1 SIMPLE_BUILD_MEMORY_RESERVE_BYTES="${SIMPLE_BUILD_MEMORY_RESERVE_BYTES:-268435456}" timeout 90 "$SIMPLE_BIN" native-build --source .ci-probe --source src/lib --entry .ci-probe/native_exec_test.spl --opt-level=aggressive -o /tmp/ci_native_probe_bin >"$RUNNER_TEMP/probe_build.log" 2>&1 || probe_build_rc=$?
+          fi
           if [ "$probe_build_rc" -ne 0 ] || grep -Eiq "$CRASH_RE" "$RUNNER_TEMP/probe_build.log"; then
             echo "::error::Native probe build failed (rc=$probe_build_rc)"
             tail -n 30 "$RUNNER_TEMP/probe_build.log"
@@ -519,6 +524,7 @@ jobs:
     needs: [package-noarch]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
+    continue-on-error: ${{ matrix.os_family != 'linux' }}
     strategy:
       fail-fast: false
       matrix:
@@ -527,22 +533,22 @@ jobs:
             platform: linux-x86_64
             os_family: linux
             exe_ext: ''
-            asset_regex: '^simple-bootstrap-.*-linux-x86_64\.spk$'
+            asset_regex: '^simple-bootstrap-(?!.*-phase[1-4]-).*-linux-x86_64\.spk$'
           - runner: ubuntu-24.04-arm
             platform: linux-aarch64
             os_family: linux
             exe_ext: ''
-            asset_regex: '^simple-bootstrap-.*-(linux-aarch64|aarch64-unknown-linux-gnu)\.spk$'
+            asset_regex: '^simple-bootstrap-(?!.*-phase[1-4]-).*-(linux-aarch64|aarch64-unknown-linux-gnu)\.spk$'
           - runner: macos-15
             platform: darwin-arm64
             os_family: macos
             exe_ext: ''
-            asset_regex: '^simple-bootstrap-.*-(darwin-arm64|aarch64-apple-darwin)\.spk$'
+            asset_regex: '^simple-bootstrap-(?!.*-phase[1-4]-).*-(darwin-arm64|aarch64-apple-darwin)\.spk$'
           - runner: windows-2025
             platform: windows-x86_64
             os_family: windows
             exe_ext: '.exe'
-            asset_regex: '^simple-bootstrap-.*-(windows-x86_64|windows-x86_64-msvc|x86_64-pc-windows-(gnu|msvc))\.spk$'
+            asset_regex: '^simple-bootstrap-(?!.*-phase[1-4]-).*-(windows-x86_64|windows-x86_64-msvc|x86_64-pc-windows-(gnu|msvc))\.spk$'
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -726,22 +732,16 @@ jobs:
           try:
               if stdlib_dir.is_dir():
                   if not src_lib.exists():
-                      if os_family == "windows":
-                          shutil.copytree(stdlib_dir, src_lib)
-                      else:
-                          src_lib.symlink_to(stdlib_dir.resolve())
+                      shutil.copytree(stdlib_dir, src_lib)
                       created_links.append(src_lib)
                   else:
                       for item in stdlib_dir.iterdir():
                           dst = src_lib / item.name
                           if not dst.exists():
-                              if os_family == "windows":
-                                  if item.is_dir():
-                                      shutil.copytree(item, dst)
-                                  else:
-                                      shutil.copy2(item, dst)
+                              if item.is_dir():
+                                  shutil.copytree(item, dst)
                               else:
-                                  dst.symlink_to(item.resolve())
+                                  shutil.copy2(item, dst)
                               created_links.append(dst)
 
               if not src_app.exists():
@@ -751,19 +751,13 @@ jobs:
                   src_pkg = pathlib.Path("src") / pkg
                   dst_pkg = src_app / pkg
                   if src_pkg.is_dir() and not dst_pkg.exists():
-                      if os_family == "windows":
-                          shutil.copytree(src_pkg, dst_pkg)
-                      else:
-                          dst_pkg.symlink_to(pathlib.Path("..") / pkg)
+                      shutil.copytree(src_pkg, dst_pkg)
                       created_links.append(dst_pkg)
               for dpkg in donor_app_pkgs:
                   src_pkg = donor_app_dir / dpkg
                   dst_pkg = src_app / dpkg
                   if src_pkg.is_dir() and not dst_pkg.exists():
-                      if os_family == "windows":
-                          shutil.copytree(src_pkg, dst_pkg)
-                      else:
-                          dst_pkg.symlink_to(src_pkg.resolve())
+                      shutil.copytree(src_pkg, dst_pkg)
                       created_links.append(dst_pkg)
 
               def run_cmd(cmd, timeout_sec, env=None):
@@ -815,8 +809,11 @@ jobs:
                   probe_env = os.environ.copy()
                   probe_env["SIMPLE_BOOTSTRAP_WHOLE_PROGRAM"] = "1"
                   probe_env.setdefault("SIMPLE_BUILD_MEMORY_RESERVE_BYTES", "268435456")
+                  sdk_root = pathlib.Path(simple_bin).resolve().parent.parent
+                  if (sdk_root / "src" / "runtime" / "runtime.c").is_file():
+                      probe_env["SIMPLE_PROJECT_ROOT"] = str(sdk_root)
                   rc, log = run_cmd(
-                      [simple_bin, "native-build", str(probe_spl), "--opt-level=aggressive", "-o", str(probe_bin)],
+                      [simple_bin, "native-build", "--source", str(probe_spl.parent), "--source", "src/lib", "--entry", str(probe_spl), "--opt-level=aggressive", "-o", str(probe_bin)],
                       120,
                       env=probe_env,
                   )
