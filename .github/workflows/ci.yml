@@ -160,7 +160,7 @@ jobs:
           cleanup_ci() {
             rm -rf .ci-probe /tmp/ci_native_probe_bin
             for _lnk in $CREATED_STDLIB_LINKS; do
-              rm -f "$_lnk"
+              rm -rf "$_lnk"
             done
             if [ "$CREATED_APP_DIR" -eq 1 ]; then
               rmdir src/app 2>/dev/null || true
@@ -187,7 +187,7 @@ jobs:
           fi
           for _pkg in console dap dashboard editor file_explorer game ide llm_dashboard office office_cli pdf_viewer scm simple_viewer test_runner; do
             if [ -d "src/$_pkg" ] && [ ! -e "src/app/$_pkg" ]; then
-              ln -s "../$_pkg" "src/app/$_pkg"
+              cp -R "src/$_pkg" "src/app/$_pkg"
               CREATED_STDLIB_LINKS="$CREATED_STDLIB_LINKS src/app/$_pkg"
             fi
           done
