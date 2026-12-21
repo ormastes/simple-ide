@@ -501,6 +501,11 @@ jobs:
             os_family: linux
             exe_ext: ''
             asset_regex: '^simple-bootstrap-.*-linux-x86_64\.spk$'
+          - runner: ubuntu-24.04-arm
+            platform: linux-aarch64
+            os_family: linux
+            exe_ext: ''
+            asset_regex: '^simple-bootstrap-.*-(linux-aarch64|aarch64-unknown-linux-gnu)\.spk$'
           - runner: macos-15
             platform: darwin-arm64
             os_family: macos
@@ -618,7 +623,7 @@ jobs:
 
           . "$work_tmp/rc_target.env"
           if [ "${SKIPPED:-0}" = "1" ]; then
-            echo "::warning::No RC .spk found yet for ${{ matrix.platform }}; skipping optional non-Linux native leg."
+            echo "::warning::No RC .spk found yet for ${{ matrix.platform }}; skipping optional native leg."
             echo "skipped=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -752,7 +757,7 @@ jobs:
                   )
                   if rc != 0 or is_crash(rc, log) or not probe_bin.is_file():
                       print(log[-2000:])
-                      if platform == "linux-x86_64" or is_crash(rc, log):
+                      if platform in ("linux-x86_64", "linux-aarch64") or is_crash(rc, log):
                           raise SystemExit(f"ERROR: native probe build failed (rc={rc})")
                       print(f"Native probe skipped on {platform} (non-crash rc={rc}; native linker toolchain not provisioned)")
                   else:
