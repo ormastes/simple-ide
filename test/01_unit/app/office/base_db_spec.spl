@@ -8,7 +8,7 @@ column works correctly.
 """
 
 use std.spec
-use office.base_db.{DbTable, new_table, insert_row, row_count, select_where, project_column, column_index}
+use app.office.base_db.{DbTable, new_table, insert_row, row_count, select_where, project_column, column_index}
 
 fn _sample() -> DbTable:
     var t = new_table("enemies", ["name", "type"])
