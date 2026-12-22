@@ -9,9 +9,11 @@ use std.editor.services.md_search.*
 use std.editor.services.md_diagnostics.*
 use std.editor.services.file_watcher.*
 use std.editor.services.command_palette.*
+use std.editor.services.diagnostics.{ProblemNavState, problem_nav_new}
 use std.editor.common.keybindings.*
 use std.editor.extensions.host.*
 use std.editor.extensions.builtin.md_edit_assist.*
+use std.editor.a2ui.{IdeA2uiHost, IdeA2uiFileWatchCoordinator}
 use std.editor.view.diagnostics_panel.*
 use std.editor.view.lsp_result_panel.*
 use std.editor.view.lsp_popup.*
@@ -39,6 +41,10 @@ use app.editor.editor_layout.*
 use app.editor.md_dispatch.*
 use app.editor.editor_extension_roots.*
 use app.editor.editor_controller_types.*
+use app.editor.ide_a2ui_shell_render.{ide_a2ui_poll_watcher_into_status}
+
+use std.io_runtime.{time_now_monotonic_ms}
+use std.nogc_sync_mut.io.process_ops.{OwnedProcessLease}
 
 extern fn rt_env_get(key: text) -> text
 extern fn rt_file_exists(path: text) -> bool
@@ -106,6 +112,20 @@ class EditorController:
     extension_host: ExtensionHost
     diagnostic_store: DiagnosticStore
     diagnostics_panel: DiagnosticsPanel
+    problem_nav: ProblemNavState
+    # `:build` command: argv list (never a shell string) and its deadline.
+    build_argv: [text]
+    build_timeout_ms: i64
+    # Directory the build runs in ("" = workspace root found from the active
+    # file, else the cwd). The running build: its owned process lease (None
+    # when idle), the root it runs in, and the output drained so far.
+    build_root: text
+    build_lease: OwnedProcessLease?
+    build_run_root: text
+    build_out: [u8]
+    build_err: [u8]
+    # Cancelled builds not yet reaped; each editor tick reaps them.
+    build_stopping: [OwnedProcessLease]
     diagnostics_view_mode: text
     diagnostics_view_payload: text
     file_watcher: FileWatcher
@@ -153,6 +173,8 @@ class EditorController:
     inlay_hint_refresh_delay_ms: i64
     md_lsp_state: MdLspState
     simple_lsp_state: SimpleLspState
+    a2ui_host: IdeA2uiHost
+    a2ui_watcher: IdeA2uiFileWatchCoordinator
 
 impl EditorController:
 
@@ -174,6 +196,15 @@ impl EditorController:
             extension_host: host,
             diagnostic_store: DiagnosticStore.new(),
             diagnostics_panel: diagnostics_panel_new(),
+            problem_nav: problem_nav_new([]),
+            build_argv: ["bin/simple", "check"],
+            build_timeout_ms: 300000,
+            build_root: "",
+            build_lease: None,
+            build_run_root: "",
+            build_out: [],
+            build_err: [],
+            build_stopping: [],
             diagnostics_view_mode: "all",
             diagnostics_view_payload: "",
             file_watcher: FileWatcher.new(),
@@ -220,7 +251,9 @@ impl EditorController:
             inlay_hint_refresh_elapsed_ms: 0,
             inlay_hint_refresh_delay_ms: 300,
             md_lsp_state: md_lsp_state_new("."),
-            simple_lsp_state: simple_lsp_state_new(".")
+            simple_lsp_state: simple_lsp_state_new("."),
+            a2ui_host: IdeA2uiHost.create(),
+            a2ui_watcher: IdeA2uiFileWatchCoordinator.create()
         )
 
 
@@ -1246,6 +1279,14 @@ impl EditorController:
             return action
         me.status_msg = "no debug messages"
         EditorAction(redraw: false, quit: false, status_msg: me.status_msg)
+
+    # Event-loop tick for a running `:build` (never blocks; idle = no redraw).
+    me _poll_build() -> EditorAction:
+        ctrl_poll_build(me)
+
+    # Editor exit hook: kill and reap any build (see ctrl_shutdown_build).
+    me _shutdown_build() -> bool:
+        ctrl_shutdown_build(me)
 
     me _poll_debug_dap_client() -> EditorAction:
         var messages: [EditorDebugDapInboundMessage] = []
@@ -2827,11 +2868,21 @@ impl EditorController:
 
     me _poll_file_watcher() -> EditorAction:
         val events = me.file_watcher.check_events()
-        me._apply_file_watch_events(events)
+        val doc_action = me._apply_file_watch_events(events)
+        val a2ui_res = ide_a2ui_poll_watcher_into_status(me.a2ui_watcher, me.a2ui_host, 0, false, time_now_monotonic_ms())
+        if a2ui_res.0:
+            me.status_msg = a2ui_res.1
+            return EditorAction(redraw: true, quit: doc_action.quit, status_msg: me.status_msg)
+        doc_action
 
     me _poll_file_watcher_after(elapsed_ms: i64) -> EditorAction:
         val events = me.file_watcher.check_events_debounced(elapsed_ms)
-        me._apply_file_watch_events(events)
+        val doc_action = me._apply_file_watch_events(events)
+        val a2ui_res = ide_a2ui_poll_watcher_into_status(me.a2ui_watcher, me.a2ui_host, elapsed_ms, true, time_now_monotonic_ms())
+        if a2ui_res.0:
+            me.status_msg = a2ui_res.1
+            return EditorAction(redraw: true, quit: doc_action.quit, status_msg: me.status_msg)
+        doc_action
 
     me _apply_file_watch_events(events: [FileWatchEvent]) -> EditorAction:
         if events.len() == 0:
