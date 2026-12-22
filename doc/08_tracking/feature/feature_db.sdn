@@ -1,1 +1,14 @@
 features |id, group, device, component, title, description, status, priority, source_file, requirement, research, plan, architecture, design, system_spec, spec_doc, implementation, unit_tests, integration_tests, guide, external_system, external_id, external_url, last_synced_at, created_at, updated_at, valid|
+    "EDITOR_TUI_RENDER_COMPLETION_2026_05_29","`app/editor`_+_`lib/editor`_+_seed_runtime/jit","`app/editor`_+_`lib/editor`_+_seed_runtime/jit","`app/editor` + `lib/editor` + seed runtime/JIT","Editor TUI render completion + ctrl module consolidation","## Context The editor-TUI render goal is partly landed. On `main` as of `knrqtpow`: the `_layout_find_group_index_local` SIGSEGV is fixed (`.id.value`→`.id`, was deref'ing an `i64` as a pointer), and the previously-undefined UI-state types","open","medium","doc/08_tracking/feature/editor_tui_render_completion_2026-05-29.md","","","","","","","","","","","","","","","","2026-05-29","2026-05-29",true
+
+feature_classification |feature_id, applicability, component_id, work_kind, confidence, root_owner_ref, review_ref, assessed_at, assessed_by|
+    EDITOR_TUI_RENDER_COMPLETION_2026_05_29, configuration_specific, app_lib.ui, verification, reviewed, src/app/editor/tui_main.spl, "doc/08_tracking/feature/editor_tui_render_completion_2026-05-29.md - Controller consolidation, PaletteState (src/lib/editor/services/command_palette.spl), and rust-hosted/core-c-bootstrap frame probes resolved 2026-05-29; test/03_system/gui/editor_palette_spec.spl verified.", 2026-12-15, plan11-wave2-triage
+
+feature_effort |feature_id, estimate_id, phase, metric, state, low_min, likely_min, high_min, confidence, unknown_reason, basis_ref, assessed_at, assessed_by|
+    EDITOR_TUI_RENDER_COMPLETION_2026_05_29, est_init_active, remaining, active, unknown, , , , unknown, untriaged, , 2026-12-13, migration_candidate_v2
+
+feature_intake |feature_id, intake_state, raw_status, recorded_at|
+    "EDITOR_TUI_RENDER_COMPLETION_2026_05_29", "accepted", "current", "2026-12-14"
+
+feature_scope_selectors |feature_id, group_id, dimension, value|
+    EDITOR_TUI_RENDER_COMPLETION_2026_05_29, primary, execution, native
