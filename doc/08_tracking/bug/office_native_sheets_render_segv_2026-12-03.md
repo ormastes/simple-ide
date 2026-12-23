@@ -1,6 +1,6 @@
 # Office native host: rendering the Sheets app exits 139 (2026-12-03)
 
-**Status:** OPEN (P2) — crash. Found while writing
+**Status:** fix-implemented-verification-pending (P2) — crash. Found while writing
 `test/05_perf/memory/native_host_frame_replace_memory_spec.spl` (R5 of the GPU
 offload replan). Not investigated.
 
@@ -38,3 +38,14 @@ checked.
 
 Find the faulting call in `_office_render_state` for `canonical == "sheets"`
 (`_office_demo_sheet_session`, the sheet body draw).
+
+## Update 2026-12-23
+
+Cause: `Sheet.get_cell` (`src/office/sheets/spreadsheet.spl`) returned the
+`Option<Cell>` it had looked up where `Cell` is declared, and compiled code read
+it as a cell. It now unwraps. On the seed of 2026-12-05 the reproducer goes from
+exit 139 to exit 0.
+
+Still open: on ormastes/simple@21780d79257 the reproducer stops earlier, because
+`src/lib/nogc_sync_mut/ui/gui_renderer.spl` does not compile (E1003). Evidence:
+`doc/08_tracking/evidence/bugclose_s2_2026-12-23.md`.
