@@ -1,0 +1,12 @@
+# Paints the Office native host's Sheets app, directly and by launcher click.
+# Reproducer of office_native_sheets_render_segv_2026-12-03: `simple run` this file.
+use app.office.gui_native_host.{office_native_state_new, office_native_click}
+
+fn main():
+    val launcher = office_native_state_new("launcher", "software")
+    print "PROBE launcher pixels=" + launcher.last_frame.pixels.len().to_text()
+    val clicked = office_native_click(launcher, 318, 186).0
+    print "PROBE click app=" + clicked.active_app + " pixels=" + clicked.last_frame.pixels.len().to_text()
+    val direct = office_native_state_new("sheets", "software")
+    print "PROBE direct app=" + direct.active_app + " pixels=" + direct.last_frame.pixels.len().to_text()
+main()
