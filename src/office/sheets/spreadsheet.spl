@@ -84,7 +84,7 @@ impl Sheet:
         val key = ref_str.upper()
         val found = me.cells.get(key)
         if found.is_some():
-            return found
+            return found.unwrap()
         empty_cell()
 
     me set_cell(ref_str: text, cell: Cell):
@@ -121,7 +121,7 @@ impl Sheet:
         # Try number
         val num = _try_parse_number(trimmed)
         if num.is_some():
-            me.set_cell(ref_str, number_cell(num))
+            me.set_cell(ref_str, number_cell(num.unwrap()))
             return
 
         # Default to text
