@@ -1,0 +1,15 @@
+# Prints what a Sheet returns for stored text, number, formula and empty cells.
+# Run by test/01_unit/app/office/sheet_get_cell_compiled_spec.spl.
+use app.office.sheets.spreadsheet.{Sheet}
+use app.office.sheets.cell.{cell_display_text}
+
+fn main():
+    var sheet = Sheet.new("Budget")
+    sheet.set_value("A1", "Item")
+    sheet.set_value("B2", "10")
+    sheet.set_value("D2", "=B2*2")
+    print "PROBE text=" + cell_display_text(sheet.get_cell("A1"))
+    print "PROBE number=" + cell_display_text(sheet.get_cell("B2"))
+    print "PROBE formula=" + cell_display_text(sheet.get_cell("D2"))
+    print "PROBE empty=[" + cell_display_text(sheet.get_cell("E5")) + "]"
+main()

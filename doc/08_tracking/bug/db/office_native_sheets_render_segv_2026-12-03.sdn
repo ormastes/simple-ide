@@ -2,7 +2,7 @@ strings |id, value|
 
 
 bugs_active |id, severity, status, title, file, line, reproducible_by, created_at, updated_at, valid|
-    office_native_sheets_render_segv_2026-12-03, P2, open, Office native host: rendering the Sheets app exits 139, doc/08_tracking/bug/office_native_sheets_render_segv_2026-12-03.md, 1, NONE, 2026-12-03, 2026-12-11, true
+    office_native_sheets_render_segv_2026-12-03, P2, fix-implemented-verification-pending, Office native host: rendering the Sheets app exits 139, doc/08_tracking/bug/office_native_sheets_render_segv_2026-12-03.md, 1, test/fixtures/office/native_sheets_probe.spl, 2026-12-03, 2026-12-23, true
 
 
 bug_classification |bug_id, applicability, component_id, work_kind, confidence, root_owner_ref, review_ref, assessed_at, assessed_by|
@@ -16,4 +16,6 @@ bug_scope_selectors |bug_id, group_id, dimension, value|
 bug_effort |bug_id, estimate_id, phase, metric, state, low_min, likely_min, high_min, confidence, unknown_reason, basis_ref, assessed_at, assessed_by|
     office_native_sheets_render_segv_2026-12-03, est_init_active, remaining, active, unknown, , , , unknown, untriaged, , 2026-12-13, migration_candidate_v2
 
-
+bug_investigation_logs |bug_id, line_num, content|
+    office_native_sheets_render_segv_2026-12-03, 0, "2026-12-23 bugclose-s2: cause is Sheet.get_cell returning Option<Cell> where Cell is declared (src/office/sheets/spreadsheet.spl); it now unwraps. Seed of 2026-12-05: simple run of the reproducer exits 139 before the change and 0 after."
+    office_native_sheets_render_segv_2026-12-03, 1, "2026-12-23 bugclose-s2: on ormastes/simple@21780d79257 the reproducer (simple run test/fixtures/office/native_sheets_probe.spl) no longer reaches Sheets: src/lib/nogc_sync_mut/ui/gui_renderer.spl fails to compile (E1003, _gui_end_call gets _GuiCallLease?). With that library file patched in a private copy it paints Sheets, with and without the unwrap. Close when the unpatched library compiles and the reproducer exits 0."

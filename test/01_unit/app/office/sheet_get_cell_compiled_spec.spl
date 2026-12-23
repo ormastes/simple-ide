@@ -1,0 +1,25 @@
+# @cover src/office/sheets/spreadsheet.spl
+# `Sheet.get_cell` hands back the stored cell in compiled code. It returned the
+# Option from Dict.get as a Cell, which only the interpreter tolerated, so the
+# probe runs as a separate `simple run` process, which compiles it.
+# Bug office_native_sheets_render_segv_2026-12-03.
+use std.spec.{describe, it, expect}
+use app.io.mod.{process_run, env_get, file_exists}
+use std.nogc_sync_mut.io.self_exe_ops.{self_exe_path}
+
+fn _simple_bin() -> text:
+    val configured = env_get("SIMPLE_BINARY")
+    if configured != "" and file_exists(configured):
+        return configured
+    self_exe_path() ?? ""
+
+describe "Sheet.get_cell in compiled code":
+    it "returns stored text, number and formula cells and an empty cell":
+        val (out, err, rc) = process_run(_simple_bin(), ["run", "test/fixtures/office/sheet_cell_probe.spl"])
+        expect(rc).to_equal(0)
+        # An interpreted run would hide the fault.
+        expect((out + err).contains("falling back to interpreter")).to_equal(false)
+        expect(out).to_contain("PROBE text=Item")
+        expect(out).to_contain("PROBE number=10")
+        expect(out).to_contain("PROBE formula==B2*2")
+        expect(out).to_contain("PROBE empty=[]")

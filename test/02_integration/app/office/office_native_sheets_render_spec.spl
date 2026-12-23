@@ -1,0 +1,30 @@
+# @cover src/office/gui_native_host.spl
+# The Office native host paints the Sheets app, opened directly or by a click
+# on its launcher card. Bug office_native_sheets_render_segv_2026-12-03: both
+# ended in a segmentation fault before the first Sheets frame.
+use std.spec.{describe, it, expect}
+use app.office.gui_native_host.{office_native_state_new, office_native_click, OfficeNativeState}
+
+fn _painted(state: OfficeNativeState) -> bool:
+    val frame = state.last_frame
+    frame.pixels.len() == frame.width.to_i64() * frame.height.to_i64() and frame.pixels.len() > 0
+
+# The nav bar colour of the shown app (row 4, left edge).
+fn _nav_colour(state: OfficeNativeState) -> u32:
+    state.last_frame.pixels[4 * state.last_frame.width.to_i64() + 4]
+
+describe "Office native host Sheets app":
+    it "paints Sheets as the first app":
+        val sheets = office_native_state_new("sheets", "software")
+        expect(_painted(sheets)).to_equal(true)
+        expect(_nav_colour(sheets)).to_equal(0xFF16A34A)
+
+    it "paints Sheets after a click on its launcher card":
+        val launcher = office_native_state_new("launcher", "software")
+        expect(_painted(launcher)).to_equal(true)
+        val (sheets, hit) = office_native_click(launcher, 318, 186)
+        expect(hit).to_equal("launcher_sheets")
+        expect(sheets.active_app).to_equal("sheets")
+        expect(_painted(sheets)).to_equal(true)
+        expect(_nav_colour(sheets)).to_equal(0xFF16A34A)
+        expect(sheets.last_frame.checksum == launcher.last_frame.checksum).to_equal(false)
