@@ -2,7 +2,7 @@
 
 **Status:** fix-implemented-verification-pending (P2) — crash. Found while writing
 `test/05_perf/memory/native_host_frame_replace_memory_spec.spl` (R5 of the GPU
-offload replan). Not investigated.
+offload replan). Cause found 2026-12-23, see the update below.
 
 ## Symptom
 
@@ -33,11 +33,6 @@ drives the Word app for that reason.
 `test/03_system/app/ui/feature/ide_office_caret_native_gui_spec.spl:78`
 performs the same click. Whether that spec passes under `simple test` was not
 checked.
-
-## Next step
-
-Find the faulting call in `_office_render_state` for `canonical == "sheets"`
-(`_office_demo_sheet_session`, the sheet body draw).
 
 ## Update 2026-12-23
 
