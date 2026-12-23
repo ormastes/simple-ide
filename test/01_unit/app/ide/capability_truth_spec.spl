@@ -8,11 +8,33 @@
 # same PluginEntry shape the old hand-rolled parser produced.
 
 use std.spec.{describe, it, expect}
-use app.ide.capabilities.{ide_capability_new, ide_capabilities_live, ide_capability_live_state}
+use app.ide.capabilities.{ide_capability_new, ide_capabilities_live, ide_capability_live_state, ide_operation_truth_for_manifest}
 use app.ide.feature_report.{ide_capability_truth_report}
 use app.plugin.registry.{parse_plugin_manifest_text, plugin_manifest_to_text, plugin_entry_new, plugin_entry_new_with_classes}
+use std.editor.extensions.host.{ExtensionHost}
+use std.editor.extensions.manifest.{ExtensionCommand, extension_manifest_basic}
+
+fn capability_owner_echo(payload: text) -> Result<text, text>:
+    Ok(payload)
 
 describe "capability truth: live state against the real extension kernel":
+
+    it "attributes a shared command id to the owner of the registered handler":
+        val commands = [ExtensionCommand(id: "fixture.shared", title: "Shared", category: "Test")]
+        val first = extension_manifest_basic("fixture-first", "1.0.0", "", [], commands, [])
+        val second = extension_manifest_basic("fixture-second", "1.0.0", "", [], commands, [])
+        var host = ExtensionHost.new()
+        host.register_manifest(first, "<first>")
+        host.register_manifest(second, "<second>")
+        _ = host.activate(first.name)
+        _ = host.activate(second.name)
+        _ = host.register_command_handler(first.name, "fixture.shared", "Shared", capability_owner_echo)
+        val first_operation = ide_operation_truth_for_manifest(first, host, ["fixture.shared"])[0]
+        val second_operation = ide_operation_truth_for_manifest(second, host, ["fixture.shared"])[0]
+        expect(first_operation.state).to_equal("exercised")
+        expect(second_operation.state).to_equal("active")
+        expect(second_operation.bound).to_equal(false)
+        expect(second_operation.exercised).to_equal(false)
 
     it "the markdown capability reaches 'bound' through a real contributed handler":
         # markdown ships five actual CommandRegistry handlers
