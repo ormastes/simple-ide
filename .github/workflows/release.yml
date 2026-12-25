@@ -781,7 +781,7 @@ jobs:
                       return True
                   return bool(crash_re.search(log))
 
-              tmp_work = pathlib.Path(tempfile.mkdtemp(prefix="c3b-native-"))
+              tmp_work = pathlib.Path(tempfile.mkdtemp(prefix=".c3b-native-", dir=".")).resolve()
               try:
                   for check_target in [t for t in ["src/ide/math_sanity.spl", "src/office/math_editor.spl"] if t]:
                       rc, log = run_cmd(
