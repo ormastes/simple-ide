@@ -7,6 +7,8 @@ package:
   suite_member: true
   entrypoints:
     - src/office/mod.spl
+    - src/office/mobile/main.spl
+  mobile_manifest: packages/simple-office/mobile.sdn
   donor_repository: https://github.com/ormastes/simple
   donor_branch: release/1.0.0
   donor_commit: e4b3a8fa0fbc2dae61c081ce1db44860a0d17571

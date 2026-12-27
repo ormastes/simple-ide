@@ -38,6 +38,9 @@ jobs:
             src/lib
             src/app/ui
             src/app/ui.render
+            src/app/ui.tauri
+            src/app/ui.ipc
+            src/app/ui.web
             src/app/ui.test_api
             src/app/plugin
             src/app/common
@@ -191,7 +194,7 @@ jobs:
               CREATED_STDLIB_LINKS="$CREATED_STDLIB_LINKS src/app/$_pkg"
             fi
           done
-          for _dpkg in ui ui.render ui.test_api plugin common io llm_caret; do
+          for _dpkg in ui ui.render ui.tauri ui.ipc ui.web ui.test_api plugin common io llm_caret; do
             if [ -d "$PWD/_simple_stdlib/src/app/$_dpkg" ] && [ ! -e "src/app/$_dpkg" ]; then
               cp -RL "$PWD/_simple_stdlib/src/app/$_dpkg" "src/app/$_dpkg"
               CREATED_STDLIB_LINKS="$CREATED_STDLIB_LINKS src/app/$_dpkg"
@@ -239,6 +242,19 @@ jobs:
             fi
             echo "Extra check PASS (src/office/math_editor.spl)"
           fi
+
+          for _mob in src/office/mobile/bare_editor.spl src/office/mobile/feature_manifest.spl src/office/mobile/feature_loader.spl src/office/mobile/layout.spl src/office/mobile/tauri_host.spl src/office/mobile/app.spl src/office/mobile/feature_bridge.spl src/office/mobile/main.spl; do
+            echo "=== Mobile Office compile check: $_mob ==="
+            mob_rc=0
+            mob_out="$RUNNER_TEMP/$(basename "$_mob" .spl).smf"
+            timeout 180 "$SIMPLE_BIN" compile "$_mob" --format=smf -o "$mob_out" >"$RUNNER_TEMP/mob.log" 2>&1 || mob_rc=$?
+            if [ "$mob_rc" -ne 0 ] || grep -Eiq "$CRASH_RE" "$RUNNER_TEMP/mob.log"; then
+              echo "::error::Mobile compile check failed for $_mob (rc=$mob_rc)"
+              tail -n 30 "$RUNNER_TEMP/mob.log"
+              exit 1
+            fi
+            echo "Mobile check PASS ($_mob)"
+          done
 
           echo "=== Native build & execute probe (.ci-probe/native_exec_test.spl) ==="
           mkdir -p .ci-probe

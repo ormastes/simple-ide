@@ -1,0 +1,139 @@
+# @manual_section Simple Office Mobile App
+# @req REQ-MOB-001 REQ-MOB-002 REQ-MOB-003 REQ-MOB-004 REQ-MOB-005 REQ-MOB-006
+# @req REQ-MOB-007 REQ-MOB-008 REQ-MOB-009 REQ-MOB-010 REQ-MOB-011 REQ-MOB-012
+# @req NFR-MOB-001 NFR-MOB-002 NFR-MOB-003 NFR-MOB-004 NFR-MOB-005 NFR-MOB-006
+"""
+# Simple Office Mobile App — Operator Scenario Spec
+
+End-to-end SPipe specification verifying Simple Office running as a mobile app
+backed by **Tauri 2.0 Simple GUI** (`TauriWebView` default) across **Phone**
+and **Tablet** form factors, launching strictly as a lightweight bare text
+editor until features are dynamically loaded on demand.
+"""
+
+use std.spec.{describe, it, expect}
+use std.io_runtime.{read_file}
+use office.mobile.app.{OfficeMobileApp}
+use office.mobile.layout.{MobileSafeInsets}
+use office.mobile.tauri_host.{MobileBackendKind}
+use office.mobile.feature_loader.{FeatureLoadMode}
+
+fn step(label: text):
+    """SPipe manual step marker."""
+    expect(label.len() > 0).to_equal(true)
+
+fn _core_mobile_files() -> [text]:
+    [
+        "src/office/mobile/bare_editor.spl",
+        "src/office/mobile/feature_manifest.spl",
+        "src/office/mobile/feature_loader.spl",
+        "src/office/mobile/layout.spl",
+        "src/office/mobile/tauri_host.spl",
+        "src/office/mobile/app.spl"
+    ]
+
+fn _forbidden_static_imports() -> [text]:
+    [
+        "office.word.",
+        "office.sheets.",
+        "office.slides.",
+        "office.mail.",
+        "office.planner.",
+        "office.notes.",
+        "office.database.",
+        "office.publisher.",
+        "office.odf_ooxml",
+        "office.pptx_export",
+        "feature_bridge"
+    ]
+
+describe "Simple Office Mobile App (SPipe E2E)":
+
+    it "REQ-MOB-001/002/005/012 launches phone bare editor on Tauri 2.0 with opaque well and bottom bar":
+        step("Create Android phone OfficeMobileApp with default backend")
+        var app = OfficeMobileApp.new_phone("android")
+        expect(app.backend_kind()).to_equal(MobileBackendKind.TauriWebView)
+        expect(app.is_bare_mode()).to_equal(true)
+        expect(app.loaded_feature_count()).to_equal(0)
+        expect(app.estimated_loaded_kb()).to_equal(0)
+
+        step("Verify phone portrait bottom bar, 48dp touch floor, and opaque 0px-blur editor well")
+        val layout = app.current_layout()
+        expect(layout.device_class).to_equal("phone")
+        expect(layout.nav_pattern).to_equal("bottom")
+        expect(layout.two_pane).to_equal(false)
+        expect(layout.touch_target_min_px).to_equal(48)
+        expect(layout.content_well_opaque).to_equal(true)
+        expect(layout.content_well_blur_px).to_equal(0)
+
+        step("Render Tauri 2.0 IPC JSON envelope and open IME accessory strip")
+        app.set_safe_insets(MobileSafeInsets(top: 24, bottom: 16, left: 0, right: 0, ime_bottom: 280))
+        val env = app.render_tauri_ipc_json()
+        expect(env).to_contain("\"backend\":\"tauri2\"")
+        expect(env).to_contain("office-ime-strip")
+
+    it "REQ-MOB-003/004 adapts seamlessly from phone to tablet portrait and landscape":
+        step("Start as phone and type unsaved text")
+        var app = OfficeMobileApp.new_phone("ios")
+        app.type_text("Mobile release notes")
+        step("Rotate to phone short landscape (rail maximizes height)")
+        app.resize(844, 390)
+        expect(app.current_layout().nav_pattern).to_equal("rail")
+        expect(app.current_layout().two_pane).to_equal(false)
+        step("Expand to tablet portrait (72u rail, 44pt iOS touch floor)")
+        app.resize(820, 1180)
+        expect(app.current_layout().device_class).to_equal("tablet")
+        expect(app.current_layout().nav_pattern).to_equal("rail")
+        expect(app.current_layout().touch_target_min_px).to_equal(44)
+        step("Expand to tablet landscape >=960 (240u sidebar, two-pane)")
+        app.resize(1180, 820)
+        expect(app.current_layout().nav_pattern).to_equal("sidebar")
+        expect(app.current_layout().two_pane).to_equal(true)
+        expect(app.plain_text()).to_equal("Mobile release notes")
+
+    it "REQ-MOB-006/007/008/010 loads features dynamically, preserves edits, and reclaims memory":
+        step("Open plain .txt file and confirm app stays in bare mode")
+        var app = OfficeMobileApp.new_tablet("android")
+        _ = app.open_file("memo.txt", "Keep this exact text")
+        expect(app.is_bare_mode()).to_equal(true)
+        step("Trigger rich text command and verify state preservation")
+        match app.invoke_command("word.bold"):
+            case Ok(_): pass_do_nothing
+            case Err(e): expect(e).to_equal("")
+        expect(app.is_bare_mode()).to_equal(false)
+        expect(app.plain_text()).to_equal("Keep this exact text")
+        expect(app.current_layout().show_feature_toolbar).to_equal(true)
+        step("Trigger memory pressure and confirm clean return to bare baseline")
+        val evicted = app.on_memory_warning(0)
+        expect(evicted.len()).to_equal(1)
+        expect(app.loaded_feature_count()).to_equal(0)
+        expect(app.estimated_loaded_kb()).to_equal(0)
+
+    it "REQ-MOB-009/011 enforces iOS AOT store policy and suspend/resume lifecycle":
+        step("Verify iOS rejects downloadable DynSmfOnDemand and allows LazyCapsuleAot")
+        var app = OfficeMobileApp.new_phone("ios")
+        match app.loader.load_with_mode("office.word.rich_text", FeatureLoadMode.DynSmfOnDemand):
+            case Err(msg): expect(msg).to_contain("store policy")
+            case Ok(_): expect("expected iOS policy rejection").to_equal("")
+        step("Verify suspend snapshot token and idempotent resume render")
+        app.type_text("Persistent draft")
+        val token = app.suspend()
+        expect(token).to_contain("rev=1")
+        val resumed_env = app.resume()
+        expect(resumed_env).to_contain("Persistent draft")
+
+    it "NFR-MOB-001/006 enforces strict import-closure firewall on core mobile files":
+        step("Scan core mobile source files for forbidden heavy Office static imports")
+        val files = _core_mobile_files()
+        val forbidden = _forbidden_static_imports()
+        var violations: [text] = []
+        for path in files:
+            val content = read_file(path) ?? ""
+            expect(content.len() > 0).to_equal(true)
+            for line in content.split("\n"):
+                val trimmed = line.trim()
+                if trimmed.starts_with("use "):
+                    for bad in forbidden:
+                        if trimmed.contains(bad):
+                            violations.push(path + ":" + bad)
+        expect(violations.join(",")).to_equal("")

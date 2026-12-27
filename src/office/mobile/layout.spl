@@ -1,0 +1,245 @@
+#![allow(primitive_api)]
+# Simple Office Mobile - Responsive Phone & Tablet Layout Engine
+#
+# Uses exact Material/Apple breakpoints matching common.ui.profile &
+# common.ui.adaptive_scaffold (600 / 840 width, 480 / 900 height) and enforces
+# the Golden Material Layering Law from doc/07_guide/ui/gui_guide.md:
+#   - Translucent glass strictly on floating chrome (bars, rail, sidebar, drawer)
+#   - Primary editor content well (--app-content-well) is 100% opaque, 0px blur.
+
+pub val MOB_BP_COMPACT_W: i32 = 600
+pub val MOB_BP_REGULAR_W: i32 = 840
+pub val MOB_BP_SHORT_H: i32 = 480
+pub val MOB_BP_EXPANDED_H: i32 = 900
+pub val MOB_NAV_RAIL_W: i32 = 72
+pub val MOB_NAV_SIDEBAR_W: i32 = 240
+pub val MOB_TWO_PANE_MIN_W: i32 = 720
+pub val MOB_RAIL_CONTENT_MIN_W: i32 = 320
+pub val MOB_SIDEBAR_TWO_PANE_MIN_W: i32 = 960
+pub val MOB_RAIL_TWO_PANE_MIN_W: i32 = 792
+
+enum MobileFormFactorPreset:
+    Auto
+    PhonePortrait
+    PhoneLandscape
+    TabletPortrait
+    TabletLandscape
+
+struct MobileSafeInsets:
+    top: i32
+    bottom: i32
+    left: i32
+    right: i32
+    ime_bottom: i32
+
+    static fn zero() -> MobileSafeInsets:
+        MobileSafeInsets(top: 0, bottom: 0, left: 0, right: 0, ime_bottom: 0)
+
+struct OfficeMobileLayoutSpec:
+    device_class: text
+    horizontal_class: text
+    vertical_class: text
+    orientation: text
+    width: i32
+    height: i32
+    nav_pattern: text
+    nav_width: i32
+    two_pane: bool
+    list_detail_mode: text
+    show_outline_pane: bool
+    show_inspector_pane: bool
+    show_feature_toolbar: bool
+    show_ime_strip: bool
+    touch_target_min_px: i32
+    density_spacing_px: i32
+    editor_width: i32
+    editor_height: i32
+    theme_name: text
+    content_well_opaque: bool
+    content_well_blur_px: i32
+    active_tab: text
+    bare_mode: bool
+
+pub fn touch_target_for_platform(platform: text) -> i32:
+    val p = platform.trim().to_lower()
+    if p == "ios" or p == "ipados":
+        return 44
+    if p == "android":
+        return 48
+    32
+
+pub fn resolve_preset_dimensions(preset: MobileFormFactorPreset, width: i32, height: i32) -> (i32, i32):
+    match preset:
+        case MobileFormFactorPreset.PhonePortrait: (390, 844)
+        case MobileFormFactorPreset.PhoneLandscape: (844, 390)
+        case MobileFormFactorPreset.TabletPortrait: (820, 1180)
+        case MobileFormFactorPreset.TabletLandscape: (1180, 820)
+        case MobileFormFactorPreset.Auto:
+            val safe_w = if width > 0: width else: 390
+            val safe_h = if height > 0: height else: 844
+            (safe_w, safe_h)
+
+fn _classify_size(dim: i32, compact_max: i32, regular_max: i32) -> text:
+    if dim < compact_max:
+        return "compact"
+    if dim < regular_max:
+        return "regular"
+    "expanded"
+
+fn _detect_orientation(w: i32, h: i32) -> text:
+    if w > h:
+        return "landscape"
+    if h > w:
+        return "portrait"
+    "square"
+
+pub fn compute_office_mobile_layout(
+    platform: text,
+    preset: MobileFormFactorPreset,
+    raw_width: i32,
+    raw_height: i32,
+    insets: MobileSafeInsets,
+    theme_name: text,
+    active_tab: text,
+    loaded_feature_count: i64,
+    rich_text_loaded: bool
+) -> OfficeMobileLayoutSpec:
+    val dims = resolve_preset_dimensions(preset, raw_width, raw_height)
+    val w = dims.0
+    val h = dims.1
+    val shortest = if w < h: w else: h
+    val device_class = if shortest >= MOB_BP_COMPACT_W: "tablet" else: "phone"
+    val h_class = _classify_size(w, MOB_BP_COMPACT_W, MOB_BP_REGULAR_W)
+    val v_class = _classify_size(h, MOB_BP_SHORT_H, MOB_BP_EXPANDED_H)
+    val orient = _detect_orientation(w, h)
+    val touch_min = touch_target_for_platform(platform)
+    val spacing = if device_class == "tablet": 12 else: 8
+    val rail_min = MOB_NAV_RAIL_W + MOB_RAIL_CONTENT_MIN_W
+    val is_short = h < MOB_BP_SHORT_H
+    val bare_mode = loaded_feature_count == 0
+
+    var nav_pattern = "bottom"
+    var nav_width: i32 = 0
+    if is_short:
+        if orient == "landscape" and w >= rail_min:
+            nav_pattern = "rail"
+            nav_width = MOB_NAV_RAIL_W
+        else:
+            nav_pattern = "bottom"
+            nav_width = 0
+    elif h_class == "compact":
+        nav_pattern = "bottom"
+        nav_width = 0
+    elif h_class == "regular":
+        if w >= rail_min:
+            nav_pattern = "rail"
+            nav_width = MOB_NAV_RAIL_W
+        else:
+            nav_pattern = "bottom"
+            nav_width = 0
+    else:
+        # Expanded width (>= 840) and height >= 480
+        if w >= MOB_SIDEBAR_TWO_PANE_MIN_W:
+            nav_pattern = "sidebar"
+            nav_width = MOB_NAV_SIDEBAR_W
+        elif w >= MOB_RAIL_TWO_PANE_MIN_W:
+            nav_pattern = "rail"
+            nav_width = MOB_NAV_RAIL_W
+        else:
+            nav_pattern = "sidebar"
+            nav_width = MOB_NAV_SIDEBAR_W
+
+    val avail_w = if w > nav_width: w - nav_width else: 0
+    val two_pane = (h_class == "expanded" and not is_short and avail_w >= MOB_TWO_PANE_MIN_W)
+    val list_detail_mode = if two_pane: "two_pane" else: "single_detail"
+    val show_ime_strip = insets.ime_bottom > 0
+    val show_feature_toolbar = (not bare_mode and rich_text_loaded)
+    val show_outline_pane = two_pane
+    val show_inspector_pane = (two_pane and w >= MOB_SIDEBAR_TWO_PANE_MIN_W and not bare_mode)
+
+    val top_bar_h: i32 = touch_min
+    val bottom_bar_h: i32 = if nav_pattern == "bottom" or show_ime_strip: touch_min else: 0
+    val toolbar_h: i32 = if show_feature_toolbar: touch_min else: 0
+    val used_h = top_bar_h + bottom_bar_h + toolbar_h + insets.top + insets.bottom + insets.ime_bottom
+    val ed_h = if h > used_h: h - used_h else: 1
+    var ed_w = avail_w - insets.left - insets.right
+    if two_pane:
+        ed_w = ed_w - 280
+    if show_inspector_pane:
+        ed_w = ed_w - 220
+    if ed_w < 1:
+        ed_w = 1
+
+    val safe_theme = if theme_name == "": "aqua_light" else: theme_name
+    OfficeMobileLayoutSpec(
+        device_class: device_class,
+        horizontal_class: h_class,
+        vertical_class: v_class,
+        orientation: orient,
+        width: w,
+        height: h,
+        nav_pattern: nav_pattern,
+        nav_width: nav_width,
+        two_pane: two_pane,
+        list_detail_mode: list_detail_mode,
+        show_outline_pane: show_outline_pane,
+        show_inspector_pane: show_inspector_pane,
+        show_feature_toolbar: show_feature_toolbar,
+        show_ime_strip: show_ime_strip,
+        touch_target_min_px: touch_min,
+        density_spacing_px: spacing,
+        editor_width: ed_w,
+        editor_height: ed_h,
+        theme_name: safe_theme,
+        content_well_opaque: true,
+        content_well_blur_px: 0,
+        active_tab: active_tab,
+        bare_mode: bare_mode
+    )
+
+fn _escape_html(raw: text) -> text:
+    raw.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+
+pub fn build_mobile_ui_html(
+    spec: OfficeMobileLayoutSpec,
+    doc_title: text,
+    doc_text: text,
+    loaded_features: [text],
+    status_line: text
+) -> text:
+    val safe_title = _escape_html(doc_title)
+    val safe_text = _escape_html(doc_text)
+    val safe_status = _escape_html(status_line)
+    val mode_attr = if spec.bare_mode: "bare" else: "rich"
+    var nav_html = ""
+    if spec.nav_pattern == "sidebar":
+        nav_html = "<aside class=\"office-nav office-sidebar\" data-nav=\"sidebar\" style=\"width:{spec.nav_width}px\"><button data-action=\"tab:files\">Files</button><button data-action=\"tab:edit\">Edit</button><button data-action=\"tab:features\">+ Feature</button></aside>"
+    elif spec.nav_pattern == "rail":
+        nav_html = "<aside class=\"office-nav office-rail\" data-nav=\"rail\" style=\"width:{spec.nav_width}px\"><button data-action=\"tab:files\">F</button><button data-action=\"tab:edit\">E</button><button data-action=\"tab:features\">+</button></aside>"
+
+    var outline_html = ""
+    if spec.show_outline_pane:
+        outline_html = "<section class=\"office-list-pane\" aria-label=\"Files and Outline\">{safe_title}</section>"
+
+    var toolbar_html = ""
+    if spec.show_feature_toolbar:
+        toolbar_html = "<div class=\"office-feature-toolbar\" role=\"toolbar\"><button data-cmd=\"word.bold\">B</button><button data-cmd=\"word.italic\">I</button><button data-cmd=\"word.heading\">H1</button><button data-cmd=\"word.insert_table\">Table</button></div>"
+
+    var inspector_html = ""
+    if spec.show_inspector_pane:
+        inspector_html = "<aside class=\"office-inspector\" aria-label=\"Inspector\">Features: {loaded_features.len()}</aside>"
+
+    var bottom_html = ""
+    if spec.show_ime_strip:
+        bottom_html = "<footer class=\"office-ime-strip\" role=\"toolbar\"><button data-cmd=\"undo\">Undo</button><button data-cmd=\"redo\">Redo</button><button data-cmd=\"find\">Find+</button><button data-cmd=\"word.bold\">Rich+</button></footer>"
+    elif spec.nav_pattern == "bottom":
+        bottom_html = "<nav class=\"office-nav office-bottom-bar\" data-nav=\"bottom\"><button data-action=\"tab:files\">Files</button><button data-action=\"tab:edit\">Edit</button><button data-cmd=\"undo\">Undo</button><button data-action=\"tab:features\">+</button></nav>"
+
+    "<div class=\"office-mobile-root\" data-device=\"{spec.device_class}\" data-nav=\"{spec.nav_pattern}\" data-mode=\"{mode_attr}\" data-theme=\"{spec.theme_name}\" data-two-pane=\"{spec.two_pane}\">" +
+        "<header class=\"office-topbar\"><span class=\"office-title\">{safe_title}</span><span class=\"office-badge\">{mode_attr}</span><button data-action=\"tab:features\">+ Feat</button></header>" +
+        "<main class=\"office-workspace\">{nav_html}{outline_html}" +
+        "<section class=\"office-editor-column\">{toolbar_html}<textarea class=\"app-content-well office-bare-editor\" aria-label=\"Document editor\" data-opaque=\"true\" data-blur=\"0\">{safe_text}</textarea><div class=\"office-statusbar\">{safe_status}</div></section>" +
+        "{inspector_html}</main>{bottom_html}</div>"
+
+pub fn build_mobile_ui_tree_summary(spec: OfficeMobileLayoutSpec) -> text:
+    "device={spec.device_class};h={spec.horizontal_class};v={spec.vertical_class};orient={spec.orientation};nav={spec.nav_pattern};two_pane={spec.two_pane};mode=" + (if spec.bare_mode: "bare" else: "rich") + ";touch={spec.touch_target_min_px};opaque={spec.content_well_opaque};blur={spec.content_well_blur_px}"

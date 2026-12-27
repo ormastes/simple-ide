@@ -1,0 +1,282 @@
+#![allow(primitive_api)]
+# Simple Office Mobile - Main Application Controller
+#
+# Starts strictly as a lightweight bare text editor (0 heavy features loaded).
+# Uses Tauri 2.0 backed Simple GUI (TauriWebView) as the default backend.
+# Adapts live between Phone and Tablet form factors and dynamically loads
+# Office features only when triggered by commands or rich file extensions.
+
+use office.mobile.bare_editor.{BareTextEditor}
+use office.mobile.feature_manifest.{find_feature_for_command}
+use office.mobile.feature_loader.{DynamicFeatureLoader, FeatureLoadReceipt}
+use office.mobile.layout.{
+    MobileFormFactorPreset,
+    MobileSafeInsets,
+    OfficeMobileLayoutSpec,
+    compute_office_mobile_layout
+}
+use office.mobile.tauri_host.{
+    MobileBackendKind,
+    TauriMobileConfig,
+    TauriMobileHost,
+    parse_tauri_mobile_event
+}
+
+class OfficeMobileApp:
+    editor: BareTextEditor
+    loader: DynamicFeatureLoader
+    host: TauriMobileHost
+    active_tab: text
+    back_stack: [text]
+    last_message: text
+
+    static fn new_with_config(cfg: TauriMobileConfig) -> OfficeMobileApp:
+        OfficeMobileApp(
+            editor: BareTextEditor.new("Untitled.txt"),
+            loader: DynamicFeatureLoader.new_default(cfg.platform),
+            host: TauriMobileHost.new(cfg),
+            active_tab: "edit",
+            back_stack: [],
+            last_message: "bare_editor_ready"
+        )
+
+    static fn new_phone(platform: text) -> OfficeMobileApp:
+        OfficeMobileApp.new_with_config(TauriMobileConfig.default_phone(platform))
+
+    static fn new_tablet(platform: text) -> OfficeMobileApp:
+        OfficeMobileApp.new_with_config(TauriMobileConfig.default_tablet(platform))
+
+    fn is_bare_mode() -> bool:
+        self.loader.is_bare_mode()
+
+    fn loaded_feature_count() -> i64:
+        self.loader.loaded_count()
+
+    fn estimated_loaded_kb() -> i64:
+        self.loader.estimated_loaded_kb()
+
+    fn loaded_feature_ids() -> [text]:
+        self.loader.loaded_feature_ids()
+
+    fn backend_kind() -> MobileBackendKind:
+        self.host.config.backend
+
+    fn plain_text() -> text:
+        self.editor.plain_text()
+
+    fn current_layout() -> OfficeMobileLayoutSpec:
+        compute_office_mobile_layout(
+            self.host.config.platform,
+            self.host.config.form_factor,
+            self.host.config.width,
+            self.host.config.height,
+            self.host.insets,
+            self.host.config.theme_name,
+            self.active_tab,
+            self.loader.loaded_count(),
+            self.loader.is_loaded("office.word.rich_text")
+        )
+
+    me type_text(s: text):
+        self.editor.insert_text(s)
+
+    me backspace(count: i64):
+        self.editor.delete_backward(count)
+
+    me set_cursor(line: i64, col: i64):
+        self.editor.set_cursor(line, col)
+
+    me ime_compose(preedit: text):
+        self.editor.ime_compose(preedit)
+
+    me ime_commit(committed: text):
+        self.editor.ime_commit(committed)
+
+    me ime_cancel():
+        self.editor.ime_cancel()
+
+    me undo() -> bool:
+        self.editor.undo()
+
+    me redo() -> bool:
+        self.editor.redo()
+
+    me resize(width: i32, height: i32):
+        self.host.set_viewport(width, height)
+
+    me set_safe_insets(insets: MobileSafeInsets):
+        self.host.set_safe_insets(insets)
+
+    me set_theme(theme_name: text):
+        self.host.set_theme(theme_name)
+
+    me switch_tab(tab_name: text):
+        val next = tab_name.trim().to_lower()
+        if next == "" or next == self.active_tab:
+            return
+        self.back_stack.push(self.active_tab)
+        self.active_tab = next
+
+    me navigate_back() -> bool:
+        if self.back_stack.len() == 0:
+            return false
+        val last_idx = self.back_stack.len() - 1
+        val prev = self.back_stack[last_idx]
+        var next_stack: [text] = []
+        var i: i64 = 0
+        while i < last_idx:
+            next_stack.push(self.back_stack[i])
+            i = i + 1
+        self.back_stack = next_stack
+        self.active_tab = prev
+        true
+
+    me open_file(path: text, content: text) -> Result<FeatureLoadReceipt?, text>:
+        self.editor = BareTextEditor.open_plain(path, content)
+        match self.loader.load_for_file(path):
+            case Err(err):
+                self.last_message = "error:" + err
+                Err(err)
+            case Ok(maybe_receipt):
+                match maybe_receipt:
+                    case None:
+                        self.last_message = "opened_bare:" + path
+                    case Some(r):
+                        self.last_message = "opened_dynload:" + r.feature_id
+                Ok(maybe_receipt)
+
+    me invoke_command(cmd: text) -> Result<text, text>:
+        val norm = cmd.trim().to_lower()
+        if norm == "undo":
+            val ok = self.undo()
+            self.last_message = if ok: "undo:ok" else: "undo:empty"
+            return Ok(self.last_message)
+        if norm == "redo":
+            val ok = self.redo()
+            self.last_message = if ok: "redo:ok" else: "redo:empty"
+            return Ok(self.last_message)
+        if norm == "save":
+            self.editor.mark_saved()
+            self.last_message = "save:ok"
+            return Ok("save:ok")
+        match find_feature_for_command(self.loader.catalog, norm):
+            case None:
+                return Err("unknown command: " + cmd)
+            case Some(fid):
+                match self.loader.load(fid):
+                    case Err(err):
+                        self.last_message = "error:" + err
+                        Err(err)
+                    case Ok(_):
+                        match self.loader.dispatch_loaded(fid, norm, self.editor.plain_text()):
+                            case Err(err):
+                                self.last_message = "error:" + err
+                                Err(err)
+                            case Ok(res):
+                                self.last_message = res
+                                Ok(res)
+
+    me unload_feature(feature_id: text, force: bool) -> Result<i64, text>:
+        match self.loader.unload(feature_id, force):
+            case Err(err):
+                self.last_message = "error:" + err
+                Err(err)
+            case Ok(reclaimed):
+                self.last_message = "unloaded:" + feature_id + ":kb=" + reclaimed.to_text()
+                Ok(reclaimed)
+
+    me on_memory_warning(target_kb: i64) -> [text]:
+        val evicted = self.loader.handle_memory_pressure(target_kb)
+        self.last_message = "memory_evicted:" + evicted.len().to_text()
+        evicted
+
+    me suspend() -> text:
+        val token = self.editor.snapshot_text() + ";feats=" + self.loader.loaded_count().to_text() + ";tab=" + self.active_tab
+        self.host.mark_suspended(token)
+        self.last_message = "suspended"
+        token
+
+    me resume() -> text:
+        self.host.mark_resumed()
+        self.last_message = "resumed"
+        self.render_tauri_ipc_json()
+
+    fn save_state() -> text:
+        self.editor.snapshot_text() + ";feats=" + self.loader.loaded_count().to_text() + ";tab=" + self.active_tab
+
+    fn status_line() -> text:
+        val mode = if self.is_bare_mode(): "Bare" else: "Rich(" + self.loaded_feature_count().to_text() + ")"
+        mode + " | Ln " + self.editor.buffer.cursor.line.to_text() + ", Col " + self.editor.buffer.cursor.col.to_text() + " | " + self.editor.word_count().to_text() + "w | " + self.estimated_loaded_kb().to_text() + "KB"
+
+    fn render_tauri_ipc_json() -> text:
+        val spec = self.current_layout()
+        self.host.render_envelope_json(
+            spec,
+            self.editor.buffer.title,
+            self.editor.display_text_with_ime(),
+            self.loader.loaded_feature_ids(),
+            self.loader.estimated_loaded_kb(),
+            self.editor.buffer.revision,
+            self.status_line()
+        )
+
+    me handle_tauri_event(raw: text) -> Result<text, text>:
+        val ev = parse_tauri_mobile_event(raw)
+        if ev.kind == "text_input":
+            self.type_text(ev.payload)
+            return Ok(self.render_tauri_ipc_json())
+        if ev.kind == "ime_compose":
+            self.ime_compose(ev.payload)
+            return Ok(self.render_tauri_ipc_json())
+        if ev.kind == "ime_commit":
+            self.ime_commit(ev.payload)
+            return Ok(self.render_tauri_ipc_json())
+        if ev.kind == "ime_cancel":
+            self.ime_cancel()
+            return Ok(self.render_tauri_ipc_json())
+        if ev.kind == "backspace":
+            self.backspace(1)
+            return Ok(self.render_tauri_ipc_json())
+        if ev.kind == "undo":
+            self.undo()
+            return Ok(self.render_tauri_ipc_json())
+        if ev.kind == "redo":
+            self.redo()
+            return Ok(self.render_tauri_ipc_json())
+        if ev.kind == "command":
+            match self.invoke_command(ev.payload):
+                case Err(err): return Err(err)
+                case Ok(_): return Ok(self.render_tauri_ipc_json())
+        if ev.kind == "open_file":
+            match self.open_file(ev.payload, ev.arg1):
+                case Err(err): return Err(err)
+                case Ok(_): return Ok(self.render_tauri_ipc_json())
+        if ev.kind == "resize":
+            self.resize(ev.width, ev.height)
+            return Ok(self.render_tauri_ipc_json())
+        if ev.kind == "safe_insets":
+            self.set_safe_insets(ev.insets)
+            return Ok(self.render_tauri_ipc_json())
+        if ev.kind == "theme_change":
+            self.set_theme(ev.payload)
+            return Ok(self.render_tauri_ipc_json())
+        if ev.kind == "feature_unload":
+            val force = ev.arg1 == "force"
+            match self.unload_feature(ev.payload, force):
+                case Err(err): return Err(err)
+                case Ok(_): return Ok(self.render_tauri_ipc_json())
+        if ev.kind == "memory_warning":
+            self.on_memory_warning(0)
+            return Ok(self.render_tauri_ipc_json())
+        if ev.kind == "lifecycle_suspend":
+            self.suspend()
+            return Ok(self.render_tauri_ipc_json())
+        if ev.kind == "lifecycle_resume":
+            return Ok(self.resume())
+        if ev.kind == "back":
+            self.navigate_back()
+            return Ok(self.render_tauri_ipc_json())
+        if ev.kind == "tab":
+            self.switch_tab(ev.payload)
+            return Ok(self.render_tauri_ipc_json())
+        Ok(self.render_tauri_ipc_json())
