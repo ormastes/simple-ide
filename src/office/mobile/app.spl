@@ -8,11 +8,18 @@
 
 use office.mobile.bare_editor.{BareTextEditor}
 use office.mobile.feature_manifest.{find_feature_for_command}
-use office.mobile.feature_loader.{DynamicFeatureLoader, FeatureLoadReceipt}
+use office.mobile.feature_loader.{
+    DynamicFeatureLoader,
+    FeatureLoadReceipt,
+    feature_state_label,
+    feature_load_mode_label
+}
 use office.mobile.layout.{
     MobileFormFactorPreset,
     MobileSafeInsets,
     OfficeMobileLayoutSpec,
+    FeatureDrawerItem,
+    RecentDocItem,
     compute_office_mobile_layout
 }
 use office.mobile.tauri_host.{
@@ -28,6 +35,10 @@ class OfficeMobileApp:
     host: TauriMobileHost
     active_tab: text
     back_stack: [text]
+    recent_docs: [RecentDocItem]
+    panel_title: text
+    panel_text: text
+    quit_requested: bool
     last_message: text
 
     static fn new_with_config(cfg: TauriMobileConfig) -> OfficeMobileApp:
@@ -37,6 +48,10 @@ class OfficeMobileApp:
             host: TauriMobileHost.new(cfg),
             active_tab: "edit",
             back_stack: [],
+            recent_docs: [],
+            panel_title: "",
+            panel_text: "",
+            quit_requested: false,
             last_message: "bare_editor_ready"
         )
 
@@ -49,6 +64,9 @@ class OfficeMobileApp:
     fn is_bare_mode() -> bool:
         self.loader.is_bare_mode()
 
+    fn is_quit_requested() -> bool:
+        self.quit_requested
+
     fn loaded_feature_count() -> i64:
         self.loader.loaded_count()
 
@@ -58,11 +76,38 @@ class OfficeMobileApp:
     fn loaded_feature_ids() -> [text]:
         self.loader.loaded_feature_ids()
 
+    fn recent_doc_count() -> i64:
+        self.recent_docs.len()
+
     fn backend_kind() -> MobileBackendKind:
         self.host.config.backend
 
     fn plain_text() -> text:
         self.editor.plain_text()
+
+    fn feature_drawer_items() -> [FeatureDrawerItem]:
+        var items: [FeatureDrawerItem] = []
+        for slot in self.loader.slots:
+            val st = feature_state_label(slot.state)
+            val loaded = st == "loaded"
+            items.push(FeatureDrawerItem(
+                id: slot.manifest.id,
+                title: slot.manifest.title,
+                state_label: st,
+                estimated_kb: slot.manifest.estimated_kb,
+                mode_label: feature_load_mode_label(slot.mode),
+                loaded: loaded
+            ))
+        items
+
+    me _record_recent(title: text, path: text, modified: bool):
+        val safe_path = if path == "": title else: path
+        var next_list: [RecentDocItem] = []
+        next_list.push(RecentDocItem(title: title, path: safe_path, modified: modified))
+        for item in self.recent_docs:
+            if item.path != safe_path and next_list.len() < 10:
+                next_list.push(item)
+        self.recent_docs = next_list
 
     fn current_layout() -> OfficeMobileLayoutSpec:
         compute_office_mobile_layout(
@@ -110,6 +155,28 @@ class OfficeMobileApp:
     me set_theme(theme_name: text):
         self.host.set_theme(theme_name)
 
+    me dismiss_panel():
+        self.panel_title = ""
+        self.panel_text = ""
+
+    me new_document(title: text):
+        val safe_title = if title.trim() == "": "Untitled.txt" else: title.trim()
+        self.editor = BareTextEditor.new(safe_title)
+        self.panel_title = ""
+        self.panel_text = ""
+        self.active_tab = "edit"
+        self.last_message = "new_doc:" + safe_title
+
+    me save_current(path: text) -> text:
+        val target = if path.trim() == "":
+            (if self.editor.buffer.file_path != "": self.editor.buffer.file_path else: self.editor.buffer.title)
+        else:
+            path.trim()
+        self.editor.mark_saved()
+        self._record_recent(self.editor.buffer.title, target, false)
+        self.last_message = "saved:" + target
+        target
+
     me switch_tab(tab_name: text):
         val next = tab_name.trim().to_lower()
         if next == "" or next == self.active_tab:
@@ -118,6 +185,9 @@ class OfficeMobileApp:
         self.active_tab = next
 
     me navigate_back() -> bool:
+        if self.panel_title != "":
+            self.dismiss_panel()
+            return true
         if self.back_stack.len() == 0:
             return false
         val last_idx = self.back_stack.len() - 1
@@ -131,8 +201,22 @@ class OfficeMobileApp:
         self.active_tab = prev
         true
 
+    me load_feature(feature_id: text) -> Result<FeatureLoadReceipt, text>:
+        match self.loader.load(feature_id):
+            case Err(err):
+                self.last_message = "error:" + err
+                Err(err)
+            case Ok(receipt):
+                self.last_message = "loaded:" + feature_id
+                self.panel_title = "Feature Loaded"
+                self.panel_text = feature_id + " (" + receipt.estimated_loaded_kb.to_text() + " KB total)"
+                Ok(receipt)
+
     me open_file(path: text, content: text) -> Result<FeatureLoadReceipt?, text>:
         self.editor = BareTextEditor.open_plain(path, content)
+        self._record_recent(self.editor.buffer.title, path, false)
+        self.panel_title = ""
+        self.panel_text = ""
         match self.loader.load_for_file(path):
             case Err(err):
                 self.last_message = "error:" + err
@@ -156,9 +240,25 @@ class OfficeMobileApp:
             self.last_message = if ok: "redo:ok" else: "redo:empty"
             return Ok(self.last_message)
         if norm == "save":
-            self.editor.mark_saved()
-            self.last_message = "save:ok"
-            return Ok("save:ok")
+            val saved_path = self.save_current("")
+            return Ok("save:ok:" + saved_path)
+        if norm == "dismiss_panel":
+            self.dismiss_panel()
+            return Ok("panel:dismissed")
+        if norm.starts_with("feature_load:"):
+            val fid = cmd.substring(13, cmd.len()).trim()
+            match self.load_feature(fid):
+                case Err(err): return Err(err)
+                case Ok(_): return Ok("loaded:" + fid)
+        if norm.starts_with("feature_unload:"):
+            val fid = cmd.substring(15, cmd.len()).trim()
+            match self.unload_feature(fid, false):
+                case Err(err): return Err(err)
+                case Ok(kb): return Ok("unloaded:" + fid + ":kb=" + kb.to_text())
+        if norm.starts_with("new_doc:"):
+            val title = cmd.substring(8, cmd.len()).trim()
+            self.new_document(title)
+            return Ok(self.last_message)
         match find_feature_for_command(self.loader.catalog, norm):
             case None:
                 return Err("unknown command: " + cmd)
@@ -174,6 +274,8 @@ class OfficeMobileApp:
                                 Err(err)
                             case Ok(res):
                                 self.last_message = res
+                                self.panel_title = norm
+                                self.panel_text = res
                                 Ok(res)
 
     me unload_feature(feature_id: text, force: bool) -> Result<i64, text>:
@@ -183,11 +285,16 @@ class OfficeMobileApp:
                 Err(err)
             case Ok(reclaimed):
                 self.last_message = "unloaded:" + feature_id + ":kb=" + reclaimed.to_text()
+                self.panel_title = "Feature Unloaded"
+                self.panel_text = feature_id + " (-" + reclaimed.to_text() + " KB)"
                 Ok(reclaimed)
 
     me on_memory_warning(target_kb: i64) -> [text]:
         val evicted = self.loader.handle_memory_pressure(target_kb)
         self.last_message = "memory_evicted:" + evicted.len().to_text()
+        if evicted.len() > 0:
+            self.panel_title = "Memory Reclaimed"
+            self.panel_text = "Evicted " + evicted.len().to_text() + " feature(s)"
         evicted
 
     me suspend() -> text:
@@ -210,13 +317,20 @@ class OfficeMobileApp:
 
     fn render_tauri_ipc_json() -> text:
         val spec = self.current_layout()
-        self.host.render_envelope_json(
+        val store_mode = feature_load_mode_label(self.loader.preferred_mode)
+        self.host.render_envelope_json_full(
             spec,
             self.editor.buffer.title,
             self.editor.display_text_with_ime(),
             self.loader.loaded_feature_ids(),
             self.loader.estimated_loaded_kb(),
             self.editor.buffer.revision,
+            self.editor.is_modified(),
+            store_mode,
+            self.feature_drawer_items(),
+            self.recent_docs,
+            self.panel_title,
+            self.panel_text,
             self.status_line()
         )
 
@@ -251,6 +365,15 @@ class OfficeMobileApp:
             match self.open_file(ev.payload, ev.arg1):
                 case Err(err): return Err(err)
                 case Ok(_): return Ok(self.render_tauri_ipc_json())
+        if ev.kind == "save_file":
+            self.save_current(ev.payload)
+            return Ok(self.render_tauri_ipc_json())
+        if ev.kind == "new_doc":
+            self.new_document(ev.payload)
+            return Ok(self.render_tauri_ipc_json())
+        if ev.kind == "dismiss_panel":
+            self.dismiss_panel()
+            return Ok(self.render_tauri_ipc_json())
         if ev.kind == "resize":
             self.resize(ev.width, ev.height)
             return Ok(self.render_tauri_ipc_json())
@@ -260,6 +383,10 @@ class OfficeMobileApp:
         if ev.kind == "theme_change":
             self.set_theme(ev.payload)
             return Ok(self.render_tauri_ipc_json())
+        if ev.kind == "feature_load":
+            match self.load_feature(ev.payload):
+                case Err(err): return Err(err)
+                case Ok(_): return Ok(self.render_tauri_ipc_json())
         if ev.kind == "feature_unload":
             val force = ev.arg1 == "force"
             match self.unload_feature(ev.payload, force):
@@ -279,4 +406,8 @@ class OfficeMobileApp:
         if ev.kind == "tab":
             self.switch_tab(ev.payload)
             return Ok(self.render_tauri_ipc_json())
+        if ev.kind == "quit":
+            self.quit_requested = true
+            self.last_message = "quit"
+            return Ok("{\"type\":\"quit\",\"ok\":true}")
         Ok(self.render_tauri_ipc_json())

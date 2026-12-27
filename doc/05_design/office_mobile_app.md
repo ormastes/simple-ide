@@ -52,6 +52,16 @@
   - Layout & Lifecycle: `resize(width, height)`, `set_safe_insets(insets)`, `set_theme(theme)`, `navigate_back()`, `switch_tab(tab)`, `suspend()`, `resume()`, `save_state()`
   - Rendering: `current_layout()`, `render_tauri_ipc_json()`, `handle_tauri_event(raw)`
 
+### 1.7 `dynsmf_manifest.spl` (Phase 2)
+- `struct DynSmfArtifactEntry`: `feature_id`, `smf_path`, `abi_version` (`1`), `max_kb`, `android_dynsmf`, `ios_aot_capsule`, `dependencies: [text]`
+- `build_dynsmf_manifest(catalog)` / `render_dynsmf_manifest_sdn(entries)` / `validate_dynsmf_manifest(entries) -> Result<i64, text>`
+
+### 1.8 Phase 2 Interactive Shell & IPC
+- `layout.spl`: `FeatureDrawerItem`, `RecentDocItem`, `build_mobile_ui_html_full(...)` rendering Feature Loader Drawer (`active_tab == "features"`), Files/Recent pane (`active_tab == "files"` or Tablet `two_pane`), and contextual output panel / Inspector.
+- `tauri_host.spl`: adds `feature_load`, `save_file`, `new_doc`, `dismiss_panel`, `quit` event types and `active_tab`, `store_mode`, `modified` fields on the render JSON envelope.
+- `main.spl`: `--ipc` runs the live stdin/stdout JSON event loop (`rt_stdin_read_line()` -> `handle_tauri_event` -> render JSON envelope).
+- `platform/mobile/tauri/src-tauri/`: Rust Tauri 2.0 shell (`ipc.rs`, `lib.rs`, `main.rs`) + zero-CDN `dist/index.html`.
+
 ## 2. Error Handling Rules
 
 - Missing feature ID -> `Err("unknown feature: ...")`

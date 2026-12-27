@@ -26,6 +26,7 @@ fn _core_mobile_files() -> [text]:
     [
         "src/office/mobile/bare_editor.spl",
         "src/office/mobile/feature_manifest.spl",
+        "src/office/mobile/dynsmf_manifest.spl",
         "src/office/mobile/feature_loader.spl",
         "src/office/mobile/layout.spl",
         "src/office/mobile/tauri_host.spl",

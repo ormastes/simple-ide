@@ -4,8 +4,11 @@ use std.spec.{describe, it, expect}
 use office.mobile.layout.{
     MobileFormFactorPreset,
     MobileSafeInsets,
+    FeatureDrawerItem,
+    RecentDocItem,
     compute_office_mobile_layout,
-    build_mobile_ui_html
+    build_mobile_ui_html,
+    build_mobile_ui_html_full
 }
 
 describe "Office mobile Phone & Tablet layout":
@@ -61,3 +64,17 @@ describe "Office mobile Phone & Tablet layout":
         expect(tab_l.two_pane).to_equal(true)
         expect(tab_l.show_outline_pane).to_equal(true)
         expect(tab_l.show_inspector_pane).to_equal(true)
+
+    it "renders interactive Feature Loader Drawer and Files pane with Load/Unload actions":
+        val spec = compute_office_mobile_layout("android", MobileFormFactorPreset.PhonePortrait, 390, 844, MobileSafeInsets.zero(), "aqua_light", "features", 1, true)
+        val drawer = [
+            FeatureDrawerItem(id: "office.word.rich_text", title: "Rich Text Formatting", state_label: "loaded", estimated_kb: 96, mode_label: "dyn_smf", loaded: true),
+            FeatureDrawerItem(id: "office.word.tables", title: "Tables", state_label: "dormant", estimated_kb: 64, mode_label: "dyn_smf", loaded: false)
+        ]
+        val recents = [RecentDocItem(title: "notes.txt", path: "notes.txt", modified: false)]
+        val html = build_mobile_ui_html_full(spec, "notes.txt", "hello", ["office.word.rich_text"], drawer, recents, "word.bold", "**hello**", "Rich(1)")
+        expect(html).to_contain("office-feature-drawer")
+        expect(html).to_contain("feature_unload:office.word.rich_text")
+        expect(html).to_contain("feature_load:office.word.tables")
+        expect(html).to_contain("office-contextual-panel")
+        expect(html).to_contain("data-opaque=\"true\"")

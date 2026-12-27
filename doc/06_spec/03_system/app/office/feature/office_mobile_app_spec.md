@@ -40,5 +40,12 @@ rich document extensions.
 
 ## Scenario 5: Strict Import-Closure Firewall (`NFR-MOB-001`, `NFR-MOB-006`)
 
-1. Scan all core modules in `src/office/mobile/{bare_editor,feature_manifest,feature_loader,layout,tauri_host,app}.spl`.
+1. Scan all core modules in `src/office/mobile/{bare_editor,feature_manifest,dynsmf_manifest,feature_loader,layout,tauri_host,app}.spl`.
 2. Confirm zero `use` lines reference heavy Office modules (`word`, `sheets`, `slides`, `mail`, `planner`, `notes`, `database`, `publisher`, `odf_ooxml`, `pptx_export`) or `feature_bridge`.
+
+## Scenario 6: Interactive Feature Drawer, DynSMF Manifest & Live Tauri 2.0 Shell (`REQ-MOB-006`, `REQ-MOB-007`, `REQ-MOB-011`)
+
+1. Switch to `features` tab and confirm the Feature Loader Drawer renders all 10 features with `Load`/`Unload` controls and store mode (`dyn_smf` on Android / `lazy_aot_capsule` on iOS).
+2. Send JSON `{"type":"feature_load","payload":"office.word.tables"}` over `--ipc` and verify both `office.word.rich_text` and `office.word.tables` load automatically.
+3. Validate the SDN artifact manifest via `validate_dynsmf_manifest(build_dynsmf_manifest(catalog))` (`10` valid entries, `abi_version = 1`).
+4. Run `cargo test` in `platform/mobile/tauri/src-tauri` to verify the Tauri 2.0 Rust IPC envelope parser, mobile `InProcess` policy, and lifecycle focus transitions.

@@ -243,7 +243,7 @@ jobs:
             echo "Extra check PASS (src/office/math_editor.spl)"
           fi
 
-          for _mob in src/office/mobile/bare_editor.spl src/office/mobile/feature_manifest.spl src/office/mobile/feature_loader.spl src/office/mobile/layout.spl src/office/mobile/tauri_host.spl src/office/mobile/app.spl src/office/mobile/feature_bridge.spl src/office/mobile/main.spl; do
+          for _mob in src/office/mobile/bare_editor.spl src/office/mobile/feature_manifest.spl src/office/mobile/dynsmf_manifest.spl src/office/mobile/feature_loader.spl src/office/mobile/layout.spl src/office/mobile/tauri_host.spl src/office/mobile/app.spl src/office/mobile/feature_bridge.spl src/office/mobile/main.spl; do
             echo "=== Mobile Office compile check: $_mob ==="
             mob_rc=0
             mob_out="$RUNNER_TEMP/$(basename "$_mob" .spl).smf"

@@ -13,7 +13,10 @@ use office.mobile.layout.{
     MobileFormFactorPreset,
     MobileSafeInsets,
     OfficeMobileLayoutSpec,
-    build_mobile_ui_html
+    FeatureDrawerItem,
+    RecentDocItem,
+    build_mobile_ui_html,
+    build_mobile_ui_html_full
 }
 
 pub val TAURI_MOBILE_IPC_VERSION: i64 = 1
@@ -226,8 +229,18 @@ fn _parse_tauri_json_event(trimmed: text) -> TauriMobileEvent:
         return TauriMobileEvent(kind: "safe_insets", payload: "", arg1: "", arg2: "", width: 0, height: 0, insets: parsed)
     if ev_type == "theme_change" or ev_type == "theme":
         return TauriMobileEvent(kind: "theme_change", payload: payload, arg1: "", arg2: "", width: 0, height: 0, insets: zero)
+    if ev_type == "feature_load" or ev_type == "load":
+        return TauriMobileEvent(kind: "feature_load", payload: payload, arg1: arg1, arg2: "", width: 0, height: 0, insets: zero)
     if ev_type == "feature_unload" or ev_type == "unload":
         return TauriMobileEvent(kind: "feature_unload", payload: payload, arg1: arg1, arg2: "", width: 0, height: 0, insets: zero)
+    if ev_type == "save_file" or ev_type == "save":
+        return TauriMobileEvent(kind: "save_file", payload: payload, arg1: "", arg2: "", width: 0, height: 0, insets: zero)
+    if ev_type == "new_doc":
+        return TauriMobileEvent(kind: "new_doc", payload: payload, arg1: "", arg2: "", width: 0, height: 0, insets: zero)
+    if ev_type == "dismiss_panel":
+        return TauriMobileEvent(kind: "dismiss_panel", payload: "", arg1: "", arg2: "", width: 0, height: 0, insets: zero)
+    if ev_type == "quit" or ev_type == "exit":
+        return TauriMobileEvent(kind: "quit", payload: "", arg1: "", arg2: "", width: 0, height: 0, insets: zero)
     if ev_type == "memory_warning":
         return TauriMobileEvent(kind: "memory_warning", payload: payload, arg1: "", arg2: "", width: 0, height: 0, insets: zero)
     if ev_type == "lifecycle_suspend" or ev_type == "suspend":
@@ -288,8 +301,18 @@ pub fn parse_tauri_mobile_event(raw: text) -> TauriMobileEvent:
         return TauriMobileEvent(kind: "safe_insets", payload: "", arg1: "", arg2: "", width: 0, height: 0, insets: parsed)
     if head == "theme_change" or head == "theme":
         return TauriMobileEvent(kind: "theme_change", payload: p1, arg1: "", arg2: "", width: 0, height: 0, insets: zero)
+    if head == "feature_load" or head == "load":
+        return TauriMobileEvent(kind: "feature_load", payload: p1, arg1: p2, arg2: "", width: 0, height: 0, insets: zero)
     if head == "feature_unload" or head == "unload":
         return TauriMobileEvent(kind: "feature_unload", payload: p1, arg1: p2, arg2: "", width: 0, height: 0, insets: zero)
+    if head == "save_file" or head == "save":
+        return TauriMobileEvent(kind: "save_file", payload: p1, arg1: "", arg2: "", width: 0, height: 0, insets: zero)
+    if head == "new_doc":
+        return TauriMobileEvent(kind: "new_doc", payload: p1, arg1: "", arg2: "", width: 0, height: 0, insets: zero)
+    if head == "dismiss_panel":
+        return TauriMobileEvent(kind: "dismiss_panel", payload: "", arg1: "", arg2: "", width: 0, height: 0, insets: zero)
+    if head == "quit" or head == "exit":
+        return TauriMobileEvent(kind: "quit", payload: "", arg1: "", arg2: "", width: 0, height: 0, insets: zero)
     if head == "memory_warning":
         return TauriMobileEvent(kind: "memory_warning", payload: p1, arg1: "", arg2: "", width: 0, height: 0, insets: zero)
     if head == "lifecycle_suspend" or head == "suspend":
@@ -415,16 +438,32 @@ class TauriMobileHost:
             resume_render_count: self.lifecycle.resume_render_count + 1
         )
 
-    fn render_envelope_json(
+    fn render_envelope_json_full(
         spec: OfficeMobileLayoutSpec,
         doc_title: text,
         doc_text: text,
         loaded_features: [text],
         loaded_kb: i64,
         revision: i64,
+        modified: bool,
+        store_mode: text,
+        drawer_items: [FeatureDrawerItem],
+        recent_docs: [RecentDocItem],
+        panel_title: text,
+        panel_text: text,
         status_line: text
     ) -> text:
-        val html = build_mobile_ui_html(spec, doc_title, doc_text, loaded_features, status_line)
+        val html = build_mobile_ui_html_full(
+            spec,
+            doc_title,
+            doc_text,
+            loaded_features,
+            drawer_items,
+            recent_docs,
+            panel_title,
+            panel_text,
+            status_line
+        )
         val css = generate_mobile_theme_css(spec.theme_name, spec.touch_target_min_px, self.insets)
         val feats_json = _string_array_json(loaded_features)
         val sem_json = "{\"device\":\"" + _json_escape(spec.device_class) + "\",\"nav\":\"" + _json_escape(spec.nav_pattern) + "\",\"two_pane\":" + spec.two_pane.to_text() + ",\"touch_min\":" + spec.touch_target_min_px.to_text() + ",\"content_well_opaque\":" + spec.content_well_opaque.to_text() + ",\"content_well_blur_px\":" + spec.content_well_blur_px.to_text() + "}"
@@ -432,10 +471,13 @@ class TauriMobileHost:
             ",\"protocol\":\"" + _json_escape(self.config.tauri_protocol) + "\"" +
             ",\"backend\":\"" + _json_escape(self.backend_label()) + "\"" +
             ",\"platform\":\"" + _json_escape(self.config.platform) + "\"" +
+            ",\"store_mode\":\"" + _json_escape(store_mode) + "\"" +
             ",\"form_factor\":\"" + _json_escape(spec.device_class) + "\"" +
             ",\"nav\":\"" + _json_escape(spec.nav_pattern) + "\"" +
+            ",\"active_tab\":\"" + _json_escape(spec.active_tab) + "\"" +
             ",\"two_pane\":" + spec.two_pane.to_text() +
             ",\"bare_mode\":" + spec.bare_mode.to_text() +
+            ",\"modified\":" + modified.to_text() +
             ",\"loaded_count\":" + loaded_features.len().to_text() +
             ",\"loaded_kb\":" + loaded_kb.to_text() +
             ",\"loaded_features\":" + feats_json +
@@ -446,3 +488,15 @@ class TauriMobileHost:
             ",\"html\":\"" + _json_escape(html) + "\"" +
             ",\"css\":\"" + _json_escape(css) + "\"" +
             ",\"semantic\":" + sem_json + "}"
+
+    fn render_envelope_json(
+        spec: OfficeMobileLayoutSpec,
+        doc_title: text,
+        doc_text: text,
+        loaded_features: [text],
+        loaded_kb: i64,
+        revision: i64,
+        status_line: text
+    ) -> text:
+        val mode = if self.config.platform == "ios" or self.config.platform == "ipados": "lazy_aot_capsule" else: "dyn_smf"
+        self.render_envelope_json_full(spec, doc_title, doc_text, loaded_features, loaded_kb, revision, false, mode, [], [], "", "", status_line)

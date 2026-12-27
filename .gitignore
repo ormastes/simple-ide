@@ -1,5 +1,6 @@
 .simple/
 build/
+platform/mobile/tauri/src-tauri/target/
 *.smf
 *.o
 *.log

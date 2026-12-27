@@ -55,3 +55,8 @@ describe "TauriMobileHost default Tauri 2.0 backend":
         expect(js.kind).to_equal("lifecycle_suspend")
         val jres = parse_tauri_mobile_event("{\"type\":\"lifecycle_resume\"}")
         expect(jres.kind).to_equal("lifecycle_resume")
+        val jfl = parse_tauri_mobile_event("{\"type\":\"feature_load\",\"payload\":\"office.word.tables\"}")
+        expect(jfl.kind).to_equal("feature_load")
+        expect(jfl.payload).to_equal("office.word.tables")
+        val jq = parse_tauri_mobile_event("{\"type\":\"quit\"}")
+        expect(jq.kind).to_equal("quit")
