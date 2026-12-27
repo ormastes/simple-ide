@@ -34,12 +34,13 @@ fn gui_shell_render_frame(state: GuiShellState, spatial_dock: bool = false) -> G
     val buffer = state.ctrl.active_buffer()
     var tab_bar = gui_render_tab_bar_html(state.ctrl.session)
     if tab_bar == "<div class=\"tab-bar\"></div>" and state.ctrl.session.documents.len() > 0:
-        var fallback_tabs = "<div class=\"tab-bar\">"
+        var fallback_tabs = "<div class=\"tab-bar\" data-tab-mode=\"keyed\">"
         var dti: i64 = 0
         while dti < state.ctrl.session.documents.len():
             val doc_item = state.ctrl.session.documents[dti]
+            val doc_key = if doc_item.path() != "": doc_item.path() else: "doc-" + dti.to_text()
             val active_cls = if dti == state.ctrl.session.active_index or (state.ctrl.session.active_index < 0 and dti == 0) then " active" else: ""
-            fallback_tabs = fallback_tabs + "<div class=\"tab" + active_cls + "\" data-event=\"tab-select\" data-value=\"" + dti.to_text() + "\">" + _gui_shell_escape_html(doc_item.display_name()) + "</div>"
+            fallback_tabs = fallback_tabs + "<div class=\"tab" + active_cls + "\" data-event=\"tab-select\" data-value=\"" + dti.to_text() + "\" data-tab-key=\"" + _gui_shell_escape_html(doc_key) + "\">" + _gui_shell_escape_html(doc_item.display_name()) + "</div>"
             dti = dti + 1
         tab_bar = fallback_tabs + "</div>"
     var file_tree_html = ""

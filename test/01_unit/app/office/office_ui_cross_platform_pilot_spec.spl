@@ -1,0 +1,130 @@
+"""
+## Purpose and audience
+Unit specification for the UI-08 Simple IDE & Office cross-platform UI pilot
+(`src/office/theme.spl`, `src/office/mobile/layout.spl`).
+
+Verifies:
+1. Installed theme catalog discovery (all 9 built-in variants + overlay `harbor_dark`),
+   `common.ui.theme_manager.ThemeManager` preview/apply/surface-override isolation,
+   and per-app Office/IDE accent color preservation (`word`, `sheets`, `slides`, `ide`).
+2. Keyed document tab identity (`common.ui.builder.{TabItem, keyed_tabs, keyed_tabs_reorder, keyed_tabs_close}`)
+   preserving active document URI/path key and dirty flags across reorder and close.
+3. Workspace `HeaderSpec` (`common.ui.chrome_layout`) layout invariants and unified
+   adaptive layout (`common.ui.adaptive_scaffold.resolve_adaptive_layout`) across
+   390x844 portrait touch, 900x390 short landscape touch, 840x600 rail+two-pane,
+   and 960x600 sidebar+two-pane.
+"""
+
+use std.spec.{describe, it, expect, step}
+use common.ui.builder.{TabItem}
+use common.ui.chrome_layout.{
+    WindowFrameMode, ChromeStyle, default_host_chrome_reservations,
+    compute_chrome_layout, verify_chrome_layout_invariants
+}
+use office.theme.{
+    OFFICE_DEFAULT_THEME_ID,
+    office_installed_theme_ids,
+    office_theme_manager,
+    office_canonical_theme_id,
+    office_is_dark_theme_id,
+    office_theme_for_id,
+    office_theme_for_manager,
+    office_theme,
+    office_document_keyed_tabs,
+    office_reorder_document_tabs,
+    office_close_document_tab,
+    office_workspace_header_spec,
+    office_resolve_workspace_layout
+}
+
+describe "UI-08 Simple IDE & Office cross-platform UI pilot":
+
+    it "discovers all 9 built-in themes plus harbor_dark overlay and resolves scoped ThemeManager overrides":
+        step("Verify all 9 built-in theme IDs are present in office_installed_theme_ids")
+        val installed = office_installed_theme_ids()
+        val builtins = [
+            "liquid_light", "liquid_dark", "aqua_light", "aqua_dark",
+            "glass_light", "glass_dark", "fluid_light", "fluid_dark", "aetheric_dark"
+        ]
+        for bid in builtins:
+            expect(installed.contains(bid)).to_be(true)
+            val resolved = office_theme_for_id("ide", bid)
+            expect(resolved.name).to_equal(bid)
+
+        step("Verify harbor_dark overlay theme and surface-scoped overrides via ThemeManager")
+        var mgr = office_theme_manager()
+        val _ = mgr.register_theme_id("harbor_dark")
+        expect(mgr.preview("harbor_dark").ok).to_be(true)
+        val preview_theme = office_theme_for_manager("ide", mgr, "editor-win-1")
+        expect(preview_theme.name).to_equal("harbor_dark")
+        expect(office_is_dark_theme_id("harbor_dark")).to_be(true)
+
+        val _ = mgr.cancel_preview()
+        val _ = mgr.apply("aqua_light", "desktop", "")
+        val _ = mgr.apply("liquid_dark", "surface", "terminal-dock")
+        expect(office_theme_for_manager("word", mgr, "writer-win").name).to_equal("aqua_light")
+        expect(office_theme_for_manager("ide", mgr, "terminal-dock").name).to_equal("liquid_dark")
+
+        step("Verify distinct per-app accent colors and backwards-compatible office_theme(app, dark)")
+        val word_light = office_theme_for_id("word", "aqua_light")
+        val sheets_light = office_theme_for_id("sheets", "aqua_light")
+        val slides_dark = office_theme_for_id("slides", "liquid_dark")
+        expect(word_light.colors.accent.to_css() == sheets_light.colors.accent.to_css()).to_be(false)
+        expect(slides_dark.name).to_equal("liquid_dark")
+        expect(office_theme("word", false).name).to_equal("ios_light")
+        expect(office_theme("word", true).name).to_equal("ios_dark")
+        expect(office_canonical_theme_id("unknown_theme_xyz")).to_equal(OFFICE_DEFAULT_THEME_ID)
+
+    it "preserves keyed document tab identity and dirty markers across reorder and close":
+        step("Create three keyed IDE/Office document tabs with one dirty buffer")
+        val docs = [
+            TabItem(key: "src/ide/main.spl", label: "main.spl", closable: true, dirty: false),
+            TabItem(key: "src/office/theme.spl", label: "theme.spl", closable: true, dirty: true),
+            TabItem(key: "README.md", label: "README.md", closable: true, dirty: false)
+        ]
+        val initial_bar = office_document_keyed_tabs("ide_doc_tabs", docs, "src/office/theme.spl")
+        expect(initial_bar.get_prop("tab_mode")).to_equal("keyed")
+        expect(initial_bar.get_prop("active_tab_key")).to_equal("src/office/theme.spl")
+
+        step("Reorder dirty theme.spl tab to index 0 and verify active key remains src/office/theme.spl")
+        val reordered = office_reorder_document_tabs(docs, 1, 0)
+        expect(reordered[0].key).to_equal("src/office/theme.spl")
+        expect(reordered[0].dirty).to_be(true)
+        val reordered_bar = office_document_keyed_tabs("ide_doc_tabs", reordered, "src/office/theme.spl")
+        expect(reordered_bar.get_prop("active_tab_key")).to_equal("src/office/theme.spl")
+        expect(reordered_bar.get_prop("tab_keys")).to_equal("src/office/theme.spl,src/ide/main.spl,README.md")
+
+        step("Close src/ide/main.spl and verify active key stays on src/office/theme.spl")
+        val (after_close, next_active) = office_close_document_tab(reordered, "src/office/theme.spl", "src/ide/main.spl")
+        expect(after_close.len()).to_equal(2)
+        expect(next_active).to_equal("src/office/theme.spl")
+
+    it "validates HeaderSpec invariants and Section 8 adaptive layout thresholds":
+        step("Verify workspace HeaderSpec satisfies ChromeLayout non-overlap and drag-region invariants")
+        val spec = office_workspace_header_spec("Simple IDE", "src/office/theme.spl", 3, false, false, "linux", false)
+        val layout_wide = compute_chrome_layout(
+            960, 600, WindowFrameMode.Client, ChromeStyle.Studio, spec,
+            default_host_chrome_reservations(0, 138, 38, true, true), 1000, 1
+        )
+        expect(verify_chrome_layout_invariants(layout_wide).len()).to_equal(0)
+
+        step("Verify Section 8 worked layout cases via common.ui.adaptive_scaffold")
+        val phone_p = office_resolve_workspace_layout(390, 460, "ios", true, true, true)
+        expect(phone_p.nav_pattern).to_equal("bottom")
+        expect(phone_p.two_pane).to_be(false)
+
+        val short_land = office_resolve_workspace_layout(900, 390, "android", true, true, true)
+        expect(short_land.nav_pattern).to_equal("rail")
+        expect(short_land.two_pane).to_be(false)
+
+        val desk_840 = office_resolve_workspace_layout(840, 600, "linux", false, true, true)
+        expect(desk_840.nav_pattern).to_equal("rail")
+        expect(desk_840.nav_width).to_equal(72)
+        expect(desk_840.two_pane).to_be(true)
+        expect(desk_840.content_width).to_equal(768)
+
+        val desk_960 = office_resolve_workspace_layout(960, 600, "linux", false, true, true)
+        expect(desk_960.nav_pattern).to_equal("sidebar")
+        expect(desk_960.nav_width).to_equal(240)
+        expect(desk_960.two_pane).to_be(true)
+        expect(desk_960.content_width).to_equal(720)
