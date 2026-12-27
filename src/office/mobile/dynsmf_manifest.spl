@@ -1,0 +1,83 @@
+#![allow(primitive_api)]
+# Simple Office Mobile - DynSMF Artifact Manifest (SDN)
+#
+# Maps the lightweight FeatureManifest catalog to concrete versioned dynamic
+# loading metadata (Android DynSmf .smf modules and iOS dormant AOT capsules).
+# Zero heavy Office imports.
+
+use office.mobile.feature_manifest.{FeatureManifest}
+
+pub val DYNSMF_MANIFEST_ABI_VERSION: i64 = 1
+
+struct DynSmfArtifactEntry:
+    feature_id: text
+    smf_path: text
+    abi_version: i64
+    max_kb: i64
+    android_dynsmf: bool
+    ios_aot_capsule: bool
+    dependencies: [text]
+
+pub fn build_dynsmf_manifest(catalog: [FeatureManifest]) -> [DynSmfArtifactEntry]:
+    var out: [DynSmfArtifactEntry] = []
+    for m in catalog:
+        out.push(DynSmfArtifactEntry(
+            feature_id: m.id,
+            smf_path: m.smf_artifact,
+            abi_version: DYNSMF_MANIFEST_ABI_VERSION,
+            max_kb: m.estimated_kb,
+            android_dynsmf: m.allow_android_dynsmf,
+            ios_aot_capsule: m.allow_ios_aot,
+            dependencies: m.dependencies
+        ))
+    out
+
+fn _join_deps(deps: [text]) -> text:
+    if deps.len() == 0:
+        return ""
+    var out = ""
+    var i: i64 = 0
+    while i < deps.len():
+        if i > 0:
+            out = out + ";"
+        out = out + deps[i]
+        i = i + 1
+    out
+
+pub fn render_dynsmf_manifest_sdn(entries: [DynSmfArtifactEntry]) -> text:
+    var out = "# Simple Office Mobile DynSMF Artifact Manifest\n"
+    out = out + "manifest_meta |field, value|\n"
+    out = out + "    schema, simple.office-mobile-dynsmf/v1\n"
+    out = out + "    abi_version, " + DYNSMF_MANIFEST_ABI_VERSION.to_text() + "\n"
+    out = out + "    entry_count, " + entries.len().to_text() + "\n\n"
+    out = out + "feature_artifacts |feature_id, smf_path, abi_version, max_kb, android_dynsmf, ios_aot_capsule, dependencies|\n"
+    for e in entries:
+        out = out + "    " + e.feature_id + ", " + e.smf_path + ", " + e.abi_version.to_text() + ", " + e.max_kb.to_text() + ", " + e.android_dynsmf.to_text() + ", " + e.ios_aot_capsule.to_text() + ", \"" + _join_deps(e.dependencies) + "\"\n"
+    out
+
+fn _contains_id(ids: [text], target: text) -> bool:
+    for item in ids:
+        if item == target:
+            return true
+    false
+
+pub fn validate_dynsmf_manifest(entries: [DynSmfArtifactEntry]) -> Result<i64, text>:
+    var seen: [text] = []
+    for e in entries:
+        if e.feature_id.trim() == "":
+            return Err("invalid dynsmf entry: empty feature_id")
+        if _contains_id(seen, e.feature_id):
+            return Err("duplicate dynsmf feature_id: " + e.feature_id)
+        if e.smf_path.trim() == "" or not e.smf_path.ends_with(".smf"):
+            return Err("invalid smf_path for " + e.feature_id + ": " + e.smf_path)
+        if e.abi_version != DYNSMF_MANIFEST_ABI_VERSION:
+            return Err("unsupported abi_version for " + e.feature_id + ": " + e.abi_version.to_text())
+        if e.max_kb <= 0:
+            return Err("invalid max_kb for " + e.feature_id + ": " + e.max_kb.to_text())
+        seen.push(e.feature_id)
+
+    for e in entries:
+        for dep in e.dependencies:
+            if not _contains_id(seen, dep):
+                return Err("missing dynsmf dependency '" + dep + "' referenced by '" + e.feature_id + "'")
+    Ok(entries.len())

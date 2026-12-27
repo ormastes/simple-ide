@@ -44,12 +44,14 @@ All feature integration crosses `DynamicFeatureLoader` via metadata records, top
 |--------|---------|------------|
 | `src/office/mobile/bare_editor.spl` | Plain-text buffer, cursor, selection, IME composition, bounded undo/redo | Pure Simple std types only |
 | `src/office/mobile/feature_manifest.spl` | Declarative metadata catalog (10 features), trigger index, topological DFS with cycle check | Pure Simple std types only |
+| `src/office/mobile/dynsmf_manifest.spl` | Versioned SDN DynSMF artifact manifest builder, serializer, and validator (`abi_version = 1`) | `feature_manifest` |
 | `src/office/mobile/feature_loader.spl` | State machine (`Dormant`/`Loading`/`Loaded`/`Unloading`/`Unloaded`/`Failed`), store policy gate (`DynSmfOnDemand` vs `LazyCapsuleAot`), LRU memory eviction, handler dispatch | `feature_manifest` |
-| `src/office/mobile/layout.spl` | Phone/Tablet breakpoints (`600/840` W, `480/900` H), safe-area & IME insets, nav pattern (`bottom`/`rail`/`sidebar`), Golden Material Layering Law HTML/CSS generation | Pure Simple std types only |
-| `src/office/mobile/tauri_host.spl` | Default Tauri 2.0 backend config, render IPC JSON envelope, event parser, suspend/resume snapshot contract | `layout` |
-| `src/office/mobile/app.spl` | Coordinator owning `BareTextEditor`, `DynamicFeatureLoader`, `TauriMobileHost`, Back stack, active tab, live resize reflow | `bare_editor`, `feature_manifest`, `feature_loader`, `layout`, `tauri_host` |
+| `src/office/mobile/layout.spl` | Phone/Tablet breakpoints (`600/840` W, `480/900` H), safe-area & IME insets, nav pattern (`bottom`/`rail`/`sidebar`), Feature Loader Drawer, Files/Recent list, contextual output panel, Golden Material Layering Law HTML/CSS generation | Pure Simple std types only |
+| `src/office/mobile/tauri_host.spl` | Default Tauri 2.0 backend config, render IPC JSON envelope (`active_tab`, `store_mode`, `modified`), pipe + JSON event parser (`feature_load`, `save_file`, `new_doc`, `dismiss_panel`, `quit`), suspend/resume snapshot contract | `layout` |
+| `src/office/mobile/app.spl` | Coordinator owning `BareTextEditor`, `DynamicFeatureLoader`, `TauriMobileHost`, Back stack, active tab, recent docs, contextual panel, live resize reflow | `bare_editor`, `feature_manifest`, `feature_loader`, `layout`, `tauri_host` |
 | `src/office/mobile/feature_bridge.spl` | Isolated adapter registering concrete feature handlers (Word rich text, Tables, Outline, Find/Replace, Markdown, OOXML/ODF codec, Calc, Slides, Mail, Planner) | `feature_loader`, `feature_manifest` |
-| `src/office/mobile/main.spl` | CLI/host entrypoint (`--target`, `--form-factor`, `--gui`, `--width`, `--height`, `--theme`, `--file`, `--probe`) | `app`, `tauri_host`, `layout`, `feature_loader` |
+| `src/office/mobile/main.spl` | CLI/host entrypoint (`--target`, `--form-factor`, `--gui`, `--width`, `--height`, `--theme`, `--file`, `--probe`, `--ipc` live loop) | `app`, `tauri_host`, `layout`, `feature_loader` |
+| `platform/mobile/tauri/` | Runnable Tauri 2.0 Rust + WebView shell (`dist/index.html`, `src-tauri/src/{ipc,lib,main}.rs`, ACL capabilities) | Tauri 2.0 (`ipc_version = 1`) |
 
 ## 4. SDK Integration (`ormastes/simple` `release/1.0.0`)
 

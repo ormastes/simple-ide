@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Simple Office Mobile</title>
+  <style id="office-base-style">
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body, #office-root { width: 100%; height: 100%; overflow: hidden; font-family: "Inter", "Noto Sans", system-ui, -apple-system, sans-serif; }
+    .office-mobile-root { display: flex; flex-direction: column; width: 100%; height: 100%; }
+    .office-topbar { display: flex; align-items: center; gap: 8px; padding: 0 12px; border-bottom: 1px solid rgba(128,128,128,0.22); }
+    .office-title { font-weight: 600; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .office-badge { font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid rgba(128,128,128,0.35); text-transform: uppercase; letter-spacing: 0.04em; }
+    .office-workspace { flex: 1; display: flex; min-height: 0; overflow: hidden; }
+    .office-nav { display: flex; flex-direction: column; gap: 6px; padding: 8px; border-right: 1px solid rgba(128,128,128,0.22); }
+    .office-bottom-bar, .office-ime-strip { display: flex; flex-direction: row; align-items: center; justify-content: space-around; border-top: 1px solid rgba(128,128,128,0.22); border-right: none; }
+    .office-list-pane { width: 264px; min-width: 220px; padding: 10px; border-right: 1px solid rgba(128,128,128,0.22); overflow-y: auto; }
+    .office-inspector { width: 240px; min-width: 200px; padding: 10px; border-left: 1px solid rgba(128,128,128,0.22); overflow-y: auto; }
+    .office-editor-column { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+    .office-feature-toolbar { display: flex; gap: 6px; padding: 4px 8px; border-bottom: 1px solid rgba(128,128,128,0.2); overflow-x: auto; }
+    .office-drawer, .office-contextual-panel { padding: 12px; border-bottom: 1px solid rgba(128,128,128,0.22); max-height: 45%; overflow-y: auto; }
+    .office-feature-list, .office-recent-list { list-style: none; display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+    .office-feature-item { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+    .office-feature-meta { font-size: 11px; opacity: 0.72; flex: 1; text-align: right; }
+    .office-panel-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+    .office-panel-body { font-family: "JetBrains Mono", "Noto Sans Mono", monospace; font-size: 12px; white-space: pre-wrap; }
+    .office-bare-editor { flex: 1; padding: 14px; font-size: 15px; line-height: 1.55; resize: none; outline: none; }
+    .office-statusbar { font-size: 11px; padding: 4px 12px; border-top: 1px solid rgba(128,128,128,0.18); opacity: 0.8; }
+    button { border: 1px solid rgba(128,128,128,0.3); border-radius: var(--radius-sm, 6px); background: transparent; color: inherit; cursor: pointer; padding: 0 10px; font-size: 13px; }
+  </style>
+  <style id="office-theme-style"></style>
+</head>
+<body>
+  <div id="office-root">
+    <div style="padding:24px;text-align:center;">
+      <p>Starting Simple Office Mobile (Tauri 2.0)...</p>
+    </div>
+  </div>
+  <script>
+    (function () {
+      const rootEl = document.getElementById("office-root");
+      const themeEl = document.getElementById("office-theme-style");
+      let isComposing = false;
+      let lastText = "";
+
+      function tauriCore() {
+        if (window.__TAURI__ && window.__TAURI__.core) return window.__TAURI__.core;
+        if (window.__TAURI_INTERNALS__) return window.__TAURI_INTERNALS__;
+        return null;
+      }
+
+      async function sendEvent(payload) {
+        const core = tauriCore();
+        if (!core || typeof core.invoke !== "function") return;
+        try {
+          const envelope = await core.invoke("send_office_event", {
+            eventJson: JSON.stringify(payload)
+          });
+          if (envelope) applyEnvelope(envelope);
+        } catch (err) {
+          console.error("[office-mobile] invoke error:", err);
+        }
+      }
+
+      function applyEnvelope(raw) {
+        const env = typeof raw === "string" ? JSON.parse(raw) : raw;
+        if (!env || env.type !== "render") return;
+        if (typeof env.css === "string") {
+          themeEl.textContent = env.css;
+        }
+        if (typeof env.html === "string") {
+          const prevEditor = rootEl.querySelector(".office-bare-editor");
+          const hadFocus = prevEditor && document.activeElement === prevEditor;
+          const selStart = hadFocus ? prevEditor.selectionStart : null;
+          const selEnd = hadFocus ? prevEditor.selectionEnd : null;
+          rootEl.innerHTML = env.html;
+          const nextEditor = rootEl.querySelector(".office-bare-editor");
+          if (nextEditor) {
+            lastText = nextEditor.value;
+            if (hadFocus) {
+              nextEditor.focus();
+              if (selStart !== null && selEnd !== null) {
+                nextEditor.setSelectionRange(selStart, selEnd);
+              }
+            }
+          }
+        }
+      }
+
+      rootEl.addEventListener("input", function (ev) {
+        const target = ev.target;
+        if (!target || !target.classList || !target.classList.contains("office-bare-editor")) return;
+        if (isComposing) return;
+        const val = target.value;
+        if (val !== lastText) {
+          lastText = val;
+          sendEvent({ type: "open_file", payload: "", arg1: val });
+        }
+      });
+
+      rootEl.addEventListener("compositionstart", function () { isComposing = true; });
+      rootEl.addEventListener("compositionupdate", function (ev) {
+        sendEvent({ type: "ime_compose", payload: ev.data || "" });
+      });
+      rootEl.addEventListener("compositionend", function (ev) {
+        isComposing = false;
+        sendEvent({ type: "ime_commit", payload: ev.data || "" });
+      });
+
+      rootEl.addEventListener("click", function (ev) {
+        const btn = ev.target && ev.target.closest ? ev.target.closest("button") : null;
+        if (!btn) return;
+        const action = btn.getAttribute("data-action");
+        if (action && action.startsWith("tab:")) {
+          sendEvent({ type: "tab", payload: action.slice(4) });
+          return;
+        }
+        const cmd = btn.getAttribute("data-cmd");
+        if (!cmd) return;
+        if (cmd.startsWith("feature_load:")) {
+          sendEvent({ type: "feature_load", payload: cmd.slice(13) });
+        } else if (cmd.startsWith("feature_unload:")) {
+          sendEvent({ type: "feature_unload", payload: cmd.slice(15) });
+        } else if (cmd.startsWith("new_doc:")) {
+          sendEvent({ type: "new_doc", payload: cmd.slice(8) });
+        } else if (cmd.startsWith("open_file:")) {
+          sendEvent({ type: "open_file", payload: cmd.slice(10), arg1: "" });
+        } else if (cmd === "undo" || cmd === "redo" || cmd === "dismiss_panel") {
+          sendEvent({ type: cmd });
+        } else {
+          sendEvent({ type: "command", payload: cmd });
+        }
+      });
+
+      window.addEventListener("resize", function () {
+        sendEvent({ type: "resize", width: window.innerWidth, height: window.innerHeight });
+      });
+
+      if (window.visualViewport) {
+        window.visualViewport.addEventListener("resize", function () {
+          const imeHeight = Math.max(0, Math.round(window.innerHeight - window.visualViewport.height));
+          sendEvent({ type: "safe_insets", top: 0, bottom: 0, left: 0, right: 0, ime_bottom: imeHeight });
+        });
+      }
+
+      document.addEventListener("visibilitychange", function () {
+        if (document.visibilityState === "hidden") {
+          sendEvent({ type: "lifecycle_suspend" });
+        } else {
+          sendEvent({ type: "lifecycle_resume" });
+        }
+      });
+
+      async function bootstrap() {
+        const core = tauriCore();
+        if (core && typeof core.invoke === "function") {
+          try {
+            const initial = await core.invoke("get_last_render");
+            if (initial) applyEnvelope(initial);
+            if (window.__TAURI__ && window.__TAURI__.event && typeof window.__TAURI__.event.listen === "function") {
+              await window.__TAURI__.event.listen("office-render", function (ev) {
+                if (ev && ev.payload) applyEnvelope(ev.payload);
+              });
+            }
+          } catch (err) {
+            console.error("[office-mobile] bootstrap error:", err);
+          }
+        }
+      }
+
+      bootstrap();
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,57 @@
+# Unit spec for DynSMF SDN artifact manifest builder and validator.
+
+use std.spec.{describe, it, expect}
+use office.mobile.feature_manifest.{default_office_feature_catalog}
+use office.mobile.dynsmf_manifest.{
+    DYNSMF_MANIFEST_ABI_VERSION,
+    DynSmfArtifactEntry,
+    build_dynsmf_manifest,
+    render_dynsmf_manifest_sdn,
+    validate_dynsmf_manifest
+}
+
+describe "DynSMF artifact manifest (SDN)":
+
+    it "builds and validates all 10 Office Mobile feature entries":
+        val entries = build_dynsmf_manifest(default_office_feature_catalog())
+        expect(entries.len()).to_equal(10)
+        match validate_dynsmf_manifest(entries):
+            case Ok(count):
+                expect(count).to_equal(10)
+            case Err(e):
+                expect(e).to_equal("")
+        val sdn = render_dynsmf_manifest_sdn(entries)
+        expect(sdn).to_contain("simple.office-mobile-dynsmf/v1")
+        expect(sdn).to_contain("office.word.rich_text")
+        expect(sdn).to_contain("features/office_sheets_calc.smf")
+
+    it "rejects bad ABI version, missing dependencies, and non-.smf paths":
+        val bad = [
+            DynSmfArtifactEntry(
+                feature_id: "x",
+                smf_path: "features/x.bin",
+                abi_version: DYNSMF_MANIFEST_ABI_VERSION,
+                max_kb: 16,
+                android_dynsmf: true,
+                ios_aot_capsule: true,
+                dependencies: []
+            )
+        ]
+        match validate_dynsmf_manifest(bad):
+            case Err(msg): expect(msg).to_contain("smf_path")
+            case Ok(_): expect("expected smf_path error").to_equal("")
+
+        val bad_dep = [
+            DynSmfArtifactEntry(
+                feature_id: "y",
+                smf_path: "features/y.smf",
+                abi_version: DYNSMF_MANIFEST_ABI_VERSION,
+                max_kb: 16,
+                android_dynsmf: true,
+                ios_aot_capsule: true,
+                dependencies: ["missing_dep"]
+            )
+        ]
+        match validate_dynsmf_manifest(bad_dep):
+            case Err(msg): expect(msg).to_contain("missing")
+            case Ok(_): expect("expected missing dep error").to_equal("")

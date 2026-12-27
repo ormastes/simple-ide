@@ -20,17 +20,24 @@ simple run src/office/mobile/main.spl -- --target android --form-factor phone --
 
 # Tablet landscape probe
 simple run src/office/mobile/main.spl -- --target ios --form-factor tablet --width 1180 --height 820 --theme liquid_dark --probe
+
+# Live interactive Tauri 2.0 IPC session (stdin JSON events -> stdout render envelopes)
+office_mobile_main --target android --form-factor phone --ipc
+
+# Run Tauri 2.0 Rust shell IPC & policy tests
+cd platform/mobile/tauri/src-tauri && cargo test
 ```
 
 ## Module Layout
 
 - `src/office/mobile/bare_editor.spl` — plain-text editor, IME composition, bounded undo/redo
 - `src/office/mobile/feature_manifest.spl` — 10-feature catalog and dependency graph resolver
+- `src/office/mobile/dynsmf_manifest.spl` — SDN DynSMF artifact manifest & validator
 - `src/office/mobile/feature_loader.spl` — dynamic loader, store policy gate, LRU eviction
-- `src/office/mobile/layout.spl` — Phone/Tablet adaptive layout & HTML/CSS builder
+- `src/office/mobile/layout.spl` — Phone/Tablet adaptive layout, Feature Drawer, Files pane & HTML/CSS builder
 - `src/office/mobile/tauri_host.spl` — default Tauri 2.0 IPC envelope & lifecycle host
 - `src/office/mobile/app.spl` — main `OfficeMobileApp` controller
 - `src/office/mobile/feature_bridge.spl` — isolated on-demand handler registration bridge
-- `src/office/mobile/main.spl` — mobile CLI/host entrypoint
+- `src/office/mobile/main.spl` — mobile CLI/host entrypoint (`--probe` & `--ipc`)
 - `packages/simple-office/mobile.sdn` — Android/iOS mobile package manifest
-- `platform/mobile/tauri/tauri.conf.json` — Tauri 2.0 mobile app configuration
+- `platform/mobile/tauri/` — runnable Tauri 2.0 Rust + WebView shell (`dist/index.html`, `src-tauri/`)

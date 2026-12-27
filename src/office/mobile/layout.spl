@@ -197,14 +197,60 @@ pub fn compute_office_mobile_layout(
         bare_mode: bare_mode
     )
 
+struct FeatureDrawerItem:
+    id: text
+    title: text
+    state_label: text
+    estimated_kb: i64
+    mode_label: text
+    loaded: bool
+
+struct RecentDocItem:
+    title: text
+    path: text
+    modified: bool
+
 fn _escape_html(raw: text) -> text:
     raw.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
 
-pub fn build_mobile_ui_html(
+fn _render_feature_drawer_html(drawer_items: [FeatureDrawerItem]) -> text:
+    var out = "<section class=\"office-drawer office-feature-drawer\" aria-label=\"Feature Loader\"><h3>Dynamic Features</h3><ul class=\"office-feature-list\">"
+    for item in drawer_items:
+        val safe_title = _escape_html(item.title)
+        val safe_id = _escape_html(item.id)
+        val safe_state = _escape_html(item.state_label)
+        val safe_mode = _escape_html(item.mode_label)
+        val action_btn = if item.loaded:
+            "<button data-cmd=\"feature_unload:{safe_id}\">Unload</button>"
+        else:
+            "<button data-cmd=\"feature_load:{safe_id}\">Load</button>"
+        out = out + "<li class=\"office-feature-item\" data-feature=\"{safe_id}\" data-state=\"{safe_state}\">" +
+            "<span class=\"office-feature-title\">{safe_title}</span>" +
+            "<span class=\"office-feature-meta\">{safe_state} · {item.estimated_kb}KB · {safe_mode}</span>" +
+            action_btn + "</li>"
+    out + "</ul></section>"
+
+fn _render_files_pane_html(recent_docs: [RecentDocItem]) -> text:
+    var out = "<div class=\"office-files-pane\"><button data-cmd=\"new_doc:Untitled.txt\">+ New Bare Doc</button><ul class=\"office-recent-list\">"
+    if recent_docs.len() == 0:
+        out = out + "<li class=\"office-recent-empty\">No recent documents</li>"
+    else:
+        for doc in recent_docs:
+            val safe_title = _escape_html(doc.title)
+            val safe_path = _escape_html(doc.path)
+            val mod_mark = if doc.modified: " *" else: ""
+            out = out + "<li><button data-cmd=\"open_file:{safe_path}\">{safe_title}{mod_mark}</button></li>"
+    out + "</ul></div>"
+
+pub fn build_mobile_ui_html_full(
     spec: OfficeMobileLayoutSpec,
     doc_title: text,
     doc_text: text,
     loaded_features: [text],
+    drawer_items: [FeatureDrawerItem],
+    recent_docs: [RecentDocItem],
+    panel_title: text,
+    panel_text: text,
     status_line: text
 ) -> text:
     val safe_title = _escape_html(doc_title)
@@ -219,15 +265,30 @@ pub fn build_mobile_ui_html(
 
     var outline_html = ""
     if spec.show_outline_pane:
-        outline_html = "<section class=\"office-list-pane\" aria-label=\"Files and Outline\">{safe_title}</section>"
+        outline_html = "<section class=\"office-list-pane\" aria-label=\"Files and Outline\">{_render_files_pane_html(recent_docs)}</section>"
 
     var toolbar_html = ""
     if spec.show_feature_toolbar:
-        toolbar_html = "<div class=\"office-feature-toolbar\" role=\"toolbar\"><button data-cmd=\"word.bold\">B</button><button data-cmd=\"word.italic\">I</button><button data-cmd=\"word.heading\">H1</button><button data-cmd=\"word.insert_table\">Table</button></div>"
+        toolbar_html = "<div class=\"office-feature-toolbar\" role=\"toolbar\"><button data-cmd=\"word.bold\">B</button><button data-cmd=\"word.italic\">I</button><button data-cmd=\"word.heading\">H1</button><button data-cmd=\"word.insert_table\">Table</button><button data-cmd=\"find\">Find</button></div>"
+
+    var center_overlay = ""
+    if spec.active_tab == "features":
+        center_overlay = _render_feature_drawer_html(drawer_items)
+    elif spec.active_tab == "files" and not spec.show_outline_pane:
+        center_overlay = "<section class=\"office-drawer office-files-drawer\" aria-label=\"Recent Files\"><h3>Files</h3>{_render_files_pane_html(recent_docs)}</section>"
+
+    var panel_html = ""
+    if panel_title != "":
+        val safe_ptitle = _escape_html(panel_title)
+        val safe_ptext = _escape_html(panel_text)
+        panel_html = "<div class=\"office-contextual-panel\" role=\"region\" aria-label=\"{safe_ptitle}\"><div class=\"office-panel-header\"><strong>{safe_ptitle}</strong><button data-cmd=\"dismiss_panel\">Close</button></div><pre class=\"office-panel-body\">{safe_ptext}</pre></div>"
 
     var inspector_html = ""
     if spec.show_inspector_pane:
-        inspector_html = "<aside class=\"office-inspector\" aria-label=\"Inspector\">Features: {loaded_features.len()}</aside>"
+        val insp_body = if panel_title != "": panel_html else: "<div class=\"office-inspector-meta\">Features: {loaded_features.len()}</div>"
+        inspector_html = "<aside class=\"office-inspector\" aria-label=\"Inspector\">{insp_body}</aside>"
+    elif panel_html != "":
+        center_overlay = center_overlay + panel_html
 
     var bottom_html = ""
     if spec.show_ime_strip:
@@ -235,11 +296,20 @@ pub fn build_mobile_ui_html(
     elif spec.nav_pattern == "bottom":
         bottom_html = "<nav class=\"office-nav office-bottom-bar\" data-nav=\"bottom\"><button data-action=\"tab:files\">Files</button><button data-action=\"tab:edit\">Edit</button><button data-cmd=\"undo\">Undo</button><button data-action=\"tab:features\">+</button></nav>"
 
-    "<div class=\"office-mobile-root\" data-device=\"{spec.device_class}\" data-nav=\"{spec.nav_pattern}\" data-mode=\"{mode_attr}\" data-theme=\"{spec.theme_name}\" data-two-pane=\"{spec.two_pane}\">" +
+    "<div class=\"office-mobile-root\" data-device=\"{spec.device_class}\" data-nav=\"{spec.nav_pattern}\" data-mode=\"{mode_attr}\" data-tab=\"{spec.active_tab}\" data-theme=\"{spec.theme_name}\" data-two-pane=\"{spec.two_pane}\">" +
         "<header class=\"office-topbar\"><span class=\"office-title\">{safe_title}</span><span class=\"office-badge\">{mode_attr}</span><button data-action=\"tab:features\">+ Feat</button></header>" +
         "<main class=\"office-workspace\">{nav_html}{outline_html}" +
-        "<section class=\"office-editor-column\">{toolbar_html}<textarea class=\"app-content-well office-bare-editor\" aria-label=\"Document editor\" data-opaque=\"true\" data-blur=\"0\">{safe_text}</textarea><div class=\"office-statusbar\">{safe_status}</div></section>" +
+        "<section class=\"office-editor-column\">{toolbar_html}{center_overlay}<textarea class=\"app-content-well office-bare-editor\" aria-label=\"Document editor\" data-opaque=\"true\" data-blur=\"0\">{safe_text}</textarea><div class=\"office-statusbar\">{safe_status}</div></section>" +
         "{inspector_html}</main>{bottom_html}</div>"
+
+pub fn build_mobile_ui_html(
+    spec: OfficeMobileLayoutSpec,
+    doc_title: text,
+    doc_text: text,
+    loaded_features: [text],
+    status_line: text
+) -> text:
+    build_mobile_ui_html_full(spec, doc_title, doc_text, loaded_features, [], [], "", "", status_line)
 
 pub fn build_mobile_ui_tree_summary(spec: OfficeMobileLayoutSpec) -> text:
     "device={spec.device_class};h={spec.horizontal_class};v={spec.vertical_class};orient={spec.orientation};nav={spec.nav_pattern};two_pane={spec.two_pane};mode=" + (if spec.bare_mode: "bare" else: "rich") + ";touch={spec.touch_target_min_px};opaque={spec.content_well_opaque};blur={spec.content_well_blur_px}"
