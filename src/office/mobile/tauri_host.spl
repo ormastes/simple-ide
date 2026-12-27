@@ -1,0 +1,448 @@
+#![allow(primitive_api)]
+# Simple Office Mobile - Default Tauri 2.0 Backed Simple GUI Host
+#
+# Provides:
+#   - TauriWebView as the default mobile GUI backend (with Vulkan/Metal/SoftwareCpu fallbacks)
+#   - Versioned Tauri 2.0 IPC render JSON envelopes (ipc_version = 1, protocol = "app://")
+#   - Deterministic event parsing (text, IME, command, open_file, resize, safe_insets,
+#     theme_change, feature_unload, memory_warning, lifecycle_suspend, lifecycle_resume, back, tab)
+#   - Golden Material Layering Law CSS token generation (liquid_*/aqua_* glass strictly on chrome;
+#     --app-content-well strictly opaque with 0px backdrop blur)
+
+use office.mobile.layout.{
+    MobileFormFactorPreset,
+    MobileSafeInsets,
+    OfficeMobileLayoutSpec,
+    build_mobile_ui_html
+}
+
+pub val TAURI_MOBILE_IPC_VERSION: i64 = 1
+pub val TAURI_MOBILE_DEFAULT_PROTOCOL: text = "app://"
+
+enum MobileBackendKind:
+    TauriWebView
+    PureSimpleVulkan
+    PureSimpleMetal
+    SoftwareCpu
+
+pub fn mobile_backend_label(kind: MobileBackendKind) -> text:
+    match kind:
+        case MobileBackendKind.TauriWebView: "tauri2"
+        case MobileBackendKind.PureSimpleVulkan: "pure_simple_vulkan"
+        case MobileBackendKind.PureSimpleMetal: "pure_simple_metal"
+        case MobileBackendKind.SoftwareCpu: "software_cpu"
+
+struct TauriMobileConfig:
+    backend: MobileBackendKind
+    platform: text
+    theme_name: text
+    form_factor: MobileFormFactorPreset
+    width: i32
+    height: i32
+    scale_permille: i32
+    tauri_protocol: text
+    ipc_version: i64
+
+    static fn default_android() -> TauriMobileConfig:
+        TauriMobileConfig(
+            backend: MobileBackendKind.TauriWebView,
+            platform: "android",
+            theme_name: "aqua_light",
+            form_factor: MobileFormFactorPreset.Auto,
+            width: 390,
+            height: 844,
+            scale_permille: 2000,
+            tauri_protocol: TAURI_MOBILE_DEFAULT_PROTOCOL,
+            ipc_version: TAURI_MOBILE_IPC_VERSION
+        )
+
+    static fn default_phone(platform: text) -> TauriMobileConfig:
+        val p = if platform == "": "android" else: platform.trim().to_lower()
+        TauriMobileConfig(
+            backend: MobileBackendKind.TauriWebView,
+            platform: p,
+            theme_name: "aqua_light",
+            form_factor: MobileFormFactorPreset.PhonePortrait,
+            width: 390,
+            height: 844,
+            scale_permille: 2000,
+            tauri_protocol: TAURI_MOBILE_DEFAULT_PROTOCOL,
+            ipc_version: TAURI_MOBILE_IPC_VERSION
+        )
+
+    static fn default_tablet(platform: text) -> TauriMobileConfig:
+        val p = if platform == "": "android" else: platform.trim().to_lower()
+        TauriMobileConfig(
+            backend: MobileBackendKind.TauriWebView,
+            platform: p,
+            theme_name: "aqua_light",
+            form_factor: MobileFormFactorPreset.TabletPortrait,
+            width: 820,
+            height: 1180,
+            scale_permille: 2000,
+            tauri_protocol: TAURI_MOBILE_DEFAULT_PROTOCOL,
+            ipc_version: TAURI_MOBILE_IPC_VERSION
+        )
+
+struct TauriMobileEvent:
+    kind: text
+    payload: text
+    arg1: text
+    arg2: text
+    width: i32
+    height: i32
+    insets: MobileSafeInsets
+
+struct TauriLifecycleState:
+    suspended: bool
+    last_snapshot_token: text
+    resume_render_count: i64
+
+fn _json_escape(raw: text) -> text:
+    raw.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+
+fn _string_array_json(items: [text]) -> text:
+    var out = "["
+    var i: i64 = 0
+    while i < items.len():
+        if i > 0:
+            out = out + ","
+        out = out + "\"" + _json_escape(items[i]) + "\""
+        i = i + 1
+    out + "]"
+
+pub fn generate_mobile_theme_css(theme_name: text, touch_min_px: i32, insets: MobileSafeInsets) -> text:
+    val is_dark = theme_name.contains("dark")
+    val is_liquid = theme_name.contains("liquid")
+    val well_bg = if is_liquid:
+        (if is_dark: "#0D1322" else: "#FCFDFE")
+    else:
+        (if is_dark: "#1E1E20" else: "#FFFFFF")
+    val well_fg = if is_dark: "#F1F5F9" else: "#1D1D1F"
+    val chrome_blur = if is_liquid: "28px" else: "20px"
+    val chrome_bg = if is_dark: "rgba(24,28,36,0.78)" else: "rgba(248,250,252,0.82)"
+    val radius_lg = if is_liquid: "22px" else: "12px"
+    val radius_sm = if is_liquid: "10px" else: "6px"
+    ":root{--app-content-well:" + well_bg + ";--color-text-primary:" + well_fg + ";--touch-min:" + touch_min_px.to_text() + "px;--radius-lg:" + radius_lg + ";--radius-sm:" + radius_sm + ";--ime-bottom:" + insets.ime_bottom.to_text() + "px;}" +
+    ".office-topbar,.office-nav,.office-ime-strip,.office-inspector{background:" + chrome_bg + ";backdrop-filter:blur(" + chrome_blur + ");}" +
+    ".office-topbar button,.office-nav button,.office-ime-strip button,.office-feature-toolbar button{min-width:var(--touch-min);min-height:var(--touch-min);}" +
+    ".office-topbar{padding-top:env(safe-area-inset-top);}" +
+    ".office-bottom-bar,.office-ime-strip{padding-bottom:max(env(safe-area-inset-bottom),var(--ime-bottom));}" +
+    ".app-content-well{background:var(--app-content-well);color:var(--color-text-primary);opacity:1;backdrop-filter:none;border:none;width:100%;height:100%;}"
+
+fn _json_extract_string(raw: text, key: text) -> text:
+    val needle = "\"" + key + "\":\""
+    val parts = raw.split(needle)
+    var tail = ""
+    if parts.len() >= 2:
+        tail = parts[1]
+    else:
+        val needle_sp = "\"" + key + "\": \""
+        val parts_sp = raw.split(needle_sp)
+        if parts_sp.len() < 2:
+            return ""
+        tail = parts_sp[1]
+    var out = ""
+    var i: i64 = 0
+    val n = tail.len()
+    var escaped = false
+    var done = false
+    while i < n and not done:
+        val ch = tail.substring(i, i + 1)
+        if escaped:
+            if ch == "n":
+                out = out + "\n"
+            elif ch == "t":
+                out = out + "\t"
+            elif ch == "r":
+                out = out + "\r"
+            else:
+                out = out + ch
+            escaped = false
+        elif ch == "\\":
+            escaped = true
+        elif ch == "\"":
+            done = true
+        else:
+            out = out + ch
+        i = i + 1
+    out
+
+fn _json_extract_int(raw: text, key: text, fallback: i32) -> i32:
+    val needle = "\"" + key + "\":"
+    val parts = raw.split(needle)
+    if parts.len() < 2:
+        return fallback
+    val tail = parts[1].trim()
+    var num_txt = ""
+    var i: i64 = 0
+    val n = tail.len()
+    var done = false
+    while i < n and not done:
+        val ch = tail.substring(i, i + 1)
+        if ch == "-" or _digit_val(ch) >= 0:
+            num_txt = num_txt + ch
+        else:
+            done = true
+        i = i + 1
+    _parse_i32_default(num_txt, fallback)
+
+fn _parse_tauri_json_event(trimmed: text) -> TauriMobileEvent:
+    val zero = MobileSafeInsets.zero()
+    val ev_type = _json_extract_string(trimmed, "type").trim().to_lower()
+    val payload = _json_extract_string(trimmed, "payload")
+    val arg1 = _json_extract_string(trimmed, "arg1")
+    val arg2 = _json_extract_string(trimmed, "arg2")
+    if ev_type == "text_input" or ev_type == "text":
+        return TauriMobileEvent(kind: "text_input", payload: payload, arg1: "", arg2: "", width: 0, height: 0, insets: zero)
+    if ev_type == "ime_compose":
+        return TauriMobileEvent(kind: "ime_compose", payload: payload, arg1: "", arg2: "", width: 0, height: 0, insets: zero)
+    if ev_type == "ime_commit":
+        return TauriMobileEvent(kind: "ime_commit", payload: payload, arg1: "", arg2: "", width: 0, height: 0, insets: zero)
+    if ev_type == "ime_cancel":
+        return TauriMobileEvent(kind: "ime_cancel", payload: "", arg1: "", arg2: "", width: 0, height: 0, insets: zero)
+    if ev_type == "backspace":
+        return TauriMobileEvent(kind: "backspace", payload: payload, arg1: "", arg2: "", width: 0, height: 0, insets: zero)
+    if ev_type == "undo":
+        return TauriMobileEvent(kind: "undo", payload: "", arg1: "", arg2: "", width: 0, height: 0, insets: zero)
+    if ev_type == "redo":
+        return TauriMobileEvent(kind: "redo", payload: "", arg1: "", arg2: "", width: 0, height: 0, insets: zero)
+    if ev_type == "command" or ev_type == "cmd":
+        return TauriMobileEvent(kind: "command", payload: payload, arg1: arg1, arg2: arg2, width: 0, height: 0, insets: zero)
+    if ev_type == "open_file":
+        return TauriMobileEvent(kind: "open_file", payload: payload, arg1: arg1, arg2: arg2, width: 0, height: 0, insets: zero)
+    if ev_type == "resize":
+        val w = _json_extract_int(trimmed, "width", 390)
+        val h = _json_extract_int(trimmed, "height", 844)
+        return TauriMobileEvent(kind: "resize", payload: "", arg1: "", arg2: "", width: w, height: h, insets: zero)
+    if ev_type == "safe_insets":
+        val parsed = MobileSafeInsets(
+            top: _json_extract_int(trimmed, "top", 0),
+            bottom: _json_extract_int(trimmed, "bottom", 0),
+            left: _json_extract_int(trimmed, "left", 0),
+            right: _json_extract_int(trimmed, "right", 0),
+            ime_bottom: _json_extract_int(trimmed, "ime_bottom", 0)
+        )
+        return TauriMobileEvent(kind: "safe_insets", payload: "", arg1: "", arg2: "", width: 0, height: 0, insets: parsed)
+    if ev_type == "theme_change" or ev_type == "theme":
+        return TauriMobileEvent(kind: "theme_change", payload: payload, arg1: "", arg2: "", width: 0, height: 0, insets: zero)
+    if ev_type == "feature_unload" or ev_type == "unload":
+        return TauriMobileEvent(kind: "feature_unload", payload: payload, arg1: arg1, arg2: "", width: 0, height: 0, insets: zero)
+    if ev_type == "memory_warning":
+        return TauriMobileEvent(kind: "memory_warning", payload: payload, arg1: "", arg2: "", width: 0, height: 0, insets: zero)
+    if ev_type == "lifecycle_suspend" or ev_type == "suspend":
+        return TauriMobileEvent(kind: "lifecycle_suspend", payload: "", arg1: "", arg2: "", width: 0, height: 0, insets: zero)
+    if ev_type == "lifecycle_resume" or ev_type == "resume":
+        return TauriMobileEvent(kind: "lifecycle_resume", payload: "", arg1: "", arg2: "", width: 0, height: 0, insets: zero)
+    if ev_type == "back":
+        return TauriMobileEvent(kind: "back", payload: "", arg1: "", arg2: "", width: 0, height: 0, insets: zero)
+    if ev_type == "tab":
+        return TauriMobileEvent(kind: "tab", payload: payload, arg1: "", arg2: "", width: 0, height: 0, insets: zero)
+    TauriMobileEvent(kind: "unknown", payload: trimmed, arg1: "", arg2: "", width: 0, height: 0, insets: zero)
+
+pub fn parse_tauri_mobile_event(raw: text) -> TauriMobileEvent:
+    val trimmed = raw.trim()
+    val zero = MobileSafeInsets.zero()
+    if trimmed == "":
+        return TauriMobileEvent(kind: "noop", payload: "", arg1: "", arg2: "", width: 0, height: 0, insets: zero)
+    if trimmed.starts_with("{"):
+        return _parse_tauri_json_event(trimmed)
+    val parts = trimmed.split("|")
+    val head = parts[0].trim().to_lower()
+    val p1 = if parts.len() > 1: parts[1] else: ""
+    val p2 = if parts.len() > 2: parts[2] else: ""
+    val p3 = if parts.len() > 3: parts[3] else: ""
+    val p4 = if parts.len() > 4: parts[4] else: ""
+    val p5 = if parts.len() > 5: parts[5] else: ""
+
+    if head == "text_input" or head == "text":
+        return TauriMobileEvent(kind: "text_input", payload: p1, arg1: "", arg2: "", width: 0, height: 0, insets: zero)
+    if head == "ime_compose":
+        return TauriMobileEvent(kind: "ime_compose", payload: p1, arg1: "", arg2: "", width: 0, height: 0, insets: zero)
+    if head == "ime_commit":
+        return TauriMobileEvent(kind: "ime_commit", payload: p1, arg1: "", arg2: "", width: 0, height: 0, insets: zero)
+    if head == "ime_cancel":
+        return TauriMobileEvent(kind: "ime_cancel", payload: "", arg1: "", arg2: "", width: 0, height: 0, insets: zero)
+    if head == "backspace":
+        return TauriMobileEvent(kind: "backspace", payload: p1, arg1: "", arg2: "", width: 0, height: 0, insets: zero)
+    if head == "undo":
+        return TauriMobileEvent(kind: "undo", payload: "", arg1: "", arg2: "", width: 0, height: 0, insets: zero)
+    if head == "redo":
+        return TauriMobileEvent(kind: "redo", payload: "", arg1: "", arg2: "", width: 0, height: 0, insets: zero)
+    if head == "command" or head == "cmd":
+        return TauriMobileEvent(kind: "command", payload: p1, arg1: p2, arg2: "", width: 0, height: 0, insets: zero)
+    if head == "open_file":
+        return TauriMobileEvent(kind: "open_file", payload: p1, arg1: p2, arg2: "", width: 0, height: 0, insets: zero)
+    if head == "resize":
+        val w = _parse_i32_default(p1, 390)
+        val h = _parse_i32_default(p2, 844)
+        return TauriMobileEvent(kind: "resize", payload: "", arg1: "", arg2: "", width: w, height: h, insets: zero)
+    if head == "safe_insets":
+        val parsed = MobileSafeInsets(
+            top: _parse_i32_default(p1, 0),
+            bottom: _parse_i32_default(p2, 0),
+            left: _parse_i32_default(p3, 0),
+            right: _parse_i32_default(p4, 0),
+            ime_bottom: _parse_i32_default(p5, 0)
+        )
+        return TauriMobileEvent(kind: "safe_insets", payload: "", arg1: "", arg2: "", width: 0, height: 0, insets: parsed)
+    if head == "theme_change" or head == "theme":
+        return TauriMobileEvent(kind: "theme_change", payload: p1, arg1: "", arg2: "", width: 0, height: 0, insets: zero)
+    if head == "feature_unload" or head == "unload":
+        return TauriMobileEvent(kind: "feature_unload", payload: p1, arg1: p2, arg2: "", width: 0, height: 0, insets: zero)
+    if head == "memory_warning":
+        return TauriMobileEvent(kind: "memory_warning", payload: p1, arg1: "", arg2: "", width: 0, height: 0, insets: zero)
+    if head == "lifecycle_suspend" or head == "suspend":
+        return TauriMobileEvent(kind: "lifecycle_suspend", payload: "", arg1: "", arg2: "", width: 0, height: 0, insets: zero)
+    if head == "lifecycle_resume" or head == "resume":
+        return TauriMobileEvent(kind: "lifecycle_resume", payload: "", arg1: "", arg2: "", width: 0, height: 0, insets: zero)
+    if head == "back":
+        return TauriMobileEvent(kind: "back", payload: "", arg1: "", arg2: "", width: 0, height: 0, insets: zero)
+    if head == "tab":
+        return TauriMobileEvent(kind: "tab", payload: p1, arg1: "", arg2: "", width: 0, height: 0, insets: zero)
+    TauriMobileEvent(kind: "unknown", payload: trimmed, arg1: "", arg2: "", width: 0, height: 0, insets: zero)
+
+fn _parse_i32_default(raw: text, fallback: i32) -> i32:
+    val t = raw.trim()
+    if t == "":
+        return fallback
+    var neg = false
+    var i: i64 = 0
+    if t.starts_with("-"):
+        neg = true
+        i = 1
+    var acc: i32 = 0
+    var saw_digit = false
+    while i < t.len():
+        val ch = t.substring(i, i + 1)
+        val d = _digit_val(ch)
+        if d < 0:
+            return fallback
+        acc = acc * 10 + d
+        saw_digit = true
+        i = i + 1
+    if not saw_digit:
+        return fallback
+    if neg: -acc else: acc
+
+fn _digit_val(ch: text) -> i32:
+    var out: i32 = -1
+    if ch == "0":
+        out = 0
+    elif ch == "1":
+        out = 1
+    elif ch == "2":
+        out = 2
+    elif ch == "3":
+        out = 3
+    elif ch == "4":
+        out = 4
+    elif ch == "5":
+        out = 5
+    elif ch == "6":
+        out = 6
+    elif ch == "7":
+        out = 7
+    elif ch == "8":
+        out = 8
+    elif ch == "9":
+        out = 9
+    out
+
+class TauriMobileHost:
+    config: TauriMobileConfig
+    insets: MobileSafeInsets
+    lifecycle: TauriLifecycleState
+
+    static fn new(cfg: TauriMobileConfig) -> TauriMobileHost:
+        TauriMobileHost(
+            config: cfg,
+            insets: MobileSafeInsets.zero(),
+            lifecycle: TauriLifecycleState(
+                suspended: false,
+                last_snapshot_token: "",
+                resume_render_count: 0
+            )
+        )
+
+    fn backend_label() -> text:
+        mobile_backend_label(self.config.backend)
+
+    me set_viewport(width: i32, height: i32):
+        val safe_w = if width > 0: width else: 1
+        val safe_h = if height > 0: height else: 1
+        self.config = TauriMobileConfig(
+            backend: self.config.backend,
+            platform: self.config.platform,
+            theme_name: self.config.theme_name,
+            form_factor: MobileFormFactorPreset.Auto,
+            width: safe_w,
+            height: safe_h,
+            scale_permille: self.config.scale_permille,
+            tauri_protocol: self.config.tauri_protocol,
+            ipc_version: self.config.ipc_version
+        )
+
+    me set_safe_insets(next_insets: MobileSafeInsets):
+        self.insets = next_insets
+
+    me set_theme(theme_name: text):
+        if theme_name.trim() == "":
+            return
+        self.config = TauriMobileConfig(
+            backend: self.config.backend,
+            platform: self.config.platform,
+            theme_name: theme_name.trim(),
+            form_factor: self.config.form_factor,
+            width: self.config.width,
+            height: self.config.height,
+            scale_permille: self.config.scale_permille,
+            tauri_protocol: self.config.tauri_protocol,
+            ipc_version: self.config.ipc_version
+        )
+
+    me mark_suspended(token: text):
+        self.lifecycle = TauriLifecycleState(
+            suspended: true,
+            last_snapshot_token: token,
+            resume_render_count: self.lifecycle.resume_render_count
+        )
+
+    me mark_resumed():
+        self.lifecycle = TauriLifecycleState(
+            suspended: false,
+            last_snapshot_token: self.lifecycle.last_snapshot_token,
+            resume_render_count: self.lifecycle.resume_render_count + 1
+        )
+
+    fn render_envelope_json(
+        spec: OfficeMobileLayoutSpec,
+        doc_title: text,
+        doc_text: text,
+        loaded_features: [text],
+        loaded_kb: i64,
+        revision: i64,
+        status_line: text
+    ) -> text:
+        val html = build_mobile_ui_html(spec, doc_title, doc_text, loaded_features, status_line)
+        val css = generate_mobile_theme_css(spec.theme_name, spec.touch_target_min_px, self.insets)
+        val feats_json = _string_array_json(loaded_features)
+        val sem_json = "{\"device\":\"" + _json_escape(spec.device_class) + "\",\"nav\":\"" + _json_escape(spec.nav_pattern) + "\",\"two_pane\":" + spec.two_pane.to_text() + ",\"touch_min\":" + spec.touch_target_min_px.to_text() + ",\"content_well_opaque\":" + spec.content_well_opaque.to_text() + ",\"content_well_blur_px\":" + spec.content_well_blur_px.to_text() + "}"
+        "{\"type\":\"render\",\"ipc_version\":" + self.config.ipc_version.to_text() +
+            ",\"protocol\":\"" + _json_escape(self.config.tauri_protocol) + "\"" +
+            ",\"backend\":\"" + _json_escape(self.backend_label()) + "\"" +
+            ",\"platform\":\"" + _json_escape(self.config.platform) + "\"" +
+            ",\"form_factor\":\"" + _json_escape(spec.device_class) + "\"" +
+            ",\"nav\":\"" + _json_escape(spec.nav_pattern) + "\"" +
+            ",\"two_pane\":" + spec.two_pane.to_text() +
+            ",\"bare_mode\":" + spec.bare_mode.to_text() +
+            ",\"loaded_count\":" + loaded_features.len().to_text() +
+            ",\"loaded_kb\":" + loaded_kb.to_text() +
+            ",\"loaded_features\":" + feats_json +
+            ",\"theme\":\"" + _json_escape(spec.theme_name) + "\"" +
+            ",\"width\":" + spec.width.to_text() +
+            ",\"height\":" + spec.height.to_text() +
+            ",\"revision\":" + revision.to_text() +
+            ",\"html\":\"" + _json_escape(html) + "\"" +
+            ",\"css\":\"" + _json_escape(css) + "\"" +
+            ",\"semantic\":" + sem_json + "}"

@@ -1,0 +1,11 @@
+# Simple Office Mobile Module Exports
+#
+# Core lightweight bare-text mobile runtime. Does NOT re-export heavy Office
+# modules or feature_bridge.spl.
+
+pub use office.mobile.bare_editor.{BareCursor, BareSelection, BareUndoEntry, BareTextBuffer, BareTextEditor}
+pub use office.mobile.feature_manifest.{FeatureLoadPolicy, FeatureCategory, FeatureManifest, default_office_feature_catalog}
+pub use office.mobile.feature_loader.{FeatureState, FeatureLoadMode, FeatureSlot, FeatureLoadReceipt, DynamicFeatureLoader}
+pub use office.mobile.layout.{MobileFormFactorPreset, MobileSafeInsets, OfficeMobileLayoutSpec, compute_office_mobile_layout}
+pub use office.mobile.tauri_host.{MobileBackendKind, TauriMobileConfig, TauriMobileEvent, TauriMobileHost}
+pub use office.mobile.app.{OfficeMobileApp}

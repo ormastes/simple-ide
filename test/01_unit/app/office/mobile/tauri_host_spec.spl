@@ -1,0 +1,57 @@
+# Unit spec for TauriMobileHost default backend, IPC JSON, CSS, and lifecycle.
+
+use std.spec.{describe, it, expect}
+use office.mobile.layout.{MobileFormFactorPreset, MobileSafeInsets, compute_office_mobile_layout}
+use office.mobile.tauri_host.{
+    MobileBackendKind,
+    TauriMobileConfig,
+    TauriMobileHost,
+    generate_mobile_theme_css,
+    parse_tauri_mobile_event
+}
+
+describe "TauriMobileHost default Tauri 2.0 backend":
+
+    it "defaults to TauriWebView over app:// protocol version 1":
+        val cfg = TauriMobileConfig.default_android()
+        expect(cfg.backend).to_equal(MobileBackendKind.TauriWebView)
+        expect(cfg.tauri_protocol).to_equal("app://")
+        expect(cfg.ipc_version).to_equal(1)
+
+    it "emits IPC render envelope and Golden Material Layering Law CSS":
+        var host = TauriMobileHost.new(TauriMobileConfig.default_phone("android"))
+        val spec = compute_office_mobile_layout("android", MobileFormFactorPreset.PhonePortrait, 390, 844, MobileSafeInsets.zero(), "liquid_dark", "edit", 0, false)
+        val env = host.render_envelope_json(spec, "Doc.txt", "Hello", [], 0, 1, "Bare")
+        expect(env).to_contain("\"backend\":\"tauri2\"")
+        expect(env).to_contain("\"protocol\":\"app://\"")
+        expect(env).to_contain("\"form_factor\":\"phone\"")
+        expect(env).to_contain("\"bare_mode\":true")
+        val css = generate_mobile_theme_css("liquid_dark", 48, MobileSafeInsets.zero())
+        expect(css).to_contain("--app-content-well:#0D1322")
+        expect(css).to_contain("backdrop-filter:none")
+        expect(css).to_contain("--touch-min:48px")
+
+    it "parses resize, IME, command, and lifecycle events in pipe and JSON IPC formats":
+        val r = parse_tauri_mobile_event("resize|1180|820")
+        expect(r.kind).to_equal("resize")
+        expect(r.width).to_equal(1180)
+        expect(r.height).to_equal(820)
+        val c = parse_tauri_mobile_event("command|word.bold")
+        expect(c.kind).to_equal("command")
+        expect(c.payload).to_equal("word.bold")
+        val s = parse_tauri_mobile_event("lifecycle_suspend")
+        expect(s.kind).to_equal("lifecycle_suspend")
+        val jr = parse_tauri_mobile_event("{\"type\":\"resize\",\"width\":1180,\"height\":820}")
+        expect(jr.kind).to_equal("resize")
+        expect(jr.width).to_equal(1180)
+        expect(jr.height).to_equal(820)
+        val jc = parse_tauri_mobile_event("{\"type\":\"command\",\"payload\":\"word.bold\"}")
+        expect(jc.kind).to_equal("command")
+        expect(jc.payload).to_equal("word.bold")
+        val jt = parse_tauri_mobile_event("{\"type\":\"text_input\",\"payload\":\"Hello JSON\"}")
+        expect(jt.kind).to_equal("text_input")
+        expect(jt.payload).to_equal("Hello JSON")
+        val js = parse_tauri_mobile_event("{\"type\":\"lifecycle_suspend\"}")
+        expect(js.kind).to_equal("lifecycle_suspend")
+        val jres = parse_tauri_mobile_event("{\"type\":\"lifecycle_resume\"}")
+        expect(jres.kind).to_equal("lifecycle_resume")

@@ -1,0 +1,90 @@
+# Unit spec for DynamicFeatureLoader and FeatureManifest catalog.
+
+use std.spec.{describe, it, expect}
+use office.mobile.feature_manifest.{
+    FeatureCategory,
+    FeatureManifest,
+    default_office_feature_catalog,
+    resolve_load_order
+}
+use office.mobile.feature_loader.{
+    DynamicFeatureLoader,
+    FeatureLoadMode,
+    FeatureState
+}
+
+describe "FeatureManifest and DynamicFeatureLoader":
+
+    it "starts dormant with zero loaded features and zero estimated memory":
+        val loader = DynamicFeatureLoader.new_default("android")
+        expect(loader.catalog.len()).to_equal(10)
+        expect(loader.loaded_count()).to_equal(0)
+        expect(loader.estimated_loaded_kb()).to_equal(0)
+        expect(loader.is_bare_mode()).to_equal(true)
+
+    it "keeps plain .txt files bare and resolves dependencies in topological order":
+        var loader = DynamicFeatureLoader.new_default("android")
+        match loader.load_for_file("notes.txt"):
+            case Ok(maybe_r):
+                expect(maybe_r == None).to_equal(true)
+                expect(loader.loaded_count()).to_equal(0)
+            case Err(e):
+                expect(e).to_equal("")
+
+        match resolve_load_order(loader.catalog, "office.word.tables"):
+            case Ok(order):
+                expect(order.len()).to_equal(2)
+                expect(order[0]).to_equal("office.word.rich_text")
+                expect(order[1]).to_equal("office.word.tables")
+            case Err(e):
+                expect(e).to_equal("")
+
+    it "detects dependency cycles and missing dependencies":
+        val cycle_catalog = [
+            FeatureManifest(
+                id: "a", title: "A", category: FeatureCategory.EditorCore,
+                file_extensions: [], trigger_commands: [], dependencies: ["b"],
+                estimated_kb: 10, smf_artifact: "a.smf",
+                allow_ios_aot: true, allow_android_dynsmf: true
+            ),
+            FeatureManifest(
+                id: "b", title: "B", category: FeatureCategory.EditorCore,
+                file_extensions: [], trigger_commands: [], dependencies: ["a"],
+                estimated_kb: 10, smf_artifact: "b.smf",
+                allow_ios_aot: true, allow_android_dynsmf: true
+            )
+        ]
+        match resolve_load_order(cycle_catalog, "a"):
+            case Err(msg):
+                expect(msg).to_contain("cycle")
+            case Ok(_):
+                expect("expected cycle error").to_equal("")
+
+    it "enforces iOS App Store policy (rejects DynSmfOnDemand, allows LazyCapsuleAot)":
+        var ios_loader = DynamicFeatureLoader.new_default("ios")
+        match ios_loader.load_with_mode("office.word.rich_text", FeatureLoadMode.DynSmfOnDemand):
+            case Err(msg):
+                expect(msg).to_contain("store policy")
+            case Ok(_):
+                expect("expected iOS policy error").to_equal("")
+        match ios_loader.load_with_mode("office.word.rich_text", FeatureLoadMode.LazyCapsuleAot):
+            case Ok(receipt):
+                expect(receipt.mode).to_equal(FeatureLoadMode.LazyCapsuleAot)
+                expect(ios_loader.is_loaded("office.word.rich_text")).to_equal(true)
+            case Err(e):
+                expect(e).to_equal("")
+
+    it "blocks unloading active dependencies and reclaims cleanly on memory pressure":
+        var loader = DynamicFeatureLoader.new_default("android")
+        _ = loader.load("office.word.tables")
+        expect(loader.loaded_count()).to_equal(2)
+        match loader.unload("office.word.rich_text", false):
+            case Err(msg):
+                expect(msg).to_contain("required by")
+            case Ok(_):
+                expect("expected dependent block").to_equal("")
+        val evicted = loader.handle_memory_pressure(0)
+        expect(evicted.len()).to_equal(2)
+        expect(loader.loaded_count()).to_equal(0)
+        expect(loader.estimated_loaded_kb()).to_equal(0)
+        expect(loader.state_of("office.word.tables")).to_equal(FeatureState.Unloaded)

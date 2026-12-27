@@ -1,0 +1,140 @@
+#![allow(primitive_api)]
+# Simple Office Mobile - Isolated Feature Handler Bridge
+#
+# NEVER statically imported by the core mobile modules
+# ({bare_editor,feature_manifest,feature_loader,layout,tauri_host,app,main}.spl).
+# Registers concrete handler bindings into DynamicFeatureLoader on demand and
+# provides pure-Simple capsule transforms when a user activates rich Office
+# capabilities.
+
+use office.mobile.feature_loader.{DynamicFeatureLoader}
+
+pub fn register_default_office_feature_handlers(loader: DynamicFeatureLoader) -> DynamicFeatureLoader:
+    var out = loader
+    out.register_handler("office.editor.find_replace", "office_find_replace_capsule")
+    out.register_handler("office.markdown", "office_markdown_capsule")
+    out.register_handler("office.word.rich_text", "office_word_rich_text_capsule")
+    out.register_handler("office.word.tables", "office_word_tables_capsule")
+    out.register_handler("office.word.outline", "office_word_outline_capsule")
+    out.register_handler("office.codec.ooxml_odf", "office_codec_ooxml_odf_capsule")
+    out.register_handler("office.sheets.calc", "office_sheets_calc_capsule")
+    out.register_handler("office.slides.impress", "office_slides_impress_capsule")
+    out.register_handler("office.mail", "office_mail_capsule")
+    out.register_handler("office.planner", "office_planner_capsule")
+    out
+
+pub fn registered_bridge_feature_ids() -> [text]:
+    [
+        "office.editor.find_replace",
+        "office.markdown",
+        "office.word.rich_text",
+        "office.word.tables",
+        "office.word.outline",
+        "office.codec.ooxml_odf",
+        "office.sheets.calc",
+        "office.slides.impress",
+        "office.mail",
+        "office.planner"
+    ]
+
+fn _extract_headings(doc_text: text) -> [text]:
+    var headings: [text] = []
+    for line in doc_text.split("\n"):
+        val t = line.trim()
+        if t.starts_with("#"):
+            headings.push(t)
+    headings
+
+fn _count_occurrences(haystack: text, needle: text) -> i64:
+    if needle == "":
+        return 0
+    var count: i64 = 0
+    val n_len = needle.len()
+    val h_len = haystack.len()
+    var i: i64 = 0
+    while i + n_len <= h_len:
+        if haystack.substring(i, i + n_len) == needle:
+            count = count + 1
+            i = i + n_len
+        else:
+            i = i + 1
+    count
+
+fn _count_csv_cells(doc_text: text) -> (i64, i64):
+    if doc_text.trim() == "":
+        return (0, 0)
+    var rows: i64 = 0
+    var cells: i64 = 0
+    for line in doc_text.split("\n"):
+        if line.trim() != "":
+            rows = rows + 1
+            cells = cells + line.split(",").len()
+    (rows, cells)
+
+pub fn execute_office_capsule(feature_id: text, command: text, doc_text: text, arg: text) -> Result<text, text>:
+    """Execute a pure-Simple on-demand Office feature capsule transformation."""
+    val cmd = command.trim().to_lower()
+    if feature_id == "office.editor.find_replace":
+        if cmd == "find" or cmd == "editor.find":
+            val hits = _count_occurrences(doc_text, arg)
+            return Ok("find:query=" + arg + ";matches=" + hits.to_text())
+        if cmd == "replace" or cmd == "editor.replace":
+            val parts = arg.split("->")
+            val from_s = parts[0]
+            val to_s = if parts.len() > 1: parts[1] else: ""
+            return Ok(doc_text.replace(from_s, to_s))
+        return Err("unsupported command for office.editor.find_replace: " + command)
+
+    if feature_id == "office.markdown":
+        var html = ""
+        for line in doc_text.split("\n"):
+            if line.starts_with("# "):
+                html = html + "<h1>" + line.substring(2, line.len()) + "</h1>"
+            elif line.starts_with("## "):
+                html = html + "<h2>" + line.substring(3, line.len()) + "</h2>"
+            elif line.trim() != "":
+                html = html + "<p>" + line + "</p>"
+        return Ok(html)
+
+    if feature_id == "office.word.rich_text":
+        val target = if arg == "": doc_text else: arg
+        if cmd == "word.bold":
+            return Ok("**" + target + "**")
+        if cmd == "word.italic":
+            return Ok("*" + target + "*")
+        if cmd == "word.underline":
+            return Ok("<u>" + target + "</u>")
+        if cmd == "word.heading":
+            return Ok("# " + target)
+        return Ok(target)
+
+    if feature_id == "office.word.tables":
+        val sep = if doc_text == "": "" else: "\n"
+        return Ok(doc_text + sep + "| Col 1 | Col 2 |\n| --- | --- |\n|  |  |")
+
+    if feature_id == "office.word.outline":
+        val headings = _extract_headings(doc_text)
+        if headings.len() == 0:
+            return Ok("outline:empty")
+        return Ok(headings.join("\n"))
+
+    if feature_id == "office.codec.ooxml_odf":
+        val lines = doc_text.split("\n").len()
+        val format_tag = if cmd.contains("odt"): "odt" else: "docx"
+        return Ok("ooxml_manifest:format=" + format_tag + ";paragraphs=" + lines.to_text() + ";bytes=" + doc_text.byte_len().to_text())
+
+    if feature_id == "office.sheets.calc":
+        val dims = _count_csv_cells(doc_text)
+        return Ok("calc_recalc:rows=" + dims.0.to_text() + ";cells=" + dims.1.to_text())
+
+    if feature_id == "office.slides.impress":
+        val slides = doc_text.split("\n---\n").len()
+        return Ok("slides_present:count=" + slides.to_text())
+
+    if feature_id == "office.mail":
+        return Ok("mail_draft:bytes=" + doc_text.byte_len().to_text())
+
+    if feature_id == "office.planner":
+        return Ok("planner_task:added=" + arg)
+
+    Err("unknown office capsule feature: " + feature_id)
