@@ -3,21 +3,31 @@
 
 todos |id, keyword, area, priority, description, file, line, issue, blocked, status, valid|
     1365, TODO, office, P2, "Isolate the crashing Sheets call in _office_render_state between _office_demo_sheet_session and body drawing. Verify the native host renders the sheet and exits normally instead of status 139.", doc/08_tracking/bug/db/office_native_sheets_render_segv_2026-12-03.sdn, 5, office_native_sheets_render_segv_2026-12-03, , open, true
+    1366, TODO, mobile, P1, "Verify Simple Office Mobile and 12-app Mobile GUI Suite iOS/iPadOS Tauri 2.0 build on macOS with Xcode (run platform/mobile/tauri/scripts/check-mobile-sdk.shs expecting IOS_SDK_STATUS=ready, cargo tauri ios init --ci, cargo tauri ios build, and iOS Simulator smoke test for phone and tablet layouts).", platform/mobile/tauri/scripts/check-mobile-sdk.shs, 1, , macos_xcode_host, open, true
 
 todo_work_claims |todo_id, state, session_id, claimed_at, heartbeat_at, prev_status, note|
 
 todo_classification |todo_id, applicability, component_id, work_kind, confidence, root_owner_ref, review_ref, assessed_at, assessed_by|
     1365, common, apps.office, implementation, reviewed, src/app/office/gui_native_host.spl, doc/08_tracking/bug/db/office_native_sheets_render_segv_2026-12-03.sdn; _office_render_state at gui_native_host.spl:174 crashes with status 139 rendering Sheets, 2026-12-15, plan11-wave2-triage
+    1366, platform_specific, apps.office, verification, reviewed, platform/mobile/tauri/scripts/check-mobile-sdk.shs, PR #31 (1ac334d); Windows host verified Android APK build; macOS/Xcode required for iOS/iPadOS verification, 2026-12-27, antigravity-rel100
 
 todo_effort |todo_id, estimate_id, phase, metric, state, low_min, likely_min, high_min, confidence, unknown_reason, basis_ref, assessed_at, assessed_by|
     1365, est_init_active, remaining, active, unknown, , , , unknown, untriaged, , 2026-12-14, codex-rel100
+    1366, est_init_active, remaining, active, unknown, , , , unknown, unavailable_host, , 2026-12-27, antigravity-rel100
 
 todo_acceptance |todo_id, criterion_id, test_ref, route_ref, policy, requirement_ref|
+    1366, acc_ios_sdk_ready, platform/mobile/tauri/scripts/check-mobile-sdk.shs, macos_ios, specific_env, REQ-MOB-001
+    1366, acc_ios_tauri_build, platform/mobile/tauri/src-tauri/Cargo.toml, macos_ios, specific_env, NFR-MOB-001
 
 todo_acceptance_receipts |todo_id, criterion_id, receipt_id, result, executed_count, environment_id, execution_mode, backend, stage, source_sha, artifact_digest, evidence_ref, recorded_at|
 
 todo_disposition |todo_id, disposition, accepted_receipt_set, decision_ref, decided_at, decided_by|
 
 todo_scope_selectors |todo_id, group_id, dimension, value|
+    1366, macos_ios, host_os, macos
+    1366, macos_ios, host_arch, aarch64
+    1366, macos_ios, execution, aot
+    1366, macos_ios, toolchain, xcode
 
 todo_blockers |todo_id, blocker_id, kind, target_ref, resume_condition, recorded_at|
+    1366, blk_macos_host, environment, macos-xcode-host, Run on macOS with Xcode 26+ and iOS Simulator installed, 2026-12-27
