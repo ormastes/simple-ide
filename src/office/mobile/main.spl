@@ -6,7 +6,10 @@
 # Supports --probe (single render envelope) and --ipc (live stdin/stdout loop).
 
 use office.mobile.layout.{MobileFormFactorPreset}
-use office.mobile.tauri_host.{MobileBackendKind, TauriMobileConfig}
+use office.mobile.tauri_host.{MobileBackendKind, TauriMobileConfig, parse_tauri_mobile_event}
+use office.mobile.dynsmf_manifest.{build_dynsmf_manifest, render_dynsmf_manifest_sdn}
+use office.mobile.feature_manifest.{default_office_feature_catalog}
+use office.mobile.file_io.{mobile_disk_exists, mobile_disk_read, mobile_disk_write}
 use office.mobile.app.{OfficeMobileApp}
 
 @unsafe(reason: "raw process argument-array ownership ABI for standalone lightweight mobile binary", capabilities: [ffi])
@@ -25,6 +28,7 @@ struct OfficeMobileCliConfig:
     file_path: text
     probe: bool
     ipc_mode: bool
+    emit_dynsmf_manifest: bool
 
 fn _parse_cli_i32(raw: text, fallback: i32) -> i32:
     val t = raw.trim()
@@ -73,6 +77,7 @@ pub fn parse_office_mobile_cli_args(args: [text]) -> OfficeMobileCliConfig:
     var file_path = ""
     var probe = false
     var ipc_mode = false
+    var emit_dynsmf_manifest = false
 
     var i: i64 = 0
     while i < args.len():
@@ -82,6 +87,9 @@ pub fn parse_office_mobile_cli_args(args: [text]) -> OfficeMobileCliConfig:
             i = i + 1
         elif arg == "--ipc":
             ipc_mode = true
+            i = i + 1
+        elif arg == "--emit-dynsmf-manifest":
+            emit_dynsmf_manifest = true
             i = i + 1
         elif arg == "--target" and i + 1 < args.len():
             platform = args[i + 1].trim().to_lower()
@@ -137,7 +145,8 @@ pub fn parse_office_mobile_cli_args(args: [text]) -> OfficeMobileCliConfig:
         theme_name: theme_name,
         file_path: file_path,
         probe: probe,
-        ipc_mode: ipc_mode
+        ipc_mode: ipc_mode,
+        emit_dynsmf_manifest: emit_dynsmf_manifest
     )
 
 pub fn build_office_mobile_app_for_args(
@@ -199,6 +208,9 @@ pub fn build_office_mobile_app_for_args(
     )
     OfficeMobileApp.new_with_config(cfg)
 
+fn _ipc_escape_json(raw: text) -> text:
+    raw.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+
 fn _run_ipc_loop(initial_app: OfficeMobileApp):
     var app = initial_app
     print app.render_tauri_ipc_json()
@@ -211,12 +223,24 @@ fn _run_ipc_loop(initial_app: OfficeMobileApp):
             case Some(raw_line):
                 val trimmed = raw_line.trim()
                 if trimmed != "":
-                    match app.handle_tauri_event(trimmed):
-                        case Ok(out_json):
-                            print out_json
-                        case Err(err_msg):
-                            val safe_err = err_msg.replace("\\", "\\\\").replace("\"", "\\\"")
-                            print "{\"type\":\"error\",\"message\":\"" + safe_err + "\"}"
+                    val ev = parse_tauri_mobile_event(trimmed)
+                    if ev.kind == "save_file":
+                        match app.handle_tauri_event(trimmed):
+                            case Ok(out_json):
+                                val target_path = if ev.payload.trim() != "": ev.payload.trim() else: app.editor.buffer.file_path
+                                match mobile_disk_write(target_path, app.plain_text()):
+                                    case Ok(_):
+                                        print out_json
+                                    case Err(err_msg):
+                                        print "{\"type\":\"error\",\"message\":\"" + _ipc_escape_json(err_msg) + "\"}"
+                            case Err(err_msg):
+                                print "{\"type\":\"error\",\"message\":\"" + _ipc_escape_json(err_msg) + "\"}"
+                    else:
+                        match app.handle_tauri_event(trimmed):
+                            case Ok(out_json):
+                                print out_json
+                            case Err(err_msg):
+                                print "{\"type\":\"error\",\"message\":\"" + _ipc_escape_json(err_msg) + "\"}"
 
 fn main() -> i64:
     val raw_args = unsafe(capabilities: [ffi]):
@@ -229,6 +253,9 @@ fn main() -> i64:
             trimmed.push(a)
         i = i + 1
     val cli = parse_office_mobile_cli_args(trimmed)
+    if cli.emit_dynsmf_manifest:
+        print render_dynsmf_manifest_sdn(build_dynsmf_manifest(default_office_feature_catalog()))
+        return 0
     var app = build_office_mobile_app_for_args(
         cli.platform,
         cli.form_factor,
@@ -238,7 +265,14 @@ fn main() -> i64:
         cli.theme_name
     )
     if cli.file_path != "":
-        _ = app.open_file(cli.file_path, "")
+        var disk_text = ""
+        if mobile_disk_exists(cli.file_path):
+            match mobile_disk_read(cli.file_path):
+                case Ok(txt):
+                    disk_text = txt
+                case Err(_):
+                    disk_text = ""
+        _ = app.open_file(cli.file_path, disk_text)
     if cli.ipc_mode:
         _run_ipc_loop(app)
     else:

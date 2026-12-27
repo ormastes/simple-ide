@@ -1,0 +1,651 @@
+#![allow(primitive_api)]
+# Simple Mobile Studio GUI - 12-App Registry & Procedural Studio SVG Icons
+#
+# Palette, typography badges, and geometric motifs follow:
+#   - doc/07_guide/ui/icon_guide.md Section 4.2 (Studio families & WCAG AAA/AA contrast)
+#   - doc/07_guide/ui/gui_guide.md Section 5 (zero patent/trade-dress violations)
+#
+# Intentionally standalone with zero heavy imports from src/ide, src/office, or src/editor.
+
+struct MobileGuiAppSpec:
+    app_id: text
+    display_name: text
+    short_label: text
+    category: text
+    color_family: text
+    grad_top_hex: text
+    grad_bot_hex: text
+    glyph_hex: text
+    accent_hex: text
+    tui_badge: text
+    cold_start_kb: i64
+    primary_pane_title: text
+    secondary_pane_title: text
+    lazy_features: [text]
+    sample_items: [text]
+    sample_content: text
+
+pub fn default_mobile_gui_apps() -> [MobileGuiAppSpec]:
+    var apps: [MobileGuiAppSpec] = []
+
+    apps.push(MobileGuiAppSpec(
+        app_id: "office",
+        display_name: "Simple Office",
+        short_label: "Office",
+        category: "Productivity",
+        color_family: "Emerald Sage",
+        grad_top_hex: "#0A583C",
+        grad_bot_hex: "#063B28",
+        glyph_hex: "#FFFFFF",
+        accent_hex: "#A7F3D0",
+        tui_badge: "Of",
+        cold_start_kb: 184,
+        primary_pane_title: "Document Canvas",
+        secondary_pane_title: "Recent Docs",
+        lazy_features: ["rich_text", "tables_calc", "slides_deck", "pdf_export"],
+        sample_items: [
+            "Q4_Launch_Brief.txt",
+            "Budget_2027_Notes.txt",
+            "Team_Standup_Log.txt",
+            "Roadmap_Summary.txt",
+            "Meeting_Minutes.txt"
+        ],
+        sample_content: "Simple Office Mobile - Launch Brief\n\nGoals\n- Ship bare cold-start editor (< 200 KB)\n- Keep content well 100% opaque (0px blur)\n- Load rich tables & slides strictly on demand\n\nAction Items\n1. Finalize mobile QA checklist\n2. Verify Aqua & Liquid contrast ratios\n3. Publish release notes to workspace"
+    ))
+
+    apps.push(MobileGuiAppSpec(
+        app_id: "ide",
+        display_name: "Simple IDE",
+        short_label: "IDE",
+        category: "Engineering",
+        color_family: "Obsidian Graphite",
+        grad_top_hex: "#242D40",
+        grad_bot_hex: "#161D2C",
+        glyph_hex: "#F8FAFC",
+        accent_hex: "#60A5FA",
+        tui_badge: "{}",
+        cold_start_kb: 240,
+        primary_pane_title: "Source Buffer",
+        secondary_pane_title: "Project Files",
+        lazy_features: ["lsp_symbols", "dap_debugger", "syntax_tree", "build_tasks"],
+        sample_items: [
+            "src/mobile_gui/main.spl",
+            "src/mobile_gui/suite_app.spl",
+            "src/mobile_gui/app_registry.spl",
+            "src/mobile_gui/adaptive_shell.spl",
+            "test/mobile_suite_spec.spl"
+        ],
+        sample_content: 'use mobile_gui.suite_app.{MobileAppSuite}' + "\n\n" + 'pub fn boot_mobile_suite(platform: text) -> MobileAppSuite:' + "\n" + '    val suite = MobileAppSuite.new_phone(platform)' + "\n" + '    suite.set_theme("liquid_dark")' + "\n" + '    suite'
+    ))
+
+    apps.push(MobileGuiAppSpec(
+        app_id: "editor",
+        display_name: "Simple Editor",
+        short_label: "Editor",
+        category: "Engineering",
+        color_family: "Obsidian Graphite",
+        grad_top_hex: "#252F3E",
+        grad_bot_hex: "#171E2A",
+        glyph_hex: "#F8FAFC",
+        accent_hex: "#5EEAD4",
+        tui_badge: "Ed",
+        cold_start_kb: 136,
+        primary_pane_title: "Text Buffer",
+        secondary_pane_title: "Open Buffers",
+        lazy_features: ["regex_find", "line_diff", "macro_pad", "wrap_guides"],
+        sample_items: [
+            "scratchpad.md",
+            "config.sdn",
+            "release_checklist.txt",
+            "api_notes.md"
+        ],
+        sample_content: "# Scratchpad\n\n- Zero blocking I/O on main UI thread\n- Analytical spring transitions <= 180ms\n- Tabular numerals enabled for status counters\n- Pure-Simple Studio iconography verified"
+    ))
+
+    apps.push(MobileGuiAppSpec(
+        app_id: "files",
+        display_name: "File Vault",
+        short_label: "Files",
+        category: "Storage",
+        color_family: "Prism Azure",
+        grad_top_hex: "#124D9C",
+        grad_bot_hex: "#0A3470",
+        glyph_hex: "#FFFFFF",
+        accent_hex: "#BFDBFE",
+        tui_badge: "Fd",
+        cold_start_kb: 152,
+        primary_pane_title: "Directory Contents",
+        secondary_pane_title: "Vault Locations",
+        lazy_features: ["archive_zip", "cloud_sync", "hex_preview", "batch_rename"],
+        sample_items: [
+            "Workspace / simple-ide",
+            "Documents / Studio",
+            "Downloads / Packages",
+            "Templates / Office",
+            "Exports / Renders"
+        ],
+        sample_content: "notes.txt      4 KB · Today\nreport.md     18 KB · Yesterday\nspec.docx     92 KB · Draft\nbudget.csv    12 KB · Saved\nreadme.md      3 KB · Clean"
+    ))
+
+    apps.push(MobileGuiAppSpec(
+        app_id: "dashboard",
+        display_name: "Telemetry",
+        short_label: "Telemetry",
+        category: "Diagnostics",
+        color_family: "Obsidian Graphite",
+        grad_top_hex: "#252D3A",
+        grad_bot_hex: "#171D28",
+        glyph_hex: "#F8FAFC",
+        accent_hex: "#38BDF8",
+        tui_badge: "Sm",
+        cold_start_kb: 168,
+        primary_pane_title: "System Metrics",
+        secondary_pane_title: "Monitors",
+        lazy_features: ["live_charts", "trace_export", "alert_rules", "gpu_counters"],
+        sample_items: [
+            "Overview Snapshot",
+            "Frame Budget (120Hz)",
+            "Memory & RSS Pool",
+            "IPC Latency Log"
+        ],
+        sample_content: "CPU Load       18.4 %   |  Nominal\nMemory RSS     14.2 MB  |  Bare Idle\nFrame Time      7.1 ms  |  60+ FPS OK\nBlur Cache     97.2 %   |  Hit Ratio\nIPC Roundtrip   0.4 ms  |  app:// v1"
+    ))
+
+    apps.push(MobileGuiAppSpec(
+        app_id: "llm_dashboard",
+        display_name: "LLM Dashboard",
+        short_label: "LLM",
+        category: "AI Studio",
+        color_family: "Prism Violet",
+        grad_top_hex: "#4A32A8",
+        grad_bot_hex: "#311E78",
+        glyph_hex: "#FAF8FF",
+        accent_hex: "#C4B5FD",
+        tui_badge: "Ld",
+        cold_start_kb: 192,
+        primary_pane_title: "Model Telemetry",
+        secondary_pane_title: "Active Runs",
+        lazy_features: ["token_profiler", "prompt_diff", "eval_matrix", "cost_ledger"],
+        sample_items: [
+            "Active Sessions (3)",
+            "Token Throughput",
+            "Context Window Usage",
+            "Prompt Queue"
+        ],
+        sample_content: "Active Agents   3 running  |  0 blocked\nThroughput      142 tok/s  |  p95: 19 ms\nContext Usage   31.4 %     |  Cache hit 88%\nEval Suite      28 / 28    |  PASS\nQueue Depth     0 pending  |  Idle ready"
+    ))
+
+    apps.push(MobileGuiAppSpec(
+        app_id: "pdf_viewer",
+        display_name: "PDF Viewer",
+        short_label: "PDF",
+        category: "Documents",
+        color_family: "Solar Amber",
+        grad_top_hex: "#8B1A23",
+        grad_bot_hex: "#610F16",
+        glyph_hex: "#FFFBFB",
+        accent_hex: "#FECACA",
+        tui_badge: "Pd",
+        cold_start_kb: 176,
+        primary_pane_title: "Page Preview",
+        secondary_pane_title: "Outline & Pages",
+        lazy_features: ["annotations", "ocr_extract", "form_fill", "page_rotate"],
+        sample_items: [
+            "Page 1 - Executive Summary",
+            "Page 2 - Architecture Map",
+            "Page 3 - Theme Anchor Table",
+            "Page 4 - Icon Audit Rubric"
+        ],
+        sample_content: "Document: Simple_Studio_Spec.pdf (4 Pages)\n\nSection 1: Executive Summary\nAll floating chrome uses translucent glass with 1px specular rims. Reading wells remain 100% opaque at 0px blur for peak legibility across light and dark studio themes."
+    ))
+
+    apps.push(MobileGuiAppSpec(
+        app_id: "simple_viewer",
+        display_name: "Doc Viewer",
+        short_label: "Docs",
+        category: "Documents",
+        color_family: "Prism Violet",
+        grad_top_hex: "#522EA0",
+        grad_bot_hex: "#361C70",
+        glyph_hex: "#FAF8FF",
+        accent_hex: "#DDD6FE",
+        tui_badge: "Aa",
+        cold_start_kb: 148,
+        primary_pane_title: "Document Reader",
+        secondary_pane_title: "Chapters",
+        lazy_features: ["toc_index", "reader_font", "code_highlight", "bookmark_sync"],
+        sample_items: [
+            "GUI Design Guide",
+            "Studio Icon Spec",
+            "Adaptive Breakpoints",
+            "Tauri IPC v1 Schema"
+        ],
+        sample_content: "Typography & Material Guide\n\nScale Ladder:\n- Caption / Badge: 11px tabular numerals\n- UI Controls / Body: 13px regular\n- Card Header: 15px semibold\n- Section Title: 18px bold\n\nContrast Floor: >= 7.0:1 primary, >= 4.5:1 secondary."
+    ))
+
+    apps.push(MobileGuiAppSpec(
+        app_id: "scm",
+        display_name: "Version Control",
+        short_label: "SCM",
+        category: "Engineering",
+        color_family: "Obsidian Graphite",
+        grad_top_hex: "#232E3C",
+        grad_bot_hex: "#161E29",
+        glyph_hex: "#F8FAFC",
+        accent_hex: "#34D399",
+        tui_badge: "Vc",
+        cold_start_kb: 164,
+        primary_pane_title: "Unified Diff",
+        secondary_pane_title: "Changed Files",
+        lazy_features: ["blame_gutter", "merge_resolve", "stash_vault", "commit_graph"],
+        sample_items: [
+            "A src/mobile_gui/__init__.spl",
+            "A src/mobile_gui/app_registry.spl",
+            "A src/mobile_gui/adaptive_shell.spl",
+            "A src/mobile_gui/suite_app.spl",
+            "A src/mobile_gui/main.spl"
+        ],
+        sample_content: 'branch: work/office-mobile-phase3-suite-carbon' + "\n\n" + '@@ -0,0 +1,6 @@' + "\n" + '+use mobile_gui.suite_app.{MobileAppSuite}' + "\n" + '+' + "\n" + '+pub fn launch_suite() -> MobileAppSuite:' + "\n" + '+    MobileAppSuite.new_phone("android")'
+    ))
+
+    apps.push(MobileGuiAppSpec(
+        app_id: "console",
+        display_name: "Console",
+        short_label: "Console",
+        category: "Engineering",
+        color_family: "Obsidian Graphite",
+        grad_top_hex: "#222B3A",
+        grad_bot_hex: "#151B26",
+        glyph_hex: "#F8FAFC",
+        accent_hex: "#4ADE80",
+        tui_badge: ">_",
+        cold_start_kb: 128,
+        primary_pane_title: "Output Stream",
+        secondary_pane_title: "Sessions",
+        lazy_features: ["ansi_filter", "log_search", "split_tty", "session_save"],
+        sample_items: [
+            "shell #1 (main)",
+            "build output",
+            "ipc trace",
+            "diagnostics"
+        ],
+        sample_content: "> simple mobile-gui --probe --form-factor phone\n[ok] loaded 12 studio app manifests (bare mode)\n[ok] heavy features loaded: 0 (0 KB)\n[ok] theme tokens: aqua_light | blur_well: 0px\n> _"
+    ))
+
+    apps.push(MobileGuiAppSpec(
+        app_id: "test_runner",
+        display_name: "Test Runner",
+        short_label: "Tests",
+        category: "Quality",
+        color_family: "Emerald Sage",
+        grad_top_hex: "#0D5841",
+        grad_bot_hex: "#073B2B",
+        glyph_hex: "#FFFFFF",
+        accent_hex: "#A7F3D0",
+        tui_badge: "Td",
+        cold_start_kb: 158,
+        primary_pane_title: "Test Output",
+        secondary_pane_title: "Suites",
+        lazy_features: ["watch_mode", "coverage_map", "snapshot_diff", "junit_export"],
+        sample_items: [
+            "app_registry_spec.spl   PASS",
+            "adaptive_layout_spec    PASS",
+            "theme_contrast_spec     PASS",
+            "ipc_envelope_spec       PASS",
+            "lazy_feature_spec       PASS"
+        ],
+        sample_content: "Test Suite Summary: mobile_gui\n\n[PASS] registers 12 studio apps (2 ms)\n[PASS] phone 390x844 fits 3x4 grid (1 ms)\n[PASS] tablet 1180x820 enables two-pane (1 ms)\n[PASS] content well opacity=true blur=0px (1 ms)\n[PASS] feature load/unload updates bare mode (2 ms)\n\nResult: 5 passed, 0 failed"
+    ))
+
+    apps.push(MobileGuiAppSpec(
+        app_id: "game",
+        display_name: "Simple Games",
+        short_label: "Games",
+        category: "Arcade",
+        color_family: "Prism Violet",
+        grad_top_hex: "#4B2FA6",
+        grad_bot_hex: "#321D75",
+        glyph_hex: "#FAF8FF",
+        accent_hex: "#A5F3FC",
+        tui_badge: "Tt",
+        cold_start_kb: 144,
+        primary_pane_title: "Arcade Stage",
+        secondary_pane_title: "Game Library",
+        lazy_features: ["audio_synth", "haptics_fx", "high_scores", "replay_tape"],
+        sample_items: [
+            "Tetromino Drop",
+            "Grid Mines",
+            "Vector Serpent",
+            "Emerald Solitaire"
+        ],
+        sample_content: "Simple Games Arcade\n\nTitle: Tetromino Drop\nBest Score: 18,450   |   Level: 6\nInput: Touch Pad / Keyboard Arrows\nState: Ready to play (0 KB audio loaded)"
+    ))
+
+    apps
+
+pub fn find_mobile_app(app_id: text) -> MobileGuiAppSpec?:
+    val needle = app_id.trim().to_lower()
+    val apps = default_mobile_gui_apps()
+    for app in apps:
+        if app.app_id == needle:
+            return Some(app)
+    nil
+
+pub fn mobile_app_ids() -> [text]:
+    var ids: [text] = []
+    val apps = default_mobile_gui_apps()
+    for app in apps:
+        ids.push(app.app_id)
+    ids
+
+fn _hex_nibble(ch: text) -> i32:
+    var out: i32 = -1
+    if ch == "0":
+        out = 0
+    elif ch == "1":
+        out = 1
+    elif ch == "2":
+        out = 2
+    elif ch == "3":
+        out = 3
+    elif ch == "4":
+        out = 4
+    elif ch == "5":
+        out = 5
+    elif ch == "6":
+        out = 6
+    elif ch == "7":
+        out = 7
+    elif ch == "8":
+        out = 8
+    elif ch == "9":
+        out = 9
+    elif ch == "a" or ch == "A":
+        out = 10
+    elif ch == "b" or ch == "B":
+        out = 11
+    elif ch == "c" or ch == "C":
+        out = 12
+    elif ch == "d" or ch == "D":
+        out = 13
+    elif ch == "e" or ch == "E":
+        out = 14
+    elif ch == "f" or ch == "F":
+        out = 15
+    out
+
+fn _nibble_hex(n: i32) -> text:
+    var out = "0"
+    if n == 1:
+        out = "1"
+    elif n == 2:
+        out = "2"
+    elif n == 3:
+        out = "3"
+    elif n == 4:
+        out = "4"
+    elif n == 5:
+        out = "5"
+    elif n == 6:
+        out = "6"
+    elif n == 7:
+        out = "7"
+    elif n == 8:
+        out = "8"
+    elif n == 9:
+        out = "9"
+    elif n == 10:
+        out = "A"
+    elif n == 11:
+        out = "B"
+    elif n == 12:
+        out = "C"
+    elif n == 13:
+        out = "D"
+    elif n == 14:
+        out = "E"
+    elif n == 15:
+        out = "F"
+    out
+
+fn _clamp_channel(v: i32) -> i32:
+    var out = v
+    if out < 0:
+        out = 0
+    elif out > 255:
+        out = 255
+    out
+
+fn _hex_byte(pair: text, fallback: i32) -> i32:
+    if pair.len() < 2:
+        return fallback
+    val hi = _hex_nibble(pair.substring(0, 1))
+    val lo = _hex_nibble(pair.substring(1, 2))
+    if hi < 0 or lo < 0:
+        return fallback
+    hi * 16 + lo
+
+fn _byte_to_hex(v: i32) -> text:
+    val c = _clamp_channel(v)
+    val hi = c / 16
+    val lo = c - hi * 16
+    _nibble_hex(hi) + _nibble_hex(lo)
+
+fn _adjust_hex_for_theme(raw_hex: text, theme_name: text) -> text:
+    val h = if raw_hex.starts_with("#"): raw_hex.substring(1, raw_hex.len()) else: raw_hex
+    if h.len() < 6:
+        return raw_hex
+    var delta: i32 = 0
+    if theme_name == "liquid_light":
+        delta = 6
+    elif theme_name == "aqua_light":
+        delta = 4
+    elif theme_name == "aqua_dark":
+        delta = -3
+    var r = _hex_byte(h.substring(0, 2), 32)
+    var g = _hex_byte(h.substring(2, 4), 32)
+    var b = _hex_byte(h.substring(4, 6), 48)
+    if theme_name == "aqua_light" or theme_name == "aqua_dark":
+        val avg = (r + g + b) / 3
+        r = r + ((avg - r) / 14)
+        g = g + ((avg - g) / 14)
+        b = b + ((avg - b) / 14)
+    "#" + _byte_to_hex(r + delta) + _byte_to_hex(g + delta) + _byte_to_hex(b + delta)
+
+fn _motif_svg_for_app(app_id: text, glyph: text, accent: text, grad_top: text, grad_bot: text) -> text:
+    if app_id == "office":
+        return "<rect x=\"14\" y=\"14\" width=\"22\" height=\"26\" rx=\"4\" fill=\"" + accent + "\" opacity=\"0.55\"/>" +
+            "<rect x=\"20\" y=\"20\" width=\"22\" height=\"26\" rx=\"4\" fill=\"" + accent + "\" opacity=\"0.85\"/>" +
+            "<rect x=\"26\" y=\"25\" width=\"24\" height=\"26\" rx=\"4\" fill=\"" + glyph + "\"/>" +
+            "<rect x=\"31\" y=\"32\" width=\"14\" height=\"2.5\" rx=\"1.2\" fill=\"" + grad_top + "\"/>" +
+            "<rect x=\"31\" y=\"38\" width=\"11\" height=\"2.5\" rx=\"1.2\" fill=\"" + grad_top + "\"/>" +
+            "<rect x=\"31\" y=\"44\" width=\"8\" height=\"2.5\" rx=\"1.2\" fill=\"" + grad_bot + "\"/>"
+    if app_id == "ide":
+        return "<rect x=\"13\" y=\"15\" width=\"38\" height=\"34\" rx=\"5\" fill=\"none\" stroke=\"" + accent + "\" stroke-width=\"2.2\"/>" +
+            "<line x1=\"24\" y1=\"15\" x2=\"24\" y2=\"49\" stroke=\"" + accent + "\" stroke-width=\"1.6\"/>" +
+            "<line x1=\"16.5\" y1=\"24\" x2=\"21\" y2=\"24\" stroke=\"" + glyph + "\" stroke-width=\"1.8\" stroke-linecap=\"round\" opacity=\"0.8\"/>" +
+            "<line x1=\"16.5\" y1=\"30\" x2=\"20\" y2=\"30\" stroke=\"" + accent + "\" stroke-width=\"1.8\" stroke-linecap=\"round\"/>" +
+            "<line x1=\"16.5\" y1=\"36\" x2=\"21\" y2=\"36\" stroke=\"" + glyph + "\" stroke-width=\"1.8\" stroke-linecap=\"round\" opacity=\"0.7\"/>" +
+            "<polyline points=\"33,26 28,32 33,38\" fill=\"none\" stroke=\"" + glyph + "\" stroke-width=\"2.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>" +
+            "<polyline points=\"43,26 48,32 43,38\" fill=\"none\" stroke=\"" + glyph + "\" stroke-width=\"2.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>" +
+            "<line x1=\"40\" y1=\"24\" x2=\"36\" y2=\"40\" stroke=\"" + accent + "\" stroke-width=\"2.3\" stroke-linecap=\"round\"/>"
+    if app_id == "editor":
+        return "<rect x=\"17\" y=\"13\" width=\"30\" height=\"38\" rx=\"4\" fill=\"none\" stroke=\"" + glyph + "\" stroke-width=\"2.5\"/>" +
+            "<line x1=\"22\" y1=\"22\" x2=\"41\" y2=\"22\" stroke=\"" + glyph + "\" stroke-width=\"2.4\" stroke-linecap=\"round\"/>" +
+            "<line x1=\"22\" y1=\"29\" x2=\"36\" y2=\"29\" stroke=\"" + glyph + "\" stroke-width=\"2.4\" stroke-linecap=\"round\" opacity=\"0.9\"/>" +
+            "<line x1=\"22\" y1=\"36\" x2=\"32\" y2=\"36\" stroke=\"" + glyph + "\" stroke-width=\"2.4\" stroke-linecap=\"round\" opacity=\"0.8\"/>" +
+            "<rect x=\"38\" y=\"27\" width=\"3.5\" height=\"14\" rx=\"1.2\" fill=\"" + accent + "\"/>" +
+            "<circle cx=\"39.75\" cy=\"24\" r=\"1.8\" fill=\"" + accent + "\"/>"
+    if app_id == "files":
+        return "<polygon points=\"12,18 27,18 31,22 52,22 52,46 12,46\" fill=\"" + accent + "\"/>" +
+            "<rect x=\"12\" y=\"24\" width=\"40\" height=\"24\" rx=\"4\" fill=\"" + glyph + "\"/>" +
+            "<rect x=\"24\" y=\"33\" width=\"16\" height=\"3.5\" rx=\"1.7\" fill=\"" + grad_bot + "\"/>"
+    if app_id == "dashboard":
+        return "<rect x=\"13\" y=\"16\" width=\"38\" height=\"32\" rx=\"5\" fill=\"none\" stroke=\"" + glyph + "\" stroke-width=\"2.3\"/>" +
+            "<line x1=\"16\" y1=\"33\" x2=\"48\" y2=\"33\" stroke=\"" + accent + "\" stroke-width=\"1.2\" opacity=\"0.45\"/>" +
+            "<polyline points=\"16,33 23,33 27,21 33,43 38,26 42,33 48,33\" fill=\"none\" stroke=\"" + accent + "\" stroke-width=\"2.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>" +
+            "<circle cx=\"38\" cy=\"26\" r=\"2.4\" fill=\"" + glyph + "\"/>"
+    if app_id == "llm_dashboard":
+        return "<rect x=\"14\" y=\"14\" width=\"15\" height=\"15\" rx=\"3.5\" fill=\"none\" stroke=\"" + glyph + "\" stroke-width=\"2.2\"/>" +
+            "<rect x=\"35\" y=\"14\" width=\"15\" height=\"15\" rx=\"3.5\" fill=\"none\" stroke=\"" + accent + "\" stroke-width=\"2.2\"/>" +
+            "<rect x=\"14\" y=\"35\" width=\"15\" height=\"15\" rx=\"3.5\" fill=\"none\" stroke=\"" + accent + "\" stroke-width=\"2.2\"/>" +
+            "<rect x=\"35\" y=\"35\" width=\"15\" height=\"15\" rx=\"3.5\" fill=\"none\" stroke=\"" + glyph + "\" stroke-width=\"2.2\"/>" +
+            "<rect x=\"39\" y=\"21\" width=\"2.4\" height=\"4.5\" rx=\"1\" fill=\"" + glyph + "\"/>" +
+            "<rect x=\"43.5\" y=\"18\" width=\"2.4\" height=\"7.5\" rx=\"1\" fill=\"" + accent + "\"/>" +
+            "<path d=\"M18 45 C26 37, 36 47, 46 39\" fill=\"none\" stroke=\"" + accent + "\" stroke-width=\"2.4\" stroke-linecap=\"round\"/>" +
+            "<circle cx=\"21.5\" cy=\"21.5\" r=\"2.8\" fill=\"" + accent + "\"/>"
+    if app_id == "pdf_viewer":
+        return "<rect x=\"16\" y=\"13\" width=\"32\" height=\"38\" rx=\"4\" fill=\"none\" stroke=\"" + glyph + "\" stroke-width=\"2.5\"/>" +
+            "<path d=\"M32 17 C36 17, 37 23, 34 27 L38 31 C42 31, 45 34, 43 37 C41 40, 37 39, 35 36 L29 36 C27 39, 23 40, 21 37 C19 34, 22 31, 26 31 L30 27 C27 23, 28 17, 32 17 Z\" fill=\"none\" stroke=\"" + accent + "\" stroke-width=\"2.3\" stroke-linejoin=\"round\"/>" +
+            "<rect x=\"21\" y=\"42\" width=\"22\" height=\"4\" rx=\"1.5\" fill=\"" + glyph + "\"/>"
+    if app_id == "simple_viewer":
+        return "<line x1=\"13\" y1=\"45\" x2=\"51\" y2=\"45\" stroke=\"" + accent + "\" stroke-width=\"2\" stroke-linecap=\"round\"/>" +
+            "<polyline points=\"17,41 25,18 33,41\" fill=\"none\" stroke=\"" + glyph + "\" stroke-width=\"3\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>" +
+            "<line x1=\"20\" y1=\"33\" x2=\"30\" y2=\"33\" stroke=\"" + glyph + "\" stroke-width=\"2.4\" stroke-linecap=\"round\"/>" +
+            "<circle cx=\"42\" cy=\"35\" r=\"6\" fill=\"none\" stroke=\"" + accent + "\" stroke-width=\"2.6\"/>" +
+            "<line x1=\"48\" y1=\"29\" x2=\"48\" y2=\"41\" stroke=\"" + accent + "\" stroke-width=\"2.6\" stroke-linecap=\"round\"/>"
+    if app_id == "scm":
+        return "<line x1=\"22\" y1=\"19\" x2=\"22\" y2=\"45\" stroke=\"" + glyph + "\" stroke-width=\"2.8\" stroke-linecap=\"round\"/>" +
+            "<path d=\"M22 38 C22 29, 42 31, 42 23\" fill=\"none\" stroke=\"" + accent + "\" stroke-width=\"2.8\" stroke-linecap=\"round\"/>" +
+            "<circle cx=\"22\" cy=\"17\" r=\"4.2\" fill=\"" + glyph + "\"/>" +
+            "<circle cx=\"22\" cy=\"47\" r=\"4.2\" fill=\"" + glyph + "\"/>" +
+            "<circle cx=\"42\" cy=\"21\" r=\"4.2\" fill=\"" + accent + "\"/>"
+    if app_id == "console":
+        return "<rect x=\"12\" y=\"14\" width=\"40\" height=\"36\" rx=\"5\" fill=\"none\" stroke=\"" + accent + "\" stroke-width=\"1.8\" opacity=\"0.85\"/>" +
+            "<polyline points=\"19,25 27,31.5 19,38\" fill=\"none\" stroke=\"" + glyph + "\" stroke-width=\"3.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>" +
+            "<rect x=\"31\" y=\"34.5\" width=\"13\" height=\"4\" rx=\"1.4\" fill=\"" + accent + "\"/>"
+    if app_id == "test_runner":
+        return "<circle cx=\"22\" cy=\"24\" r=\"8\" fill=\"none\" stroke=\"" + accent + "\" stroke-width=\"2.6\"/>" +
+            "<polyline points=\"18.5,24 21.5,27 26.5,20.5\" fill=\"none\" stroke=\"" + glyph + "\" stroke-width=\"2.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>" +
+            "<line x1=\"34\" y1=\"24\" x2=\"49\" y2=\"24\" stroke=\"" + glyph + "\" stroke-width=\"2.6\" stroke-linecap=\"round\"/>" +
+            "<line x1=\"15\" y1=\"36\" x2=\"49\" y2=\"36\" stroke=\"" + glyph + "\" stroke-width=\"2.4\" stroke-linecap=\"round\" opacity=\"0.88\"/>" +
+            "<line x1=\"15\" y1=\"44\" x2=\"39\" y2=\"44\" stroke=\"" + accent + "\" stroke-width=\"2.4\" stroke-linecap=\"round\" opacity=\"0.85\"/>"
+    if app_id == "game":
+        return "<rect x=\"15\" y=\"15\" width=\"10\" height=\"10\" rx=\"2\" fill=\"" + glyph + "\"/>" +
+            "<rect x=\"27\" y=\"15\" width=\"10\" height=\"10\" rx=\"2\" fill=\"" + glyph + "\"/>" +
+            "<rect x=\"39\" y=\"15\" width=\"10\" height=\"10\" rx=\"2\" fill=\"" + glyph + "\"/>" +
+            "<rect x=\"27\" y=\"27\" width=\"10\" height=\"10\" rx=\"2\" fill=\"" + glyph + "\"/>" +
+            "<rect x=\"15\" y=\"27\" width=\"10\" height=\"10\" rx=\"2\" fill=\"" + accent + "\"/>" +
+            "<rect x=\"15\" y=\"39\" width=\"10\" height=\"10\" rx=\"2\" fill=\"" + accent + "\"/>" +
+            "<rect x=\"27\" y=\"39\" width=\"10\" height=\"10\" rx=\"2\" fill=\"" + accent + "\"/>" +
+            "<rect x=\"39\" y=\"39\" width=\"10\" height=\"10\" rx=\"2\" fill=\"" + accent + "\"/>"
+    "<circle cx=\"32\" cy=\"32\" r=\"14\" fill=\"none\" stroke=\"" + glyph + "\" stroke-width=\"2.6\"/>" +
+        "<circle cx=\"32\" cy=\"32\" r=\"5\" fill=\"" + accent + "\"/>"
+
+fn _micro_glyph_svg_for_app(app_id: text, color: text) -> text:
+    if app_id == "office":
+        return "<rect x=\"14\" y=\"10\" width=\"36\" height=\"44\" rx=\"6\" fill=\"none\" stroke=\"" + color + "\" stroke-width=\"4.5\"/>" +
+            "<line x1=\"23\" y1=\"25\" x2=\"41\" y2=\"25\" stroke=\"" + color + "\" stroke-width=\"4\" stroke-linecap=\"round\"/>" +
+            "<line x1=\"23\" y1=\"36\" x2=\"36\" y2=\"36\" stroke=\"" + color + "\" stroke-width=\"4\" stroke-linecap=\"round\"/>"
+    if app_id == "ide":
+        return "<polyline points=\"22,20 10,32 22,44\" fill=\"none\" stroke=\"" + color + "\" stroke-width=\"4.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>" +
+            "<polyline points=\"42,20 54,32 42,44\" fill=\"none\" stroke=\"" + color + "\" stroke-width=\"4.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>" +
+            "<line x1=\"36\" y1=\"16\" x2=\"28\" y2=\"48\" stroke=\"" + color + "\" stroke-width=\"4.4\" stroke-linecap=\"round\"/>"
+    if app_id == "editor":
+        return "<rect x=\"14\" y=\"10\" width=\"36\" height=\"44\" rx=\"6\" fill=\"none\" stroke=\"" + color + "\" stroke-width=\"4.2\"/>" +
+            "<line x1=\"22\" y1=\"22\" x2=\"42\" y2=\"22\" stroke=\"" + color + "\" stroke-width=\"4\" stroke-linecap=\"round\"/>" +
+            "<line x1=\"22\" y1=\"33\" x2=\"33\" y2=\"33\" stroke=\"" + color + "\" stroke-width=\"4\" stroke-linecap=\"round\"/>" +
+            "<line x1=\"41\" y1=\"31\" x2=\"41\" y2=\"45\" stroke=\"" + color + "\" stroke-width=\"4.5\" stroke-linecap=\"round\"/>"
+    if app_id == "files":
+        return "<path d=\"M10 18 L27 18 L33 24 L54 24 L54 48 L10 48 Z\" fill=\"none\" stroke=\"" + color + "\" stroke-width=\"4.5\" stroke-linejoin=\"round\"/>"
+    if app_id == "dashboard":
+        return "<polyline points=\"8,34 19,34 25,14 34,50 41,24 46,34 56,34\" fill=\"none\" stroke=\"" + color + "\" stroke-width=\"4.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>"
+    if app_id == "llm_dashboard":
+        return "<rect x=\"11\" y=\"11\" width=\"17\" height=\"17\" rx=\"4\" fill=\"none\" stroke=\"" + color + "\" stroke-width=\"4.2\"/>" +
+            "<rect x=\"36\" y=\"11\" width=\"17\" height=\"17\" rx=\"4\" fill=\"none\" stroke=\"" + color + "\" stroke-width=\"4.2\"/>" +
+            "<rect x=\"11\" y=\"36\" width=\"17\" height=\"17\" rx=\"4\" fill=\"none\" stroke=\"" + color + "\" stroke-width=\"4.2\"/>" +
+            "<rect x=\"36\" y=\"36\" width=\"17\" height=\"17\" rx=\"4\" fill=\"none\" stroke=\"" + color + "\" stroke-width=\"4.2\"/>"
+    if app_id == "pdf_viewer":
+        return "<path d=\"M32 10 C39 10, 41 21, 35 27 L42 34 C49 34, 54 39, 50 45 C46 51, 39 49, 36 43 L28 43 C25 49, 18 51, 14 45 C10 39, 15 34, 22 34 L29 27 C23 21, 25 10, 32 10 Z\" fill=\"none\" stroke=\"" + color + "\" stroke-width=\"4.4\" stroke-linejoin=\"round\"/>"
+    if app_id == "simple_viewer":
+        return "<polyline points=\"12,48 25,14 38,48\" fill=\"none\" stroke=\"" + color + "\" stroke-width=\"5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>" +
+            "<line x1=\"17\" y1=\"36\" x2=\"33\" y2=\"36\" stroke=\"" + color + "\" stroke-width=\"4.4\" stroke-linecap=\"round\"/>" +
+            "<circle cx=\"46\" cy=\"39\" r=\"8\" fill=\"none\" stroke=\"" + color + "\" stroke-width=\"4.4\"/>"
+    if app_id == "scm":
+        return "<line x1=\"20\" y1=\"16\" x2=\"20\" y2=\"48\" stroke=\"" + color + "\" stroke-width=\"4.6\" stroke-linecap=\"round\"/>" +
+            "<path d=\"M20 40 C20 28, 44 30, 44 20\" fill=\"none\" stroke=\"" + color + "\" stroke-width=\"4.6\" stroke-linecap=\"round\"/>" +
+            "<circle cx=\"20\" cy=\"14\" r=\"6\" fill=\"" + color + "\"/>" +
+            "<circle cx=\"20\" cy=\"50\" r=\"6\" fill=\"" + color + "\"/>" +
+            "<circle cx=\"44\" cy=\"18\" r=\"6\" fill=\"" + color + "\"/>"
+    if app_id == "console":
+        return "<polyline points=\"14,18 30,32 14,46\" fill=\"none\" stroke=\"" + color + "\" stroke-width=\"5.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>" +
+            "<line x1=\"34\" y1=\"46\" x2=\"52\" y2=\"46\" stroke=\"" + color + "\" stroke-width=\"5.4\" stroke-linecap=\"round\"/>"
+    if app_id == "test_runner":
+        return "<circle cx=\"32\" cy=\"32\" r=\"21\" fill=\"none\" stroke=\"" + color + "\" stroke-width=\"4.5\"/>" +
+            "<polyline points=\"21,32 29,40 44,23\" fill=\"none\" stroke=\"" + color + "\" stroke-width=\"4.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>"
+    if app_id == "game":
+        return "<rect x=\"12\" y=\"12\" width=\"12\" height=\"12\" rx=\"2.5\" fill=\"" + color + "\"/>" +
+            "<rect x=\"26\" y=\"12\" width=\"12\" height=\"12\" rx=\"2.5\" fill=\"" + color + "\"/>" +
+            "<rect x=\"40\" y=\"12\" width=\"12\" height=\"12\" rx=\"2.5\" fill=\"" + color + "\"/>" +
+            "<rect x=\"26\" y=\"26\" width=\"12\" height=\"12\" rx=\"2.5\" fill=\"" + color + "\"/>" +
+            "<rect x=\"12\" y=\"26\" width=\"12\" height=\"12\" rx=\"2.5\" fill=\"" + color + "\" opacity=\"0.78\"/>" +
+            "<rect x=\"12\" y=\"40\" width=\"12\" height=\"12\" rx=\"2.5\" fill=\"" + color + "\" opacity=\"0.78\"/>" +
+            "<rect x=\"26\" y=\"40\" width=\"12\" height=\"12\" rx=\"2.5\" fill=\"" + color + "\" opacity=\"0.78\"/>" +
+            "<rect x=\"40\" y=\"40\" width=\"12\" height=\"12\" rx=\"2.5\" fill=\"" + color + "\" opacity=\"0.78\"/>"
+    "<circle cx=\"32\" cy=\"32\" r=\"18\" fill=\"none\" stroke=\"" + color + "\" stroke-width=\"4.6\"/>" +
+        "<circle cx=\"32\" cy=\"32\" r=\"6\" fill=\"" + color + "\"/>"
+
+pub fn render_studio_app_icon_svg(app_id: text, theme_name: text, size_px: i32) -> text:
+    val clean_id = app_id.trim().to_lower()
+    val clean_theme = theme_name.trim().to_lower()
+    val safe_size = if size_px > 0: size_px else: 48
+    val is_liquid = clean_theme.contains("liquid")
+    val is_dark = clean_theme.contains("dark")
+    val rx = if is_liquid: "14" else: "12"
+    val inner_rx = if is_liquid: "13" else: "11"
+    val maybe_app = find_mobile_app(clean_id)
+    var top_hex = "#242D40"
+    var bot_hex = "#161D2C"
+    var glyph_hex = "#F8FAFC"
+    var accent_hex = "#60A5FA"
+    var id_key = clean_id
+    match maybe_app:
+        case Some(spec):
+            top_hex = _adjust_hex_for_theme(spec.grad_top_hex, clean_theme)
+            bot_hex = _adjust_hex_for_theme(spec.grad_bot_hex, clean_theme)
+            glyph_hex = spec.glyph_hex
+            accent_hex = spec.accent_hex
+            id_key = spec.app_id
+        case nil:
+            top_hex = _adjust_hex_for_theme("#242D40", clean_theme)
+            bot_hex = _adjust_hex_for_theme("#161D2C", clean_theme)
+
+    val sz = safe_size.to_text()
+
+    if safe_size <= 20:
+        val micro = _micro_glyph_svg_for_app(id_key, accent_hex)
+        return "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\" width=\"" + sz + "\" height=\"" + sz + "\" aria-hidden=\"true\">" + micro + "</svg>"
+
+    val outer_stroke = if is_liquid:
+        if is_dark: "rgba(2,6,23,0.62)" else: "rgba(15,23,42,0.14)"
+    else:
+        if is_dark: "rgba(0,0,0,0.58)" else: "rgba(0,0,0,0.16)"
+    val rim_stroke = if is_liquid:
+        if is_dark: "rgba(226,240,255,0.28)" else: "rgba(255,255,255,0.82)"
+    else:
+        if is_dark: "rgba(255,255,255,0.18)" else: "rgba(255,255,255,0.72)"
+    val sheen_opacity = if is_liquid:
+        if is_dark: "0.09" else: "0.12"
+    else:
+        if is_dark: "0.05" else: "0.08"
+
+    val grad_id = "sg_" + id_key + "_" + clean_theme + "_" + sz
+    val sheen_id = "sh_" + id_key + "_" + clean_theme + "_" + sz
+    val motif = _motif_svg_for_app(id_key, glyph_hex, accent_hex, top_hex, bot_hex)
+
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\" width=\"" + sz + "\" height=\"" + sz + "\" aria-hidden=\"true\">" +
+        "<defs>" +
+            "<linearGradient id=\"" + grad_id + "\" x1=\"15%\" y1=\"0%\" x2=\"85%\" y2=\"100%\">" +
+                "<stop offset=\"0%\" stop-color=\"" + top_hex + "\"/>" +
+                "<stop offset=\"100%\" stop-color=\"" + bot_hex + "\"/>" +
+            "</linearGradient>" +
+            "<linearGradient id=\"" + sheen_id + "\" x1=\"0%\" y1=\"0%\" x2=\"0%\" y2=\"100%\">" +
+                "<stop offset=\"0%\" stop-color=\"#FFFFFF\" stop-opacity=\"" + sheen_opacity + "\"/>" +
+                "<stop offset=\"100%\" stop-color=\"#FFFFFF\" stop-opacity=\"0\"/>" +
+            "</linearGradient>" +
+        "</defs>" +
+        "<rect x=\"1\" y=\"1\" width=\"62\" height=\"62\" rx=\"" + rx + "\" fill=\"url(#" + grad_id + ")\" stroke=\"" + outer_stroke + "\" stroke-width=\"1\"/>" +
+        "<rect x=\"2\" y=\"2\" width=\"60\" height=\"12\" rx=\"" + inner_rx + "\" fill=\"url(#" + sheen_id + ")\"/>" +
+        "<rect x=\"2\" y=\"2\" width=\"60\" height=\"60\" rx=\"" + inner_rx + "\" fill=\"none\" stroke=\"" + rim_stroke + "\" stroke-width=\"1\"/>" +
+        motif +
+    "</svg>"

@@ -153,7 +153,7 @@ pub fn compute_office_mobile_layout(
     if two_pane:
         ed_w = ed_w - 280
     if show_inspector_pane:
-        ed_w = ed_w - 220
+        ed_w = ed_w - 248
     if ed_w < 1:
         ed_w = 1
 
@@ -200,8 +200,69 @@ struct RecentDocItem:
 fn _escape_html(raw: text) -> text:
     raw.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
 
-fn _render_feature_drawer_html(drawer_items: [FeatureDrawerItem]) -> text:
-    var out = "<section class=\"office-drawer office-feature-drawer\" aria-label=\"Feature Loader\"><h3>Dynamic Features</h3><ul class=\"office-feature-list\">"
+fn _active_attr(active_tab: text, target_tab: text) -> text:
+    if active_tab == target_tab: " data-active=\"true\"" else: ""
+
+fn _next_office_theme(theme_name: text) -> text:
+    val t = theme_name.trim().to_lower()
+    if t == "aqua_light":
+        return "aqua_dark"
+    if t == "aqua_dark":
+        return "liquid_light"
+    if t == "liquid_light":
+        return "liquid_dark"
+    if t == "liquid_dark":
+        return "aqua_light"
+    "aqua_dark"
+
+fn _theme_chip_label(theme_name: text) -> text:
+    val t = theme_name.trim().to_lower()
+    if t == "aqua_dark":
+        return "Aq·D"
+    if t == "liquid_light":
+        return "Lq·L"
+    if t == "liquid_dark":
+        return "Lq·D"
+    "Aq·L"
+
+fn _svg_office_app_badge(theme_name: text) -> text:
+    val rx = if theme_name.contains("liquid"): "14" else: "12"
+    "<svg class=\"office-app-badge\" width=\"24\" height=\"24\" viewBox=\"0 0 64 64\" aria-hidden=\"true\">" +
+        "<defs>" +
+        "<linearGradient id=\"office-app-grad\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\">" +
+        "<stop offset=\"0%\" stop-color=\"#0A583C\"/><stop offset=\"100%\" stop-color=\"#063B28\"/></linearGradient>" +
+        "<linearGradient id=\"office-app-sheen\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\">" +
+        "<stop offset=\"0%\" stop-color=\"#FFFFFF\" stop-opacity=\"0.14\"/><stop offset=\"100%\" stop-color=\"#FFFFFF\" stop-opacity=\"0\"/></linearGradient>" +
+        "</defs>" +
+        "<rect width=\"64\" height=\"64\" rx=\"{rx}\" fill=\"url(#office-app-grad)\"/>" +
+        "<rect x=\"0\" y=\"0\" width=\"64\" height=\"12\" rx=\"{rx}\" fill=\"url(#office-app-sheen)\"/>" +
+        "<rect x=\"1\" y=\"1\" width=\"62\" height=\"62\" rx=\"{rx}\" fill=\"none\" stroke=\"#A7F3D0\" stroke-opacity=\"0.34\" stroke-width=\"2\"/>" +
+        "<rect x=\"14\" y=\"13\" width=\"22\" height=\"26\" rx=\"4\" fill=\"#A7F3D0\" fill-opacity=\"0.46\"/>" +
+        "<rect x=\"21\" y=\"19\" width=\"22\" height=\"26\" rx=\"4\" fill=\"#A7F3D0\" fill-opacity=\"0.78\"/>" +
+        "<rect x=\"28\" y=\"25\" width=\"22\" height=\"26\" rx=\"4\" fill=\"#FFFFFF\"/>" +
+        "<rect x=\"33\" y=\"32\" width=\"12\" height=\"2.5\" rx=\"1.2\" fill=\"#0A583C\"/>" +
+        "<rect x=\"33\" y=\"38\" width=\"12\" height=\"2.5\" rx=\"1.2\" fill=\"#0A583C\" fill-opacity=\"0.72\"/>" +
+        "<rect x=\"33\" y=\"44\" width=\"8\" height=\"2.5\" rx=\"1.2\" fill=\"#0A583C\" fill-opacity=\"0.5\"/>" +
+        "</svg>"
+
+fn _svg_folder() -> text:
+    "<svg class=\"office-icon\" width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M4 7h6l2 2h8v9H4z\"/></svg>"
+
+fn _svg_edit_sheet() -> text:
+    "<svg class=\"office-icon\" width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M6 4h9l3 3v13H6z\"/><polyline points=\"15,4 15,7 18,7\"/><line x1=\"9\" y1=\"12\" x2=\"15\" y2=\"12\"/><line x1=\"9\" y1=\"16\" x2=\"13\" y2=\"16\"/></svg>"
+
+fn _svg_plus() -> text:
+    "<svg class=\"office-icon\" width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" aria-hidden=\"true\"><line x1=\"12\" y1=\"5\" x2=\"12\" y2=\"19\"/><line x1=\"5\" y1=\"12\" x2=\"19\" y2=\"12\"/></svg>"
+
+fn _svg_undo() -> text:
+    "<svg class=\"office-icon\" width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><polyline points=\"9,7 5,11 9,15\"/><path d=\"M5 11h9a5 5 0 0 1 0 10h-2\"/></svg>"
+
+fn _svg_close() -> text:
+    "<svg class=\"office-icon\" width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" aria-hidden=\"true\"><line x1=\"7\" y1=\"7\" x2=\"17\" y2=\"17\"/><line x1=\"17\" y1=\"7\" x2=\"7\" y2=\"17\"/></svg>"
+
+fn _render_feature_drawer_html(drawer_items: [FeatureDrawerItem], is_sheet: bool) -> text:
+    val sheet_cls = if is_sheet: " office-drawer-sheet" else: ""
+    var out = "<section class=\"office-drawer office-feature-drawer{sheet_cls}\" aria-label=\"Feature Loader\"><h3>Dynamic Features</h3><ul class=\"office-feature-list\">"
     for item in drawer_items:
         val safe_title = _escape_html(item.title)
         val safe_id = _escape_html(item.id)
@@ -212,13 +273,13 @@ fn _render_feature_drawer_html(drawer_items: [FeatureDrawerItem]) -> text:
         else:
             "<button data-cmd=\"feature_load:{safe_id}\">Load</button>"
         out = out + "<li class=\"office-feature-item\" data-feature=\"{safe_id}\" data-state=\"{safe_state}\">" +
-            "<span class=\"office-feature-title\">{safe_title}</span>" +
-            "<span class=\"office-feature-meta\">{safe_state} · {item.estimated_kb}KB · {safe_mode}</span>" +
+            "<div class=\"office-feature-info\"><span class=\"office-feature-title\">{safe_title}</span>" +
+            "<span class=\"office-feature-meta\">{safe_state} · {item.estimated_kb}KB · {safe_mode}</span></div>" +
             action_btn + "</li>"
     out + "</ul></section>"
 
 fn _render_files_pane_html(recent_docs: [RecentDocItem]) -> text:
-    var out = "<div class=\"office-files-pane\"><button data-cmd=\"new_doc:Untitled.txt\">+ New Bare Doc</button><ul class=\"office-recent-list\">"
+    var out = "<div class=\"office-files-pane\"><button data-cmd=\"new_doc:Untitled.txt\">" + _svg_plus() + "<span>New Doc</span></button><ul class=\"office-recent-list\">"
     if recent_docs.len() == 0:
         out = out + "<li class=\"office-recent-empty\">No recent documents</li>"
     else:
@@ -244,31 +305,40 @@ pub fn build_mobile_ui_html_full(
     val safe_text = _escape_html(doc_text)
     val safe_status = _escape_html(status_line)
     val mode_attr = if spec.bare_mode: "bare" else: "rich"
+    val files_active = _active_attr(spec.active_tab, "files")
+    val edit_active = _active_attr(spec.active_tab, "edit")
+    val feat_active = _active_attr(spec.active_tab, "features")
+    val next_theme = _next_office_theme(spec.theme_name)
+    val theme_label = _theme_chip_label(spec.theme_name)
+    val app_badge = _svg_office_app_badge(spec.theme_name)
     var nav_html = ""
     if spec.nav_pattern == "sidebar":
-        nav_html = "<aside class=\"office-nav office-sidebar\" data-nav=\"sidebar\" style=\"width:{spec.nav_width}px\"><button data-action=\"tab:files\">Files</button><button data-action=\"tab:edit\">Edit</button><button data-action=\"tab:features\">+ Feature</button></aside>"
+        nav_html = "<aside class=\"office-nav office-sidebar\" data-nav=\"sidebar\" style=\"width:{spec.nav_width}px\"><button data-action=\"tab:files\"{files_active}>" + _svg_folder() + "<span>Files</span></button><button data-action=\"tab:edit\"{edit_active}>" + _svg_edit_sheet() + "<span>Edit</span></button><button data-action=\"tab:features\"{feat_active}>" + _svg_plus() + "<span>Features</span></button></aside>"
     elif spec.nav_pattern == "rail":
-        nav_html = "<aside class=\"office-nav office-rail\" data-nav=\"rail\" style=\"width:{spec.nav_width}px\"><button data-action=\"tab:files\">F</button><button data-action=\"tab:edit\">E</button><button data-action=\"tab:features\">+</button></aside>"
+        nav_html = "<aside class=\"office-nav office-rail\" data-nav=\"rail\" style=\"width:{spec.nav_width}px\"><button data-action=\"tab:files\" aria-label=\"Files\"{files_active}>" + _svg_folder() + "</button><button data-action=\"tab:edit\" aria-label=\"Edit\"{edit_active}>" + _svg_edit_sheet() + "</button><button data-action=\"tab:features\" aria-label=\"Features\"{feat_active}>" + _svg_plus() + "</button></aside>"
 
     var outline_html = ""
     if spec.show_outline_pane:
         outline_html = "<section class=\"office-list-pane\" aria-label=\"Files and Outline\">{_render_files_pane_html(recent_docs)}</section>"
 
+    val is_phone_sheet = (spec.device_class == "phone" and (spec.active_tab == "features" or spec.active_tab == "files"))
+
     var toolbar_html = ""
-    if spec.show_feature_toolbar:
+    if spec.show_feature_toolbar and not is_phone_sheet:
         toolbar_html = "<div class=\"office-feature-toolbar\" role=\"toolbar\"><button data-cmd=\"word.bold\">B</button><button data-cmd=\"word.italic\">I</button><button data-cmd=\"word.heading\">H1</button><button data-cmd=\"word.insert_table\">Table</button><button data-cmd=\"find\">Find</button></div>"
 
     var center_overlay = ""
     if spec.active_tab == "features":
-        center_overlay = _render_feature_drawer_html(drawer_items)
+        center_overlay = _render_feature_drawer_html(drawer_items, is_phone_sheet)
     elif spec.active_tab == "files" and not spec.show_outline_pane:
-        center_overlay = "<section class=\"office-drawer office-files-drawer\" aria-label=\"Recent Files\"><h3>Files</h3>{_render_files_pane_html(recent_docs)}</section>"
+        val files_sheet_cls = if is_phone_sheet: " office-drawer-sheet" else: ""
+        center_overlay = "<section class=\"office-drawer office-files-drawer{files_sheet_cls}\" aria-label=\"Recent Files\"><h3>Files</h3>{_render_files_pane_html(recent_docs)}</section>"
 
     var panel_html = ""
-    if panel_title != "":
+    if panel_title != "" and not is_phone_sheet:
         val safe_ptitle = _escape_html(panel_title)
         val safe_ptext = _escape_html(panel_text)
-        panel_html = "<div class=\"office-contextual-panel\" role=\"region\" aria-label=\"{safe_ptitle}\"><div class=\"office-panel-header\"><strong>{safe_ptitle}</strong><button data-cmd=\"dismiss_panel\">Close</button></div><pre class=\"office-panel-body\">{safe_ptext}</pre></div>"
+        panel_html = "<div class=\"office-contextual-panel\" role=\"region\" aria-label=\"{safe_ptitle}\"><div class=\"office-panel-header\"><strong>{safe_ptitle}</strong><button data-cmd=\"dismiss_panel\" aria-label=\"Close\">" + _svg_close() + "</button></div><pre class=\"office-panel-body\">{safe_ptext}</pre></div>"
 
     var inspector_html = ""
     if spec.show_inspector_pane:
@@ -277,16 +347,20 @@ pub fn build_mobile_ui_html_full(
     elif panel_html != "":
         center_overlay = center_overlay + panel_html
 
+    val editor_html = if is_phone_sheet: "" else: "<textarea class=\"app-content-well office-bare-editor\" aria-label=\"Document editor\" data-opaque=\"true\" data-blur=\"0\">{safe_text}</textarea>"
+
+    val topbar_feat_btn = if spec.nav_pattern == "bottom": "" else: "<button data-action=\"tab:features\" aria-label=\"Features\"{feat_active}>" + _svg_plus() + "<span>Feat</span></button>"
+
     var bottom_html = ""
     if spec.show_ime_strip:
-        bottom_html = "<footer class=\"office-ime-strip\" role=\"toolbar\"><button data-cmd=\"undo\">Undo</button><button data-cmd=\"redo\">Redo</button><button data-cmd=\"find\">Find+</button><button data-cmd=\"word.bold\">Rich+</button></footer>"
+        bottom_html = "<footer class=\"office-ime-strip\" role=\"toolbar\"><button data-cmd=\"undo\">" + _svg_undo() + "<span>Undo</span></button><button data-cmd=\"redo\">Redo</button><button data-cmd=\"find\">Find+</button><button data-cmd=\"word.bold\">Rich+</button></footer>"
     elif spec.nav_pattern == "bottom":
-        bottom_html = "<nav class=\"office-nav office-bottom-bar\" data-nav=\"bottom\"><button data-action=\"tab:files\">Files</button><button data-action=\"tab:edit\">Edit</button><button data-cmd=\"undo\">Undo</button><button data-action=\"tab:features\">+</button></nav>"
+        bottom_html = "<nav class=\"office-nav office-bottom-bar\" data-nav=\"bottom\"><button data-action=\"tab:files\"{files_active}>" + _svg_folder() + "<span>Files</span></button><button data-action=\"tab:edit\"{edit_active}>" + _svg_edit_sheet() + "<span>Edit</span></button><button data-cmd=\"undo\">" + _svg_undo() + "<span>Undo</span></button><button data-action=\"tab:features\" aria-label=\"Features\"{feat_active}>" + _svg_plus() + "<span>Feat</span></button></nav>"
 
     "<div class=\"office-mobile-root\" data-device=\"{spec.device_class}\" data-nav=\"{spec.nav_pattern}\" data-mode=\"{mode_attr}\" data-tab=\"{spec.active_tab}\" data-theme=\"{spec.theme_name}\" data-two-pane=\"{spec.two_pane}\">" +
-        "<header class=\"office-topbar\"><span class=\"office-title\">{safe_title}</span><span class=\"office-badge\">{mode_attr}</span><button data-action=\"tab:features\">+ Feat</button></header>" +
+        "<header class=\"office-topbar\">{app_badge}<span class=\"office-title\">{safe_title}</span><span class=\"office-badge\">{mode_attr}</span><button class=\"office-theme-toggle\" data-theme=\"{next_theme}\" aria-label=\"Switch theme to {next_theme}\">{theme_label}</button>{topbar_feat_btn}</header>" +
         "<main class=\"office-workspace\">{nav_html}{outline_html}" +
-        "<section class=\"office-editor-column\">{toolbar_html}{center_overlay}<textarea class=\"app-content-well office-bare-editor\" aria-label=\"Document editor\" data-opaque=\"true\" data-blur=\"0\">{safe_text}</textarea><div class=\"office-statusbar\">{safe_status}</div></section>" +
+        "<section class=\"office-editor-column\">{toolbar_html}{center_overlay}{editor_html}<div class=\"office-statusbar\">{safe_status}</div></section>" +
         "{inspector_html}</main>{bottom_html}</div>"
 
 pub fn build_mobile_ui_html(

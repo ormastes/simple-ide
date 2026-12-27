@@ -1,0 +1,92 @@
+#!/bin/sh
+# Check static mobile configuration files and host SDK availability.
+# Exits 0 when all required static config files exist and are non-empty;
+# reports missing_host_sdk honestly without faking device readiness.
+
+set -eu
+
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+REPO_ROOT="$(CDPATH= cd -- "$SCRIPT_DIR/../../../.." && pwd)"
+
+config_ok=0
+
+check_file() {
+    rel="$1"
+    full="$REPO_ROOT/$rel"
+    if [ -f "$full" ] && [ -s "$full" ]; then
+        printf "CONFIG_OK=%s\n" "$rel"
+    else
+        printf "CONFIG_MISSING_OR_EMPTY=%s\n" "$rel"
+        config_ok=1
+    fi
+}
+
+check_file "packages/simple-office/mobile.sdn"
+check_file "platform/mobile/tauri/src-tauri/tauri.conf.json"
+check_file "platform/mobile/tauri/src-tauri/Cargo.toml"
+check_file "platform/mobile/tauri/dist/index.html"
+
+has_cargo=0
+if command -v cargo >/dev/null 2>&1; then
+    has_cargo=1
+    printf "TOOL_CARGO=%s\n" "$(cargo --version 2>/dev/null || printf 'present')"
+else
+    printf "TOOL_CARGO=missing\n"
+fi
+
+has_rustc=0
+if command -v rustc >/dev/null 2>&1; then
+    has_rustc=1
+    printf "TOOL_RUSTC=%s\n" "$(rustc --version 2>/dev/null || printf 'present')"
+else
+    printf "TOOL_RUSTC=missing\n"
+fi
+
+has_tauri=0
+if command -v cargo-tauri >/dev/null 2>&1; then
+    has_tauri=1
+    printf "TOOL_CARGO_TAURI=%s\n" "$(cargo-tauri --version 2>/dev/null || printf 'present')"
+elif [ "$has_cargo" -eq 1 ] && cargo tauri --version >/dev/null 2>&1; then
+    has_tauri=1
+    printf "TOOL_CARGO_TAURI=%s\n" "$(cargo tauri --version 2>/dev/null || printf 'present')"
+else
+    printf "TOOL_CARGO_TAURI=missing\n"
+fi
+
+has_android_home=0
+if [ -n "${ANDROID_HOME:-}" ] && [ -d "${ANDROID_HOME}" ]; then
+    has_android_home=1
+    printf "ENV_ANDROID_HOME=%s\n" "$ANDROID_HOME"
+else
+    printf "ENV_ANDROID_HOME=missing\n"
+fi
+
+has_android_ndk=0
+if [ -n "${ANDROID_NDK_HOME:-}" ] && [ -d "${ANDROID_NDK_HOME}" ]; then
+    has_android_ndk=1
+    printf "ENV_ANDROID_NDK_HOME=%s\n" "$ANDROID_NDK_HOME"
+else
+    printf "ENV_ANDROID_NDK_HOME=missing\n"
+fi
+
+has_xcodebuild=0
+if command -v xcodebuild >/dev/null 2>&1; then
+    has_xcodebuild=1
+    printf "TOOL_XCODEBUILD=%s\n" "$(xcodebuild -version 2>/dev/null | head -n 1 || printf 'present')"
+else
+    printf "TOOL_XCODEBUILD=missing\n"
+fi
+
+if [ "$has_cargo" -eq 1 ] && [ "$has_rustc" -eq 1 ] && [ "$has_tauri" -eq 1 ] && [ "$has_android_home" -eq 1 ] && [ "$has_android_ndk" -eq 1 ]; then
+    printf "ANDROID_SDK_STATUS=ready\n"
+else
+    printf "ANDROID_SDK_STATUS=missing_host_sdk\n"
+fi
+
+if [ "$has_cargo" -eq 1 ] && [ "$has_rustc" -eq 1 ] && [ "$has_tauri" -eq 1 ] && [ "$has_xcodebuild" -eq 1 ]; then
+    printf "IOS_SDK_STATUS=ready\n"
+else
+    printf "IOS_SDK_STATUS=missing_host_sdk\n"
+fi
+
+exit "$config_ok"

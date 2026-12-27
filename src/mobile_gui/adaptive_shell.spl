@@ -1,0 +1,640 @@
+#![allow(primitive_api)]
+# Simple Mobile Studio GUI - Adaptive Phone/Tablet Shell & Theme Renderer
+#
+# Enforces the Golden Material Layering Law from doc/07_guide/ui/gui_guide.md:
+#   - Translucent glass chrome strictly on floating/peripheral surfaces
+#   - Primary content well (.app-content-well) strictly 100% opaque, 0px blur
+#   - Original geometric Studio icons & zero patent/trade-dress motifs
+#   - Exact 4 Studio themes: aqua_light, aqua_dark, liquid_light, liquid_dark
+
+use mobile_gui.app_registry.{
+    MobileGuiAppSpec,
+    find_mobile_app,
+    render_studio_app_icon_svg
+}
+
+struct SuiteSafeInsets:
+    top: i32
+    bottom: i32
+    left: i32
+    right: i32
+    ime_bottom: i32
+
+    static fn zero() -> SuiteSafeInsets:
+        SuiteSafeInsets(top: 0, bottom: 0, left: 0, right: 0, ime_bottom: 0)
+
+struct MobileSuiteLayoutSpec:
+    device_class: text
+    horizontal_class: text
+    vertical_class: text
+    orientation: text
+    width: i32
+    height: i32
+    nav_width: i32
+    touch_target_min_px: i32
+    content_well_blur_px: i32
+    nav_pattern: text
+    theme_name: text
+    active_tab: text
+    two_pane: bool
+    show_inspector_pane: bool
+    content_well_opaque: bool
+    bare_mode: bool
+
+fn _touch_floor(platform: text) -> i32:
+    val p = platform.trim().to_lower()
+    var out: i32 = 32
+    if p == "ios" or p == "ipados":
+        out = 44
+    elif p == "android":
+        out = 48
+    out
+
+fn _size_class(dim: i32, compact_max: i32, regular_max: i32) -> text:
+    var out = "expanded"
+    if dim < compact_max:
+        out = "compact"
+    elif dim < regular_max:
+        out = "regular"
+    out
+
+fn _orientation_for(w: i32, h: i32) -> text:
+    var out = "square"
+    if w > h:
+        out = "landscape"
+    elif h > w:
+        out = "portrait"
+    out
+
+fn _normalize_theme(theme_name: text) -> text:
+    val t = theme_name.trim().to_lower()
+    var out = "aqua_light"
+    if t == "aqua_dark":
+        out = "aqua_dark"
+    elif t == "liquid_light":
+        out = "liquid_light"
+    elif t == "liquid_dark":
+        out = "liquid_dark"
+    elif t == "aqua_light":
+        out = "aqua_light"
+    out
+
+fn _next_theme(theme_name: text) -> text:
+    val t = _normalize_theme(theme_name)
+    var out = "aqua_dark"
+    if t == "aqua_dark":
+        out = "liquid_light"
+    elif t == "liquid_light":
+        out = "liquid_dark"
+    elif t == "liquid_dark":
+        out = "aqua_light"
+    out
+
+fn _theme_short_label(theme_name: text) -> text:
+    val t = _normalize_theme(theme_name)
+    var out = "Aqua L"
+    if t == "aqua_dark":
+        out = "Aqua D"
+    elif t == "liquid_light":
+        out = "Liq L"
+    elif t == "liquid_dark":
+        out = "Liq D"
+    out
+
+fn _theme_display_name(theme_name: text) -> text:
+    val t = _normalize_theme(theme_name)
+    var out = "Aqua Light"
+    if t == "aqua_dark":
+        out = "Aqua Dark"
+    elif t == "liquid_light":
+        out = "Liquid Light"
+    elif t == "liquid_dark":
+        out = "Liquid Dark"
+    out
+
+fn _format_status_line(raw: text, fallback: text) -> text:
+    val trimmed = raw.trim()
+    if trimmed == "":
+        return fallback
+    if trimmed.starts_with("theme:"):
+        return "Theme: " + _theme_display_name(trimmed.substring(6, trimmed.len()))
+    trimmed.replace("theme:aqua_light", "Aqua Light").replace("theme:aqua_dark", "Aqua Dark").replace("theme:liquid_light", "Liquid Light").replace("theme:liquid_dark", "Liquid Dark")
+
+fn _html_escape(raw: text) -> text:
+    raw.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+
+pub fn compute_suite_layout(
+    platform: text,
+    width: i32,
+    height: i32,
+    insets: SuiteSafeInsets,
+    theme_name: text,
+    active_tab: text,
+    loaded_count: i64
+) -> MobileSuiteLayoutSpec:
+    val safe_w = if width > 0: width else: 390
+    val safe_h = if height > 0: height else: 844
+    val shortest = if safe_w < safe_h: safe_w else: safe_h
+    val device_class = if shortest >= 600: "tablet" else: "phone"
+    val h_class = _size_class(safe_w, 600, 840)
+    val v_class = _size_class(safe_h, 480, 900)
+    val orient = _orientation_for(safe_w, safe_h)
+    val touch_min = _touch_floor(platform)
+    val bare_mode = loaded_count == 0
+    val is_short = safe_h < 480
+
+    var nav_pattern = "bottom"
+    var nav_width: i32 = 0
+    var two_pane = false
+    var show_inspector = false
+
+    if is_short and safe_w >= 392:
+        nav_pattern = "rail"
+        nav_width = 72
+    elif device_class == "tablet" and safe_w >= 840 and not is_short:
+        two_pane = true
+        if safe_w >= 960:
+            nav_pattern = "sidebar"
+            nav_width = 240
+            show_inspector = loaded_count > 0
+        else:
+            nav_pattern = "rail"
+            nav_width = 72
+    elif device_class == "tablet" and safe_w >= 600:
+        nav_pattern = "rail"
+        nav_width = 72
+
+    MobileSuiteLayoutSpec(
+        device_class: device_class,
+        horizontal_class: h_class,
+        vertical_class: v_class,
+        orientation: orient,
+        width: safe_w,
+        height: safe_h,
+        nav_width: nav_width,
+        touch_target_min_px: touch_min,
+        content_well_blur_px: 0,
+        nav_pattern: nav_pattern,
+        theme_name: _normalize_theme(theme_name),
+        active_tab: if active_tab == "": "workspace" else: active_tab,
+        two_pane: two_pane,
+        show_inspector_pane: show_inspector,
+        content_well_opaque: true,
+        bare_mode: bare_mode
+    )
+
+pub fn generate_suite_theme_css(theme_name: text, touch_min_px: i32, insets: SuiteSafeInsets) -> text:
+    val t = _normalize_theme(theme_name)
+    val is_dark = t.contains("dark")
+    val is_liquid = t.contains("liquid")
+    val well_bg = if is_liquid:
+        if is_dark: "#0D1322" else: "#FCFDFE"
+    else:
+        if is_dark: "#1E1E20" else: "#FFFFFF"
+    val well_sec = if is_liquid:
+        if is_dark: "#121A2D" else: "#F3F6FA"
+    else:
+        if is_dark: "#252528" else: "#F5F5F7"
+    val accent = if is_liquid:
+        if is_dark: "#38BDF8" else: "#0071E3"
+    else:
+        if is_dark: "#0A84FF" else: "#007AFF"
+    val accent_fill = if is_liquid:
+        if is_dark: "#38BDF8" else: "#0071E3"
+    else:
+        if is_dark: "#0060DF" else: "#005FC7"
+    val on_accent = if is_liquid and is_dark: "#0B1220" else: "#FFFFFF"
+    val on_accent_icon_filter = if is_liquid and is_dark: "brightness(0)" else: "brightness(0) invert(1)"
+    val accent_soft = if is_dark: "rgba(56,189,248,0.18)" else: "rgba(0,113,227,0.12)"
+    val text_pri = if is_liquid:
+        if is_dark: "#F1F5F9" else: "#0F172A"
+    else:
+        if is_dark: "#F5F5F7" else: "#1D1D1F"
+    val text_sec = if is_liquid:
+        if is_dark: "#94A3B8" else: "#475569"
+    else:
+        if is_dark: "#B8B8C2" else: "#4A4A52"
+    val border_outer = if is_liquid:
+        if is_dark: "rgba(2,6,23,0.62)" else: "rgba(15,23,42,0.12)"
+    else:
+        if is_dark: "rgba(0,0,0,0.58)" else: "rgba(0,0,0,0.12)"
+    val spec_inner = if is_liquid:
+        if is_dark: "rgba(226,240,255,0.24)" else: "rgba(255,255,255,0.82)"
+    else:
+        if is_dark: "rgba(255,255,255,0.14)" else: "rgba(255,255,255,0.72)"
+    val chrome_bg = if is_liquid:
+        if is_dark: "rgba(13,19,34,0.76)" else: "rgba(248,250,255,0.78)"
+    else:
+        if is_dark: "rgba(30,30,34,0.86)" else: "rgba(246,247,250,0.88)"
+    val card_bg = if is_liquid:
+        if is_dark: "rgba(20,28,48,0.72)" else: "rgba(255,255,255,0.80)"
+    else:
+        if is_dark: "rgba(38,38,44,0.82)" else: "rgba(255,255,255,0.92)"
+    val stage_bg = if is_liquid:
+        if is_dark: "radial-gradient(circle at 18% 8%, rgba(56,189,248,0.14), transparent 46%), radial-gradient(circle at 86% 18%, rgba(124,58,237,0.16), transparent 52%), #080D18"
+        else: "radial-gradient(circle at 15% 5%, rgba(0,113,227,0.10), transparent 46%), radial-gradient(circle at 88% 12%, rgba(99,102,241,0.09), transparent 48%), #EDF2F8"
+    else:
+        if is_dark: "linear-gradient(180deg, #161618 0%, #1C1C1F 100%)"
+        else: "linear-gradient(180deg, #ECEEF2 0%, #E5E8EE 100%)"
+    val blur_px = if is_liquid:
+        "28px"
+    else:
+        if is_dark: "22px" else: "20px"
+    val sat_pct = if is_liquid:
+        if is_dark: "190%" else: "185%"
+    else:
+        if is_dark: "145%" else: "140%"
+    val glass_filter = "blur(" + blur_px + ") saturate(" + sat_pct + ")"
+    val r_lg = if is_liquid: "22px" else: "12px"
+    val r_md = if is_liquid: "14px" else: "10px"
+    val r_sm = if is_liquid: "10px" else: "6px"
+    val shadow_card = if is_dark:
+        "0 2px 6px rgba(0,0,0,0.44), 0 8px 20px rgba(0,0,0,0.34)"
+    else:
+        "0 1px 3px rgba(0,0,0,0.08), 0 6px 16px rgba(0,0,0,0.06)"
+    val btn_bg = if is_dark: "rgba(255,255,255,0.07)" else: "rgba(255,255,255,0.68)"
+    val badge_bg = if is_dark: "rgba(15,23,42,0.62)" else: "rgba(15,23,42,0.06)"
+    val meta_fg = if is_dark: "#CBD5E1" else: text_sec
+    val touch = touch_min_px.to_text() + "px"
+    val pad_top = insets.top.to_text() + "px"
+    val pad_bot = (insets.bottom + insets.ime_bottom).to_text() + "px"
+    val pad_left = insets.left.to_text() + "px"
+    val pad_right = insets.right.to_text() + "px"
+
+    ":root{--app-content-well:" + well_bg + ";--app-content-well-secondary:" + well_sec + ";--color-accent:" + accent + ";--color-accent-fill:" + accent_fill + ";--color-on-accent:" + on_accent + ";--on-accent-icon-filter:" + on_accent_icon_filter + ";--color-accent-soft:" + accent_soft + ";--color-text-primary:" + text_pri + ";--color-text-secondary:" + text_sec + ";--meta-text:" + meta_fg + ";--glass-border-outer:" + border_outer + ";--glass-specular-inner:" + spec_inner + ";--chrome-bg:" + chrome_bg + ";--card-bg:" + card_bg + ";--btn-bg:" + btn_bg + ";--badge-bg:" + badge_bg + ";--radius-lg:" + r_lg + ";--radius-md:" + r_md + ";--radius-sm:" + r_sm + ";--shadow-card:" + shadow_card + ";--touch-min:" + touch + ";--safe-top:" + pad_top + ";--safe-bottom:" + pad_bot + ";--safe-left:" + pad_left + ";--safe-right:" + pad_right + ";}" +
+        ".office-mobile-root{display:flex;flex-direction:column;width:100%;height:100%;background:" + stage_bg + ";color:var(--color-text-primary);padding-top:var(--safe-top);padding-bottom:var(--safe-bottom);padding-left:var(--safe-left);padding-right:var(--safe-right);font-family:'Inter','Plus Jakarta Sans','Noto Sans',system-ui,sans-serif;overflow:hidden;}" +
+        ".office-topbar{display:flex;align-items:center;gap:6px;padding:6px 10px;min-height:var(--touch-min);background:var(--chrome-bg);backdrop-filter:" + glass_filter + ";-webkit-backdrop-filter:" + glass_filter + ";border:none;border-bottom:1px solid var(--glass-border-outer);box-shadow:inset 0 1px 0 var(--glass-specular-inner);flex-shrink:0;z-index:10;}" +
+        "[data-device=\"phone\"] .office-topbar{padding:4px 8px;gap:4px;}" +
+        ".office-title{font-size:15px;font-weight:600;letter-spacing:-0.01em;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--color-text-primary);}" +
+        ".suite-title-group{display:flex;align-items:center;gap:8px;flex:1;min-width:0;}" +
+        ".suite-brand-dot{width:22px;height:22px;border-radius:var(--radius-sm);background:var(--color-accent-fill);color:var(--color-on-accent);font-size:11px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;}" +
+        ".suite-brand-title{font-size:15px;font-weight:700;letter-spacing:-0.015em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}" +
+        ".office-badge,.suite-pill{font-size:10px;font-weight:600;padding:2px 7px;border-radius:999px;background:var(--badge-bg);border:1px solid var(--glass-border-outer);box-shadow:inset 0 1px 0 var(--glass-specular-inner);color:var(--color-text-secondary);text-transform:uppercase;letter-spacing:0.04em;white-space:nowrap;font-variant-numeric:tabular-nums;}" +
+        ".suite-badge-bare{color:var(--color-text-primary);background:var(--color-accent-soft);border-color:var(--color-accent);}" +
+        ".suite-theme-strip{display:flex;align-items:center;gap:6px;flex-shrink:0;margin-bottom:0;}" +
+        ".suite-theme-btn,.suite-chip-btn{min-height:var(--touch-min);min-width:var(--touch-min);padding:0 10px;border-radius:999px;border:1px solid var(--glass-border-outer);background:var(--btn-bg);box-shadow:inset 0 1px 0 var(--glass-specular-inner);color:var(--color-text-secondary);font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap;}" +
+        ".suite-theme-btn{min-width:60px;}" +
+        ".suite-theme-btn.active,.suite-theme-btn[data-active=\"true\"]{background:var(--color-accent-fill);border-color:var(--color-accent-fill);color:var(--color-on-accent);box-shadow:none;}" +
+        ".suite-back-btn{min-height:var(--touch-min);min-width:var(--touch-min);padding:0 10px;border-radius:var(--radius-sm);border:1px solid var(--glass-border-outer);background:var(--btn-bg);box-shadow:inset 0 1px 0 var(--glass-specular-inner);color:var(--color-text-primary);font-size:12px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:4px;flex-shrink:0;}" +
+        ".suite-launcher-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border:none;border-bottom:1px solid var(--glass-border-outer);background:var(--chrome-bg);backdrop-filter:" + glass_filter + ";-webkit-backdrop-filter:" + glass_filter + ";flex-shrink:0;}" +
+        ".suite-launcher-sub{font-size:11.5px;color:var(--color-text-secondary);font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}" +
+        "[data-device=\"phone\"] .suite-launcher-bar{flex-direction:column;align-items:stretch;gap:10px;padding:12px;}" +
+        "[data-device=\"phone\"] .suite-launcher-sub{white-space:normal;overflow:visible;text-overflow:clip;line-height:1.35;}" +
+        "[data-device=\"phone\"] .suite-launcher-bar .suite-theme-strip{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;width:100%;margin-bottom:0;}" +
+        "[data-device=\"phone\"] .suite-launcher-bar .suite-theme-btn{width:100%;min-width:0;padding:0 4px;justify-content:center;font-size:11px;}" +
+        ".suite-launcher-scroll{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;}" +
+        ".suite-launcher-grid{display:grid;width:100%;align-content:start;}" +
+        "[data-device=\"phone\"] .suite-launcher-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;padding:12px 10px 14px;}" +
+        "[data-device=\"tablet\"] .suite-launcher-grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;padding:20px;}" +
+        ".suite-app-card{display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:6px;padding:12px 6px 10px;border-radius:var(--radius-md);background:var(--card-bg);backdrop-filter:" + glass_filter + ";-webkit-backdrop-filter:" + glass_filter + ";border:1px solid var(--glass-border-outer);box-shadow:inset 0 1px 0 var(--glass-specular-inner),var(--shadow-card);color:var(--color-text-primary);cursor:pointer;text-align:center;min-width:0;}" +
+        "[data-device=\"phone\"] .suite-app-card{padding:11px 5px 9px;gap:5px;}" +
+        "[data-device=\"tablet\"] .suite-app-card{padding:20px 14px 16px;gap:10px;justify-content:center;}" +
+        ".suite-app-icon{background:transparent;width:auto;height:auto;border-radius:0;padding:0;box-shadow:none;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;}" +
+        "[data-device=\"tablet\"] .suite-app-card .suite-app-icon svg{width:56px;height:56px;}" +
+        ".suite-app-name{font-size:12px;font-weight:600;line-height:1.2;color:var(--color-text-primary);width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}" +
+        "[data-device=\"tablet\"] .suite-app-name{font-size:14px;}" +
+        ".suite-app-cat{font-size:10px;font-weight:500;color:var(--color-text-secondary);line-height:1.15;width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}" +
+        ".suite-app-meta{font-size:9.5px;font-weight:600;padding:2px 6px;border-radius:999px;background:var(--badge-bg);color:var(--meta-text);opacity:1;border:1px solid var(--glass-border-outer);font-variant-numeric:tabular-nums;}" +
+        ".office-workspace{flex:1;display:flex;min-height:0;overflow:hidden;}" +
+        ".office-nav,.office-rail,.office-sidebar{display:flex;flex-direction:column;gap:6px;padding:8px;background:var(--chrome-bg);backdrop-filter:" + glass_filter + ";-webkit-backdrop-filter:" + glass_filter + ";border:none;border-right:1px solid var(--glass-border-outer);box-shadow:inset 0 1px 0 var(--glass-specular-inner);overflow-y:auto;flex-shrink:0;}" +
+        ".office-nav.rail,.office-rail{width:72px;align-items:center;padding:8px 4px;}" +
+        ".office-nav.sidebar,.office-sidebar{width:240px;align-items:stretch;padding:10px;}" +
+        ".suite-nav-section{font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--color-text-secondary);padding:6px 6px 2px;}" +
+        ".suite-nav-btn{min-height:var(--touch-min);border-radius:var(--radius-sm);border:1px solid transparent;background:transparent;color:var(--color-text-secondary);font-size:12px;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:flex-start;gap:8px;padding:6px 10px;text-align:left;width:100%;}" +
+        ".office-sidebar .suite-nav-btn,.office-nav.sidebar .suite-nav-btn{justify-content:flex-start;text-align:left;padding:6px 10px;min-height:var(--touch-min);gap:8px;}" +
+        ".suite-sidebar-apps{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;}" +
+        ".suite-sidebar-apps .suite-nav-btn{padding:4px 8px;gap:6px;font-size:11.5px;min-height:var(--touch-min);min-width:0;overflow:hidden;}" +
+        ".suite-sidebar-apps .suite-nav-btn span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;}" +
+        ".suite-sidebar-apps .suite-nav-btn svg{flex-shrink:0;}" +
+        ".office-nav.rail .suite-nav-btn,.office-rail .suite-nav-btn{flex-direction:column;justify-content:center;text-align:center;gap:2px;padding:4px 2px;font-size:10px;width:62px;}" +
+        ".suite-nav-btn.active,.suite-nav-btn[data-active=\"true\"],.office-nav.rail .suite-nav-btn.active,.office-rail .suite-nav-btn.active,.office-nav.rail .suite-nav-btn[data-active=\"true\"],.office-rail .suite-nav-btn[data-active=\"true\"]{background:var(--color-accent-fill);border-color:var(--color-accent-fill);color:var(--color-on-accent);}" +
+        ".suite-sidebar-apps .suite-nav-btn.active svg,.suite-sidebar-apps .suite-nav-btn[data-active=\"true\"] svg{filter:var(--on-accent-icon-filter);}" +
+        ".office-list-pane,.suite-list-pane{width:248px;min-width:210px;padding:10px;background:var(--chrome-bg);backdrop-filter:" + glass_filter + ";-webkit-backdrop-filter:" + glass_filter + ";border:none;border-right:1px solid var(--glass-border-outer);overflow-y:auto;display:flex;flex-direction:column;gap:6px;flex-shrink:0;}" +
+        ".suite-pane-title{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.05em;color:var(--color-text-secondary);padding:2px 4px 6px;}" +
+        ".suite-item-btn{min-height:var(--touch-min);width:100%;text-align:left;padding:8px 10px;border-radius:var(--radius-sm);border:1px solid var(--glass-border-outer);background:var(--app-content-well);color:var(--color-text-primary);font-size:12.5px;font-weight:500;cursor:pointer;font-variant-numeric:tabular-nums;}" +
+        ".suite-item-btn.active,.suite-item-btn[data-active=\"true\"]{background:var(--color-accent-soft);border-color:var(--color-accent);font-weight:600;}" +
+        ".office-editor-column{flex:1;display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;}" +
+        ".app-content-well{background:var(--app-content-well);color:var(--color-text-primary);opacity:1;backdrop-filter:none;-webkit-backdrop-filter:none;border:none;}" +
+        ".office-bare-editor{flex:1;width:100%;min-height:0;padding:14px 16px;font-size:14px;line-height:1.58;font-family:'JetBrains Mono','Noto Sans Mono',monospace;resize:none;outline:none;}" +
+        ".suite-rich-well{flex:1;min-height:0;overflow-y:auto;padding:14px 16px;display:flex;flex-direction:column;gap:12px;}" +
+        ".suite-well-header{display:flex;align-items:center;justify-content:space-between;gap:8px;border-bottom:1px solid var(--glass-border-outer);padding-bottom:8px;}" +
+        ".suite-well-title{font-size:14px;font-weight:700;color:var(--color-text-primary);}" +
+        ".suite-well-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;}" +
+        ".suite-metric-card{padding:10px 12px;border-radius:var(--radius-sm);background:var(--app-content-well-secondary);border:1px solid var(--glass-border-outer);}" +
+        ".suite-metric-label{font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.04em;color:var(--color-text-secondary);}" +
+        ".suite-metric-value{font-size:15px;font-weight:700;color:var(--color-text-primary);margin-top:2px;font-variant-numeric:tabular-nums;}" +
+        ".suite-pre{font-family:'JetBrains Mono','Noto Sans Mono',monospace;font-size:12.5px;line-height:1.55;white-space:pre-wrap;padding:12px;border-radius:var(--radius-sm);background:var(--app-content-well-secondary);border:1px solid var(--glass-border-outer);color:var(--color-text-primary);font-variant-numeric:tabular-nums;}" +
+        ".office-drawer{padding:12px;background:var(--chrome-bg);backdrop-filter:" + glass_filter + ";-webkit-backdrop-filter:" + glass_filter + ";border:none;border-bottom:1px solid var(--glass-border-outer);overflow-y:auto;flex:1;}" +
+        ".office-feature-list{list-style:none;display:flex;flex-direction:column;gap:8px;margin-top:8px;}" +
+        ".office-feature-item{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;border-radius:var(--radius-sm);background:var(--app-content-well);border:1px solid var(--glass-border-outer);}" +
+        ".office-feature-info{display:flex;flex-direction:column;gap:2px;min-width:0;}" +
+        ".office-feature-name{font-size:13px;font-weight:600;color:var(--color-text-primary);}" +
+        ".office-feature-meta{font-size:11px;color:var(--color-text-secondary);opacity:1;font-variant-numeric:tabular-nums;}" +
+        ".suite-action-btn{min-height:var(--touch-min);min-width:var(--touch-min);padding:0 12px;border-radius:var(--radius-sm);border:1px solid var(--glass-border-outer);background:var(--btn-bg);color:var(--color-text-primary);font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;}" +
+        ".suite-action-btn.primary{background:var(--color-accent-fill);border-color:var(--color-accent-fill);color:var(--color-on-accent);}" +
+        ".office-inspector{width:236px;min-width:200px;padding:12px;background:var(--chrome-bg);backdrop-filter:" + glass_filter + ";-webkit-backdrop-filter:" + glass_filter + ";border:none;border-left:1px solid var(--glass-border-outer);overflow-y:auto;flex-shrink:0;}" +
+        ".office-bottom-bar{display:flex;align-items:center;justify-content:space-around;gap:4px;padding:4px 6px;min-height:var(--touch-min);background:var(--chrome-bg);backdrop-filter:" + glass_filter + ";-webkit-backdrop-filter:" + glass_filter + ";border:none;border-top:1px solid var(--glass-border-outer);box-shadow:inset 0 1px 0 var(--glass-specular-inner);flex-shrink:0;}" +
+        ".suite-bottom-btn{flex:1;min-height:var(--touch-min);border-radius:var(--radius-sm);border:1px solid transparent;background:transparent;color:var(--color-text-secondary);font-size:11px;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;}" +
+        ".suite-bottom-btn.active,.suite-bottom-btn[data-active=\"true\"]{background:var(--color-accent-fill);border-color:var(--color-accent-fill);color:var(--color-on-accent);}" +
+        ".office-statusbar{font-size:11px;font-weight:500;padding:5px 12px;background:var(--chrome-bg);backdrop-filter:" + glass_filter + ";-webkit-backdrop-filter:" + glass_filter + ";border:none;border-top:1px solid var(--glass-border-outer);color:var(--color-text-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex-shrink:0;font-variant-numeric:tabular-nums;}" +
+        "[data-device=\"phone\"] .suite-hide-phone{display:none;}"
+
+fn _render_theme_pills(active_theme: text) -> text:
+    val cur = _normalize_theme(active_theme)
+    val t1_cls = if cur == "aqua_light": "suite-theme-btn active" else: "suite-theme-btn"
+    val t2_cls = if cur == "aqua_dark": "suite-theme-btn active" else: "suite-theme-btn"
+    val t3_cls = if cur == "liquid_light": "suite-theme-btn active" else: "suite-theme-btn"
+    val t4_cls = if cur == "liquid_dark": "suite-theme-btn active" else: "suite-theme-btn"
+    val t1_act = if cur == "aqua_light": "true" else: "false"
+    val t2_act = if cur == "aqua_dark": "true" else: "false"
+    val t3_act = if cur == "liquid_light": "true" else: "false"
+    val t4_act = if cur == "liquid_dark": "true" else: "false"
+    "<div class=\"suite-theme-strip\">" +
+        "<button class=\"" + t1_cls + "\" data-active=\"" + t1_act + "\" data-theme=\"aqua_light\">Aqua L</button>" +
+        "<button class=\"" + t2_cls + "\" data-active=\"" + t2_act + "\" data-theme=\"aqua_dark\">Aqua D</button>" +
+        "<button class=\"" + t3_cls + "\" data-active=\"" + t3_act + "\" data-theme=\"liquid_light\">Liq L</button>" +
+        "<button class=\"" + t4_cls + "\" data-active=\"" + t4_act + "\" data-theme=\"liquid_dark\">Liq D</button>" +
+    "</div>"
+
+fn _is_text_editor_app(app_id: text) -> bool:
+    app_id == "office" or app_id == "editor" or app_id == "ide" or app_id == "console" or app_id == "scm" or app_id == "simple_viewer"
+
+fn _render_launcher_html(
+    spec: MobileSuiteLayoutSpec,
+    apps: [MobileGuiAppSpec],
+    status_line: text
+) -> text:
+    val mode_label = if spec.bare_mode: "bare" else: "rich"
+    val icon_sz = if spec.device_class == "tablet": 56 else: 40
+    val safe_status = _format_status_line(status_line, "12 Apps Ready | Bare Cold Start | " + _theme_display_name(spec.theme_name))
+
+    var cards = ""
+    for app in apps:
+        val svg = render_studio_app_icon_svg(app.app_id, spec.theme_name, icon_sz)
+        cards = cards +
+            "<button class=\"suite-app-card\" data-app=\"" + _html_escape(app.app_id) + "\" aria-label=\"" + _html_escape(app.display_name) + "\">" +
+                "<span class=\"suite-app-icon\">" + svg + "</span>" +
+                "<span class=\"suite-app-name\">" + _html_escape(app.display_name) + "</span>" +
+                "<span class=\"suite-app-cat\">" + _html_escape(app.category) + "</span>" +
+                "<span class=\"suite-app-meta\">0KB bare</span>" +
+            "</button>"
+
+    val theme_pills = _render_theme_pills(spec.theme_name)
+
+    "<div class=\"office-mobile-root\" data-device=\"" + _html_escape(spec.device_class) + "\" data-nav=\"" + _html_escape(spec.nav_pattern) + "\" data-mode=\"" + mode_label + "\" data-tab=\"launcher\" data-theme=\"" + _html_escape(spec.theme_name) + "\" data-two-pane=\"" + spec.two_pane.to_text() + "\">" +
+        "<header class=\"office-topbar\">" +
+            "<div class=\"suite-title-group\">" +
+                "<span class=\"suite-brand-dot\">S</span>" +
+                "<span class=\"suite-brand-title\">Simple Mobile Studio</span>" +
+            "</div>" +
+            "<span class=\"suite-pill\">" + _html_escape(spec.device_class) + "</span>" +
+            "<span class=\"suite-pill suite-badge-bare\">" + mode_label + "</span>" +
+        "</header>" +
+        "<div class=\"suite-launcher-bar\">" +
+            "<span class=\"suite-launcher-sub\">12 Studio Apps &middot; Bare Cold Start</span>" +
+            theme_pills +
+        "</div>" +
+        "<main class=\"suite-launcher-scroll\">" +
+            "<div class=\"suite-launcher-grid\">" + cards + "</div>" +
+        "</main>" +
+        "<footer class=\"office-statusbar\">" + _html_escape(safe_status) + "</footer>" +
+    "</div>"
+
+fn _list_contains(items: [text], target: text) -> bool:
+    for item in items:
+        if item == target:
+            return true
+    false
+
+fn _render_feature_drawer(app: MobileGuiAppSpec, loaded_features: [text]) -> text:
+    var rows = ""
+    for feat in app.lazy_features:
+        val loaded = _list_contains(loaded_features, feat)
+        val st_label = if loaded: "Loaded" else: "Unloaded (0 KB)"
+        val btn_cmd = if loaded: "feature_unload:" + feat else: "feature_load:" + feat
+        val btn_cls = if loaded: "suite-action-btn" else: "suite-action-btn primary"
+        val btn_text = if loaded: "Unload" else: "Load"
+        rows = rows +
+            "<li class=\"office-feature-item\">" +
+                "<div class=\"office-feature-info\">" +
+                    "<span class=\"office-feature-name\">" + _html_escape(feat) + "</span>" +
+                    "<span class=\"office-feature-meta\">" + st_label + "</span>" +
+                "</div>" +
+                "<button class=\"" + btn_cls + "\" data-cmd=\"" + _html_escape(btn_cmd) + "\">" + btn_text + "</button>" +
+            "</li>"
+    "<section class=\"office-drawer\">" +
+        "<div class=\"suite-well-header\">" +
+            "<span class=\"suite-well-title\">" + _html_escape(app.display_name) + " &mdash; Lazy Features</span>" +
+            "<button class=\"suite-action-btn\" data-action=\"tab:workspace\">Done</button>" +
+        "</div>" +
+        "<ul class=\"office-feature-list\">" + rows + "</ul>" +
+    "</section>"
+
+fn _render_items_list(app: MobileGuiAppSpec, selected_item_idx: i64) -> text:
+    var rows = ""
+    var idx: i64 = 0
+    for item in app.sample_items:
+        val cls = if idx == selected_item_idx: "suite-item-btn active" else: "suite-item-btn"
+        rows = rows +
+            "<button class=\"" + cls + "\" data-item=\"" + idx.to_text() + "\">" + _html_escape(item) + "</button>"
+        idx = idx + 1
+    "<aside class=\"office-list-pane suite-list-pane\">" +
+        "<div class=\"suite-pane-title\">" + _html_escape(app.secondary_pane_title) + "</div>" +
+        rows +
+    "</aside>"
+
+fn _render_rich_well(app: MobileGuiAppSpec, selected_item_idx: i64, doc_text: text) -> text:
+    val active_label = if selected_item_idx >= 0 and selected_item_idx < app.sample_items.len():
+        app.sample_items[selected_item_idx]
+    else:
+        app.primary_pane_title
+
+    var metrics = ""
+    if app.app_id == "dashboard":
+        metrics = "<div class=\"suite-well-grid\">" +
+            "<div class=\"suite-metric-card\"><div class=\"suite-metric-label\">CPU Load</div><div class=\"suite-metric-value\">18.4 %</div></div>" +
+            "<div class=\"suite-metric-card\"><div class=\"suite-metric-label\">Memory RSS</div><div class=\"suite-metric-value\">14.2 MB</div></div>" +
+            "<div class=\"suite-metric-card\"><div class=\"suite-metric-label\">Frame Time</div><div class=\"suite-metric-value\">7.1 ms</div></div>" +
+            "<div class=\"suite-metric-card\"><div class=\"suite-metric-label\">Blur Cache</div><div class=\"suite-metric-value\">97.2 %</div></div>" +
+        "</div>"
+    elif app.app_id == "llm_dashboard":
+        metrics = "<div class=\"suite-well-grid\">" +
+            "<div class=\"suite-metric-card\"><div class=\"suite-metric-label\">Active Agents</div><div class=\"suite-metric-value\">3 Live</div></div>" +
+            "<div class=\"suite-metric-card\"><div class=\"suite-metric-label\">Throughput</div><div class=\"suite-metric-value\">142 tok/s</div></div>" +
+            "<div class=\"suite-metric-card\"><div class=\"suite-metric-label\">Context Used</div><div class=\"suite-metric-value\">31.4 %</div></div>" +
+            "<div class=\"suite-metric-card\"><div class=\"suite-metric-label\">Eval Suite</div><div class=\"suite-metric-value\">28 / 28</div></div>" +
+        "</div>"
+    elif app.app_id == "test_runner":
+        metrics = "<div class=\"suite-well-grid\">" +
+            "<div class=\"suite-metric-card\"><div class=\"suite-metric-label\">Passed</div><div class=\"suite-metric-value\">5 / 5</div></div>" +
+            "<div class=\"suite-metric-card\"><div class=\"suite-metric-label\">Failed</div><div class=\"suite-metric-value\">0</div></div>" +
+        "</div>"
+    elif app.app_id == "game":
+        metrics = "<div class=\"suite-well-grid\">" +
+            "<div class=\"suite-metric-card\"><div class=\"suite-metric-label\">High Score</div><div class=\"suite-metric-value\">18,450</div></div>" +
+            "<div class=\"suite-metric-card\"><div class=\"suite-metric-label\">Level</div><div class=\"suite-metric-value\">6</div></div>" +
+        "</div>"
+    elif app.app_id == "files":
+        metrics = "<div class=\"suite-well-grid\">" +
+            "<div class=\"suite-metric-card\"><div class=\"suite-metric-label\">Location</div><div class=\"suite-metric-value\">Vault Root</div></div>" +
+            "<div class=\"suite-metric-card\"><div class=\"suite-metric-label\">Entries</div><div class=\"suite-metric-value\">" + app.sample_items.len().to_text() + "</div></div>" +
+        "</div>"
+    elif app.app_id == "pdf_viewer":
+        metrics = "<div class=\"suite-well-grid\">" +
+            "<div class=\"suite-metric-card\"><div class=\"suite-metric-label\">Pages</div><div class=\"suite-metric-value\">" + app.sample_items.len().to_text() + "</div></div>" +
+            "<div class=\"suite-metric-card\"><div class=\"suite-metric-label\">Zoom</div><div class=\"suite-metric-value\">100 %</div></div>" +
+        "</div>"
+
+    "<div class=\"app-content-well suite-rich-well\">" +
+        "<div class=\"suite-well-header\">" +
+            "<span class=\"suite-well-title\">" + _html_escape(active_label) + "</span>" +
+            "<span class=\"suite-pill\">Reading Well</span>" +
+        "</div>" +
+        metrics +
+        "<pre class=\"suite-pre\">" + _html_escape(doc_text) + "</pre>" +
+    "</div>"
+
+fn _render_inspector(app: MobileGuiAppSpec, loaded_features: [text]) -> text:
+    var items = ""
+    for feat in loaded_features:
+        items = items + "<li class=\"office-feature-item\"><span class=\"office-feature-name\">" + _html_escape(feat) + "</span><button class=\"suite-action-btn\" data-cmd=\"feature_unload:" + _html_escape(feat) + "\">Drop</button></li>"
+    "<aside class=\"office-inspector\">" +
+        "<div class=\"suite-pane-title\">Inspector &middot; " + _html_escape(app.color_family) + "</div>" +
+        "<div class=\"suite-metric-card\"><div class=\"suite-metric-label\">Loaded Modules</div><div class=\"suite-metric-value\">" + loaded_features.len().to_text() + "</div></div>" +
+        "<ul class=\"office-feature-list\">" + items + "</ul>" +
+    "</aside>"
+
+fn _render_nav_panel(spec: MobileSuiteLayoutSpec, apps: [MobileGuiAppSpec], active_app_id: text, active_tab: text) -> text:
+    if spec.nav_pattern == "rail":
+        val c_items = if active_tab == "items": "suite-nav-btn active" else: "suite-nav-btn"
+        val c_work = if active_tab == "workspace": "suite-nav-btn active" else: "suite-nav-btn"
+        val c_feat = if active_tab == "features": "suite-nav-btn active" else: "suite-nav-btn"
+        val a_items = if active_tab == "items": "true" else: "false"
+        val a_work = if active_tab == "workspace": "true" else: "false"
+        val a_feat = if active_tab == "features": "true" else: "false"
+        return "<nav class=\"office-nav rail office-rail\">" +
+            "<button class=\"suite-nav-btn\" data-app=\"launcher\">Grid</button>" +
+            "<button class=\"" + c_items + "\" data-active=\"" + a_items + "\" data-action=\"tab:items\">Items</button>" +
+            "<button class=\"" + c_work + "\" data-active=\"" + a_work + "\" data-action=\"tab:workspace\">Work</button>" +
+            "<button class=\"" + c_feat + "\" data-active=\"" + a_feat + "\" data-action=\"tab:features\">Feat</button>" +
+        "</nav>"
+    if spec.nav_pattern == "sidebar":
+        val c_items = if active_tab == "items": "suite-nav-btn active" else: "suite-nav-btn"
+        val c_work = if active_tab == "workspace": "suite-nav-btn active" else: "suite-nav-btn"
+        val c_feat = if active_tab == "features": "suite-nav-btn active" else: "suite-nav-btn"
+        val a_items = if active_tab == "items": "true" else: "false"
+        val a_work = if active_tab == "workspace": "true" else: "false"
+        val a_feat = if active_tab == "features": "true" else: "false"
+        var app_links = ""
+        for app in apps:
+            val is_cur = app.app_id == active_app_id
+            val a_cls = if is_cur: "suite-nav-btn active" else: "suite-nav-btn"
+            val a_act = if is_cur: "true" else: "false"
+            val mini = render_studio_app_icon_svg(app.app_id, spec.theme_name, 18)
+            app_links = app_links + "<button class=\"" + a_cls + "\" data-active=\"" + a_act + "\" data-app=\"" + _html_escape(app.app_id) + "\" aria-label=\"" + _html_escape(app.display_name) + "\">" + mini + "<span>" + _html_escape(app.short_label) + "</span></button>"
+        return "<nav class=\"office-nav sidebar office-sidebar\">" +
+            "<button class=\"suite-nav-btn\" data-app=\"launcher\">All 12 Apps</button>" +
+            "<div class=\"suite-nav-section\">Views</div>" +
+            "<button class=\"" + c_work + "\" data-active=\"" + a_work + "\" data-action=\"tab:workspace\">Workspace</button>" +
+            "<button class=\"" + c_items + "\" data-active=\"" + a_items + "\" data-action=\"tab:items\">Items</button>" +
+            "<button class=\"" + c_feat + "\" data-active=\"" + a_feat + "\" data-action=\"tab:features\">Lazy Features</button>" +
+            "<div class=\"suite-nav-section\">Studio Suite</div>" +
+            "<div class=\"suite-sidebar-apps\">" + app_links + "</div>" +
+        "</nav>"
+    ""
+
+fn _render_bottom_bar(active_tab: text) -> text:
+    val c_items = if active_tab == "items": "suite-bottom-btn active" else: "suite-bottom-btn"
+    val c_work = if active_tab == "workspace": "suite-bottom-btn active" else: "suite-bottom-btn"
+    val c_feat = if active_tab == "features": "suite-bottom-btn active" else: "suite-bottom-btn"
+    val a_items = if active_tab == "items": "true" else: "false"
+    val a_work = if active_tab == "workspace": "true" else: "false"
+    val a_feat = if active_tab == "features": "true" else: "false"
+    "<nav class=\"office-bottom-bar\">" +
+        "<button class=\"suite-bottom-btn\" data-app=\"launcher\">Launcher</button>" +
+        "<button class=\"" + c_items + "\" data-active=\"" + a_items + "\" data-action=\"tab:items\">Items</button>" +
+        "<button class=\"" + c_work + "\" data-active=\"" + a_work + "\" data-action=\"tab:workspace\">Workspace</button>" +
+        "<button class=\"" + c_feat + "\" data-active=\"" + a_feat + "\" data-action=\"tab:features\">Features</button>" +
+    "</nav>"
+
+pub fn render_mobile_suite_html(
+    spec: MobileSuiteLayoutSpec,
+    apps: [MobileGuiAppSpec],
+    active_app_id: text,
+    active_tab: text,
+    loaded_features: [text],
+    selected_item_idx: i64,
+    doc_text: text,
+    status_line: text
+) -> text:
+    val clean_id = active_app_id.trim().to_lower()
+    if clean_id == "" or clean_id == "launcher":
+        return _render_launcher_html(spec, apps, status_line)
+
+    val maybe_app = find_mobile_app(clean_id)
+    var app = MobileGuiAppSpec(
+        app_id: "office",
+        display_name: "Simple Office",
+        short_label: "Office",
+        category: "Productivity",
+        color_family: "Emerald Sage",
+        grad_top_hex: "#0A583C",
+        grad_bot_hex: "#063B28",
+        glyph_hex: "#FFFFFF",
+        accent_hex: "#A7F3D0",
+        tui_badge: "Of",
+        cold_start_kb: 184,
+        primary_pane_title: "Document Canvas",
+        secondary_pane_title: "Recent Docs",
+        lazy_features: [],
+        sample_items: [],
+        sample_content: ""
+    )
+    match maybe_app:
+        case Some(found):
+            app = found
+        case nil:
+            return _render_launcher_html(spec, apps, status_line)
+
+    val mode_label = if spec.bare_mode: "bare" else: "rich"
+    val next_t = _next_theme(spec.theme_name)
+    val icon24 = render_studio_app_icon_svg(app.app_id, spec.theme_name, 24)
+    val nav_html = _render_nav_panel(spec, apps, app.app_id, active_tab)
+    val list_html = if spec.two_pane: _render_items_list(app, selected_item_idx) else: ""
+    val insp_html = if spec.show_inspector_pane: _render_inspector(app, loaded_features) else: ""
+    val bottom_html = if spec.nav_pattern == "bottom": _render_bottom_bar(active_tab) else: ""
+    val content_body = if doc_text == "": app.sample_content else: doc_text
+
+    var main_col = ""
+    if active_tab == "features":
+        main_col = _render_feature_drawer(app, loaded_features)
+    elif active_tab == "items" and not spec.two_pane:
+        main_col = "<div class=\"app-content-well suite-rich-well\">" +
+            "<div class=\"suite-well-header\"><span class=\"suite-well-title\">" + _html_escape(app.secondary_pane_title) + "</span></div>" +
+            _render_items_list(app, selected_item_idx) +
+        "</div>"
+    elif _is_text_editor_app(app.app_id):
+        main_col = "<textarea class=\"app-content-well office-bare-editor\" aria-label=\"" + _html_escape(app.primary_pane_title) + "\">" + _html_escape(content_body) + "</textarea>"
+    else:
+        main_col = _render_rich_well(app, selected_item_idx, content_body)
+
+    val safe_status = _format_status_line(status_line, app.display_name + " | " + mode_label + " | " + _theme_display_name(spec.theme_name) + " | " + loaded_features.len().to_text() + " features loaded")
+
+    "<div class=\"office-mobile-root\" data-device=\"" + _html_escape(spec.device_class) + "\" data-nav=\"" + _html_escape(spec.nav_pattern) + "\" data-mode=\"" + mode_label + "\" data-tab=\"" + _html_escape(active_tab) + "\" data-theme=\"" + _html_escape(spec.theme_name) + "\" data-two-pane=\"" + spec.two_pane.to_text() + "\">" +
+        "<header class=\"office-topbar\">" +
+            "<button class=\"suite-back-btn\" data-app=\"launcher\">&lsaquo; Apps</button>" +
+            "<span class=\"suite-app-icon\">" + icon24 + "</span>" +
+            "<span class=\"office-title\">" + _html_escape(app.display_name) + "</span>" +
+            "<span class=\"office-badge suite-badge-bare\">" + mode_label + "</span>" +
+            "<button class=\"suite-theme-btn\" data-theme=\"" + _html_escape(next_t) + "\">" + _theme_short_label(spec.theme_name) + "</button>" +
+            "<button class=\"suite-chip-btn\" data-action=\"tab:features\">+ Feat</button>" +
+        "</header>" +
+        "<div class=\"office-workspace\">" +
+            nav_html +
+            list_html +
+            "<main class=\"office-editor-column\">" + main_col + "</main>" +
+            insp_html +
+        "</div>" +
+        "<footer class=\"office-statusbar\">" + _html_escape(safe_status) + "</footer>" +
+        bottom_html +
+    "</div>"

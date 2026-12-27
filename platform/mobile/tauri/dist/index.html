@@ -6,27 +6,343 @@
   <title>Simple Office Mobile</title>
   <style id="office-base-style">
     * { box-sizing: border-box; margin: 0; padding: 0; }
-    html, body, #office-root { width: 100%; height: 100%; overflow: hidden; font-family: "Inter", "Noto Sans", system-ui, -apple-system, sans-serif; }
-    .office-mobile-root { display: flex; flex-direction: column; width: 100%; height: 100%; }
-    .office-topbar { display: flex; align-items: center; gap: 8px; padding: 0 12px; border-bottom: 1px solid rgba(128,128,128,0.22); }
-    .office-title { font-weight: 600; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .office-badge { font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid rgba(128,128,128,0.35); text-transform: uppercase; letter-spacing: 0.04em; }
-    .office-workspace { flex: 1; display: flex; min-height: 0; overflow: hidden; }
-    .office-nav { display: flex; flex-direction: column; gap: 6px; padding: 8px; border-right: 1px solid rgba(128,128,128,0.22); }
-    .office-bottom-bar, .office-ime-strip { display: flex; flex-direction: row; align-items: center; justify-content: space-around; border-top: 1px solid rgba(128,128,128,0.22); border-right: none; }
-    .office-list-pane { width: 264px; min-width: 220px; padding: 10px; border-right: 1px solid rgba(128,128,128,0.22); overflow-y: auto; }
-    .office-inspector { width: 240px; min-width: 200px; padding: 10px; border-left: 1px solid rgba(128,128,128,0.22); overflow-y: auto; }
-    .office-editor-column { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-    .office-feature-toolbar { display: flex; gap: 6px; padding: 4px 8px; border-bottom: 1px solid rgba(128,128,128,0.2); overflow-x: auto; }
-    .office-drawer, .office-contextual-panel { padding: 12px; border-bottom: 1px solid rgba(128,128,128,0.22); max-height: 45%; overflow-y: auto; }
-    .office-feature-list, .office-recent-list { list-style: none; display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
-    .office-feature-item { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
-    .office-feature-meta { font-size: 11px; opacity: 0.72; flex: 1; text-align: right; }
-    .office-panel-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
-    .office-panel-body { font-family: "JetBrains Mono", "Noto Sans Mono", monospace; font-size: 12px; white-space: pre-wrap; }
-    .office-bare-editor { flex: 1; padding: 14px; font-size: 15px; line-height: 1.55; resize: none; outline: none; }
-    .office-statusbar { font-size: 11px; padding: 4px 12px; border-top: 1px solid rgba(128,128,128,0.18); opacity: 0.8; }
-    button { border: 1px solid rgba(128,128,128,0.3); border-radius: var(--radius-sm, 6px); background: transparent; color: inherit; cursor: pointer; padding: 0 10px; font-size: 13px; }
+    html, body, #office-root {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: "Inter", "Plus Jakarta Sans", "Noto Sans", system-ui, sans-serif;
+      font-size: 13px;
+      line-height: 1.4;
+      -webkit-font-smoothing: antialiased;
+    }
+    .office-mobile-root {
+      display: flex;
+      flex-direction: column;
+      width: 100%;
+      height: 100%;
+      min-width: 0;
+      min-height: 0;
+      overflow: hidden;
+    }
+    .office-topbar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-height: 44px;
+      padding: 6px 12px;
+      border-bottom: 1px solid var(--glass-border-outer, rgba(128,128,128,0.18));
+      flex-shrink: 0;
+      overflow: hidden;
+    }
+    .office-topbar button {
+      min-height: 36px;
+      max-height: var(--touch-min, 48px);
+      flex-shrink: 0;
+    }
+    .office-title {
+      font-size: 14px;
+      font-weight: 600;
+      flex: 1;
+      min-width: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .office-badge,
+    .suite-status-pill {
+      display: inline-flex;
+      align-items: center;
+      font-size: 11px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--glass-border-outer, rgba(128,128,128,0.28));
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      white-space: nowrap;
+    }
+    .office-workspace {
+      flex: 1;
+      display: flex;
+      min-width: 0;
+      min-height: 0;
+      overflow: hidden;
+    }
+    .office-nav {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 8px;
+      border-right: 1px solid var(--glass-border-outer, rgba(128,128,128,0.18));
+      flex-shrink: 0;
+      overflow-y: auto;
+    }
+    .office-rail {
+      width: 72px;
+      align-items: center;
+    }
+    .office-sidebar {
+      width: 240px;
+      align-items: stretch;
+    }
+    .office-bottom-bar,
+    .office-ime-strip {
+      display: flex;
+      flex-direction: row;
+      align-items: center;
+      justify-content: space-around;
+      gap: 6px;
+      padding: 6px 8px;
+      border-top: 1px solid var(--glass-border-outer, rgba(128,128,128,0.18));
+      border-right: none;
+      flex-shrink: 0;
+    }
+    .office-bottom-bar button {
+      flex: 1;
+      min-width: 0;
+      flex-direction: column;
+      gap: 2px;
+      font-size: 11px;
+      padding: 4px 4px;
+    }
+    .office-list-pane {
+      width: 264px;
+      min-width: 210px;
+      max-width: 300px;
+      padding: 12px;
+      border-right: 1px solid var(--glass-border-outer, rgba(128,128,128,0.18));
+      overflow-y: auto;
+      flex-shrink: 0;
+    }
+    .office-inspector {
+      width: 248px;
+      min-width: 248px;
+      max-width: 280px;
+      padding: 10px;
+      border-left: 1px solid var(--glass-border-outer, rgba(128,128,128,0.18));
+      overflow-y: auto;
+      flex-shrink: 0;
+    }
+    .office-editor-column {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      min-height: 0;
+      overflow: hidden;
+    }
+    .office-feature-toolbar {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 10px;
+      border-bottom: 1px solid var(--glass-border-outer, rgba(128,128,128,0.16));
+      overflow-x: auto;
+      flex-shrink: 0;
+    }
+    .office-drawer,
+    .office-contextual-panel {
+      padding: 12px;
+      padding-bottom: 24px;
+      border-bottom: 1px solid var(--glass-border-outer, rgba(128,128,128,0.18));
+      max-height: 52%;
+      overflow-y: auto;
+      flex-shrink: 0;
+    }
+    .office-drawer.office-drawer-sheet {
+      flex: 1;
+      max-height: none;
+      border-bottom: none;
+      overflow-y: auto;
+      padding: 14px;
+      padding-bottom: 24px;
+    }
+    .office-drawer h3 {
+      font-size: 13px;
+      font-weight: 600;
+      margin-bottom: 8px;
+      letter-spacing: -0.01em;
+    }
+    .office-feature-list,
+    .office-recent-list,
+    .suite-item-list {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      margin-top: 8px;
+    }
+    .office-feature-item {
+      display: flex;
+      flex-wrap: nowrap;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: var(--radius-md, 10px);
+      border: 1px solid var(--glass-border-outer, rgba(128,128,128,0.16));
+    }
+    .office-feature-info {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+      flex: 1;
+    }
+    .office-feature-title {
+      font-size: 13px;
+      font-weight: 600;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .office-feature-meta {
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+      opacity: 1;
+      text-align: left;
+      white-space: nowrap;
+    }
+    .office-feature-item button {
+      flex-shrink: 0;
+      min-width: 68px;
+    }
+    .office-panel-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+    .office-panel-body,
+    .suite-pre-view {
+      font-family: "JetBrains Mono", "Noto Sans Mono", ui-monospace, SFMono-Regular, monospace;
+      font-size: 12px;
+      line-height: 1.5;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .office-bare-editor {
+      flex: 1;
+      width: 100%;
+      min-width: 0;
+      min-height: 0;
+      padding: 16px;
+      font-family: "Inter", "Noto Sans", system-ui, sans-serif;
+      font-size: 15px;
+      line-height: 1.58;
+      resize: none;
+      outline: none;
+      opacity: 1;
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+    }
+    .office-statusbar {
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+      padding: 5px 12px;
+      border-top: 1px solid var(--glass-border-outer, rgba(128,128,128,0.16));
+      opacity: 1;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      flex-shrink: 0;
+    }
+    /* Mobile GUI Suite Launcher */
+    .suite-theme-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 10px;
+    }
+    .suite-launcher-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+      gap: 8px;
+      width: 100%;
+    }
+    .suite-app-card {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      padding: 10px 8px;
+      text-align: center;
+      border: 1px solid var(--glass-border-outer, rgba(128,128,128,0.22));
+      border-radius: var(--radius-md, 10px);
+      background: var(--app-content-well, #FFFFFF);
+      box-shadow: var(--shadow-penumbra, 0 1px 3px rgba(0,0,0,0.06));
+      transition: transform 110ms ease-out, border-color 110ms ease-out;
+    }
+    .suite-app-card:active { transform: scale(0.97); }
+    .suite-app-card-active {
+      border-color: var(--color-accent, #007AFF);
+      box-shadow: 0 0 0 1px var(--color-accent, #007AFF);
+    }
+    .suite-app-icon {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      background: transparent;
+      border-radius: 0;
+    }
+    .suite-app-name {
+      font-size: 12px;
+      font-weight: 600;
+      line-height: 1.2;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .suite-app-meta {
+      font-size: 10px;
+      font-variant-numeric: tabular-nums;
+      opacity: 1;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .suite-item-btn {
+      width: 100%;
+      text-align: left;
+      justify-content: flex-start;
+      padding: 8px 10px;
+    }
+    .suite-card-panel {
+      border-radius: var(--radius-md, 10px);
+      padding: 12px;
+    }
+    button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      border: 1px solid var(--glass-border-outer, rgba(128,128,128,0.26));
+      border-radius: var(--radius-sm, 6px);
+      background: transparent;
+      color: inherit;
+      cursor: pointer;
+      padding: 0 10px;
+      min-height: 32px;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      white-space: nowrap;
+      transition: background-color 95ms ease-out, border-color 95ms ease-out;
+    }
+    button:hover { background: rgba(128,128,128,0.10); }
+    button:active { background: rgba(128,128,128,0.16); }
+    button:focus-visible { outline: 2px solid var(--color-accent, #007AFF); outline-offset: 1px; }
+    @media (max-width: 599px) {
+      .office-topbar { padding: 6px 8px; gap: 6px; }
+      .office-feature-meta { text-align: left; }
+      .suite-launcher-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    }
   </style>
   <style id="office-theme-style"></style>
 </head>
@@ -108,14 +424,30 @@
       });
 
       rootEl.addEventListener("click", function (ev) {
-        const btn = ev.target && ev.target.closest ? ev.target.closest("button") : null;
-        if (!btn) return;
-        const action = btn.getAttribute("data-action");
+        const el = ev.target && ev.target.closest ? ev.target.closest("[data-app],[data-theme],[data-item],[data-action],[data-cmd],button") : null;
+        if (!el) return;
+
+        const app = el.getAttribute("data-app");
+        if (app) {
+          sendEvent({ type: "app_switch", payload: app });
+          return;
+        }
+        const theme = el.getAttribute("data-theme");
+        if (theme) {
+          sendEvent({ type: "theme_change", payload: theme });
+          return;
+        }
+        const item = el.getAttribute("data-item");
+        if (item) {
+          sendEvent({ type: "select_item", payload: item });
+          return;
+        }
+        const action = el.getAttribute("data-action");
         if (action && action.startsWith("tab:")) {
           sendEvent({ type: "tab", payload: action.slice(4) });
           return;
         }
-        const cmd = btn.getAttribute("data-cmd");
+        const cmd = el.getAttribute("data-cmd");
         if (!cmd) return;
         if (cmd.startsWith("feature_load:")) {
           sendEvent({ type: "feature_load", payload: cmd.slice(13) });

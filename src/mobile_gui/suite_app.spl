@@ -1,0 +1,544 @@
+#![allow(primitive_api)]
+# Simple Mobile Studio GUI - Stateful Suite Controller & Tauri 2.0 IPC v1 Host
+#
+# Manages all 12 simple-ide mobile apps with zero heavy eager imports,
+# lazy feature loading/unloading, BOM-resilient JSON + pipe event parsing,
+# and Tauri 2.0 IPC v1 render envelopes.
+
+use mobile_gui.app_registry.{
+    MobileGuiAppSpec,
+    default_mobile_gui_apps,
+    find_mobile_app
+}
+use mobile_gui.adaptive_shell.{
+    SuiteSafeInsets,
+    MobileSuiteLayoutSpec,
+    compute_suite_layout,
+    generate_suite_theme_css,
+    render_mobile_suite_html
+}
+
+pub fn feature_estimated_kb(feature_id: text) -> i64:
+    val f = feature_id.trim().to_lower()
+    var out: i64 = 128
+    if f == "rich_text" or f == "lsp_symbols" or f == "live_charts" or f == "annotations":
+        out = 256
+    elif f == "dap_debugger" or f == "tables_calc" or f == "pdf_export" or f == "ocr_extract":
+        out = 320
+    elif f == "slides_deck" or f == "cloud_sync" or f == "token_profiler" or f == "eval_matrix":
+        out = 224
+    elif f == "regex_find" or f == "ansi_filter" or f == "watch_mode" or f == "haptics_fx":
+        out = 96
+    elif f == "archive_zip" or f == "audio_synth" or f == "coverage_map" or f == "merge_resolve":
+        out = 192
+    out
+
+fn _json_escape(raw: text) -> text:
+    raw.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+
+fn _string_array_json(items: [text]) -> text:
+    var out = "["
+    var i: i64 = 0
+    while i < items.len():
+        if i > 0:
+            out = out + ","
+        out = out + "\"" + _json_escape(items[i]) + "\""
+        i = i + 1
+    out + "]"
+
+fn _strip_bom(raw: text) -> text:
+    var out = raw.trim()
+    val bom_start = _find_from(out, "{", 0)
+    if bom_start > 0 and bom_start <= 3:
+        out = out.substring(bom_start, out.len()).trim()
+    out
+
+fn _digit_value(ch: text) -> i32:
+    var out: i32 = -1
+    if ch == "0":
+        out = 0
+    elif ch == "1":
+        out = 1
+    elif ch == "2":
+        out = 2
+    elif ch == "3":
+        out = 3
+    elif ch == "4":
+        out = 4
+    elif ch == "5":
+        out = 5
+    elif ch == "6":
+        out = 6
+    elif ch == "7":
+        out = 7
+    elif ch == "8":
+        out = 8
+    elif ch == "9":
+        out = 9
+    out
+
+fn _parse_i32(raw: text, fallback: i32) -> i32:
+    val t = raw.trim()
+    if t == "":
+        return fallback
+    var acc: i32 = 0
+    var saw_digit = false
+    var i: i64 = 0
+    while i < t.len():
+        val d = _digit_value(t.substring(i, i + 1))
+        if d < 0:
+            if saw_digit:
+                return acc
+            return fallback
+        acc = acc * 10 + d
+        saw_digit = true
+        i = i + 1
+    if saw_digit: acc else: fallback
+
+fn _parse_i64(raw: text, fallback: i64) -> i64:
+    val t = raw.trim()
+    if t == "":
+        return fallback
+    var acc: i64 = 0
+    var saw_digit = false
+    var i: i64 = 0
+    while i < t.len():
+        val d = _digit_value(t.substring(i, i + 1))
+        if d < 0:
+            if saw_digit:
+                return acc
+            return fallback
+        acc = acc * 10 + d.to_i64()
+        saw_digit = true
+        i = i + 1
+    if saw_digit: acc else: fallback
+
+fn _find_from(haystack: text, needle: text, start_idx: i64) -> i64:
+    val n_len = needle.len()
+    val h_len = haystack.len()
+    var out: i64 = -1
+    if n_len > 0 and start_idx < h_len:
+        var i = start_idx
+        while i + n_len <= h_len and out < 0:
+            if haystack.substring(i, i + n_len) == needle:
+                out = i
+            i = i + 1
+    out
+
+fn _json_get_string(raw: text, key: text) -> text:
+    val token = "\"" + key + "\""
+    val key_idx = _find_from(raw, token, 0)
+    if key_idx < 0:
+        return ""
+    val colon_idx = _find_from(raw, ":", key_idx + token.len())
+    if colon_idx < 0:
+        return ""
+    var i = colon_idx + 1
+    while i < raw.len() and (raw.substring(i, i + 1) == " " or raw.substring(i, i + 1) == "\t"):
+        i = i + 1
+    if i >= raw.len() or raw.substring(i, i + 1) != "\"":
+        return ""
+    i = i + 1
+    var out = ""
+    while i < raw.len():
+        val ch = raw.substring(i, i + 1)
+        if ch == "\\" and i + 1 < raw.len():
+            val esc = raw.substring(i + 1, i + 2)
+            if esc == "n":
+                out = out + "\n"
+            elif esc == "r":
+                out = out + "\r"
+            elif esc == "t":
+                out = out + "\t"
+            elif esc == "\"":
+                out = out + "\""
+            elif esc == "\\":
+                out = out + "\\"
+            else:
+                out = out + esc
+            i = i + 2
+        elif ch == "\"":
+            return out
+        else:
+            out = out + ch
+            i = i + 1
+    out
+
+fn _json_get_i32(raw: text, key: text, fallback: i32) -> i32:
+    val token = "\"" + key + "\""
+    val key_idx = _find_from(raw, token, 0)
+    if key_idx < 0:
+        return fallback
+    val colon_idx = _find_from(raw, ":", key_idx + token.len())
+    if colon_idx < 0:
+        return fallback
+    var i = colon_idx + 1
+    while i < raw.len() and (raw.substring(i, i + 1) == " " or raw.substring(i, i + 1) == "\t"):
+        i = i + 1
+    var num_str = ""
+    while i < raw.len():
+        val ch = raw.substring(i, i + 1)
+        if _digit_value(ch) >= 0:
+            num_str = num_str + ch
+            i = i + 1
+        else:
+            break
+    _parse_i32(num_str, fallback)
+
+fn _split_pipe(raw: text) -> [text]:
+    var parts: [text] = []
+    var cur = ""
+    var i: i64 = 0
+    while i < raw.len():
+        val ch = raw.substring(i, i + 1)
+        if ch == "|":
+            parts.push(cur)
+            cur = ""
+        else:
+            cur = cur + ch
+        i = i + 1
+    parts.push(cur)
+    parts
+
+fn _valid_theme(theme_name: text) -> text:
+    val t = theme_name.trim().to_lower()
+    var out = "aqua_light"
+    if t == "aqua_dark":
+        out = "aqua_dark"
+    elif t == "liquid_light":
+        out = "liquid_light"
+    elif t == "liquid_dark":
+        out = "liquid_dark"
+    elif t == "aqua_light":
+        out = "aqua_light"
+    out
+
+class MobileAppSuite:
+    platform: text
+    width: i32
+    height: i32
+    theme_name: text
+    active_app_id: text
+    active_tab: text
+    insets: SuiteSafeInsets
+    apps: [MobileGuiAppSpec]
+    loaded_features: [text]
+    selected_item_idx: i64
+    doc_text: text
+    revision: i64
+    quit_requested: bool
+    last_message: text
+
+    static fn new_phone(platform: text) -> MobileAppSuite:
+        val p = if platform.trim() == "": "android" else: platform.trim().to_lower()
+        MobileAppSuite(
+            platform: p,
+            width: 390,
+            height: 844,
+            theme_name: "aqua_light",
+            active_app_id: "launcher",
+            active_tab: "launcher",
+            insets: SuiteSafeInsets.zero(),
+            apps: default_mobile_gui_apps(),
+            loaded_features: [],
+            selected_item_idx: 0,
+            doc_text: "",
+            revision: 1,
+            quit_requested: false,
+            last_message: "12 Apps Ready | Bare Cold Start | 0KB Heavy Loaded"
+        )
+
+    static fn new_tablet(platform: text) -> MobileAppSuite:
+        val p = if platform.trim() == "": "android" else: platform.trim().to_lower()
+        MobileAppSuite(
+            platform: p,
+            width: 820,
+            height: 1180,
+            theme_name: "aqua_light",
+            active_app_id: "launcher",
+            active_tab: "launcher",
+            insets: SuiteSafeInsets.zero(),
+            apps: default_mobile_gui_apps(),
+            loaded_features: [],
+            selected_item_idx: 0,
+            doc_text: "",
+            revision: 1,
+            quit_requested: false,
+            last_message: "12 Apps Ready | Bare Cold Start | 0KB Heavy Loaded"
+        )
+
+    fn is_bare_mode() -> bool:
+        self.loaded_features.len() == 0
+
+    fn loaded_feature_count() -> i64:
+        self.loaded_features.len()
+
+    fn loaded_kb() -> i64:
+        var total: i64 = 0
+        for feat in self.loaded_features:
+            total = total + feature_estimated_kb(feat)
+        total
+
+    fn store_mode() -> text:
+        val p = self.platform.trim().to_lower()
+        var out = "dyn_smf"
+        if p == "ios" or p == "ipados":
+            out = "lazy_aot_capsule"
+        out
+
+    me open_app(app_id: text) -> bool:
+        val clean = app_id.trim().to_lower()
+        if clean == "" or clean == "launcher":
+            self.return_to_launcher()
+            return true
+        val maybe = find_mobile_app(clean)
+        match maybe:
+            case Some(spec):
+                self.active_app_id = spec.app_id
+                self.active_tab = "workspace"
+                self.selected_item_idx = 0
+                self.doc_text = spec.sample_content
+                self.revision = self.revision + 1
+                self.last_message = spec.display_name + " | " + (if self.is_bare_mode(): "bare" else: "rich") + " | " + self.loaded_kb().to_text() + "KB loaded"
+                true
+            case nil:
+                false
+
+    me return_to_launcher():
+        self.active_app_id = "launcher"
+        self.active_tab = "launcher"
+        self.selected_item_idx = 0
+        self.revision = self.revision + 1
+        self.last_message = "12 Apps Ready | Bare Cold Start | " + self.loaded_kb().to_text() + "KB Heavy Loaded"
+
+    me switch_tab(tab: text):
+        val t = tab.trim().to_lower()
+        if t == "launcher":
+            self.return_to_launcher()
+            return
+        if t == "workspace" or t == "items" or t == "features":
+            self.active_tab = t
+            self.revision = self.revision + 1
+            self.last_message = "tab:" + t
+
+    me select_item(idx: i64):
+        if idx < 0:
+            return
+        val maybe = find_mobile_app(self.active_app_id)
+        match maybe:
+            case Some(spec):
+                if idx < spec.sample_items.len():
+                    self.selected_item_idx = idx
+                    self.active_tab = "workspace"
+                    self.revision = self.revision + 1
+                    self.last_message = spec.sample_items[idx]
+            case nil:
+                self.selected_item_idx = 0
+
+    me load_app_feature(feature_id: text) -> Result<i64, text>:
+        val feat = feature_id.trim().to_lower()
+        if feat == "":
+            return Err("empty feature_id")
+        for existing in self.loaded_features:
+            if existing == feat:
+                return Ok(self.loaded_kb())
+        var next_list: [text] = []
+        for existing in self.loaded_features:
+            next_list.push(existing)
+        next_list.push(feat)
+        self.loaded_features = next_list
+        self.revision = self.revision + 1
+        val kb = self.loaded_kb()
+        self.last_message = "loaded " + feat + " (" + kb.to_text() + "KB total)"
+        Ok(kb)
+
+    me unload_app_feature(feature_id: text) -> Result<i64, text>:
+        val feat = feature_id.trim().to_lower()
+        if feat == "":
+            return Err("empty feature_id")
+        var found = false
+        var next_list: [text] = []
+        for existing in self.loaded_features:
+            if existing == feat:
+                found = true
+            else:
+                next_list.push(existing)
+        if not found:
+            return Err("feature not loaded: " + feat)
+        self.loaded_features = next_list
+        self.revision = self.revision + 1
+        val kb = self.loaded_kb()
+        self.last_message = "unloaded " + feat + " (" + kb.to_text() + "KB total)"
+        Ok(kb)
+
+    me on_memory_warning() -> i64:
+        val dropped = self.loaded_features.len()
+        self.loaded_features = []
+        self.revision = self.revision + 1
+        self.last_message = "memory_warning: dropped " + dropped.to_text() + " feature(s)"
+        dropped
+
+    me resize(w: i32, h: i32):
+        val safe_w = if w > 0: w else: self.width
+        val safe_h = if h > 0: h else: self.height
+        self.width = safe_w
+        self.height = safe_h
+        self.revision = self.revision + 1
+
+    me set_theme(theme_name: text):
+        self.theme_name = _valid_theme(theme_name)
+        self.revision = self.revision + 1
+        self.last_message = "theme:" + self.theme_name
+
+    fn current_layout() -> MobileSuiteLayoutSpec:
+        compute_suite_layout(
+            self.platform,
+            self.width,
+            self.height,
+            self.insets,
+            self.theme_name,
+            self.active_tab,
+            self.loaded_features.len()
+        )
+
+    fn render_tauri_ipc_json() -> text:
+        val spec = self.current_layout()
+        val html = render_mobile_suite_html(
+            spec,
+            self.apps,
+            self.active_app_id,
+            self.active_tab,
+            self.loaded_features,
+            self.selected_item_idx,
+            self.doc_text,
+            self.last_message
+        )
+        val css = generate_suite_theme_css(spec.theme_name, spec.touch_target_min_px, self.insets)
+        val feats_json = _string_array_json(self.loaded_features)
+        val sem_json = "{\"device\":\"" + _json_escape(spec.device_class) + "\"" +
+            ",\"nav\":\"" + _json_escape(spec.nav_pattern) + "\"" +
+            ",\"app\":\"" + _json_escape(self.active_app_id) + "\"" +
+            ",\"two_pane\":" + spec.two_pane.to_text() +
+            ",\"touch_min\":" + spec.touch_target_min_px.to_text() +
+            ",\"content_well_opaque\":" + spec.content_well_opaque.to_text() +
+            ",\"content_well_blur_px\":" + spec.content_well_blur_px.to_text() + "}"
+        "{\"type\":\"render\",\"ipc_version\":1,\"protocol\":\"app://\",\"backend\":\"tauri2\"" +
+            ",\"platform\":\"" + _json_escape(self.platform) + "\"" +
+            ",\"store_mode\":\"" + _json_escape(self.store_mode()) + "\"" +
+            ",\"form_factor\":\"" + _json_escape(spec.device_class) + "\"" +
+            ",\"nav\":\"" + _json_escape(spec.nav_pattern) + "\"" +
+            ",\"active_tab\":\"" + _json_escape(self.active_tab) + "\"" +
+            ",\"two_pane\":" + spec.two_pane.to_text() +
+            ",\"bare_mode\":" + spec.bare_mode.to_text() +
+            ",\"modified\":false" +
+            ",\"loaded_count\":" + self.loaded_features.len().to_text() +
+            ",\"loaded_kb\":" + self.loaded_kb().to_text() +
+            ",\"loaded_features\":" + feats_json +
+            ",\"theme\":\"" + _json_escape(spec.theme_name) + "\"" +
+            ",\"width\":" + spec.width.to_text() +
+            ",\"height\":" + spec.height.to_text() +
+            ",\"revision\":" + self.revision.to_text() +
+            ",\"html\":\"" + _json_escape(html) + "\"" +
+            ",\"css\":\"" + _json_escape(css) + "\"" +
+            ",\"semantic\":" + sem_json + "}"
+
+    me _dispatch_event(kind: text, payload: text, arg1: text, w: i32, h: i32, next_insets: SuiteSafeInsets) -> Result<text, text>:
+        val k = kind.trim().to_lower()
+        if k == "app_switch":
+            val ok = self.open_app(payload)
+            if not ok:
+                return Err("unknown app_id: " + payload)
+            return Ok(self.render_tauri_ipc_json())
+        if k == "select_item":
+            val idx = _parse_i64(payload, 0)
+            self.select_item(idx)
+            return Ok(self.render_tauri_ipc_json())
+        if k == "tab":
+            self.switch_tab(payload)
+            return Ok(self.render_tauri_ipc_json())
+        if k == "theme_change":
+            self.set_theme(payload)
+            return Ok(self.render_tauri_ipc_json())
+        if k == "resize":
+            self.resize(w, h)
+            return Ok(self.render_tauri_ipc_json())
+        if k == "safe_insets":
+            self.insets = next_insets
+            self.revision = self.revision + 1
+            return Ok(self.render_tauri_ipc_json())
+        if k == "feature_load":
+            val res = self.load_app_feature(payload)
+            match res:
+                case Ok(_):
+                    return Ok(self.render_tauri_ipc_json())
+                case Err(e):
+                    return Err(e)
+        if k == "feature_unload":
+            val res = self.unload_app_feature(payload)
+            match res:
+                case Ok(_):
+                    return Ok(self.render_tauri_ipc_json())
+                case Err(e):
+                    return Err(e)
+        if k == "memory_warning":
+            self.on_memory_warning()
+            return Ok(self.render_tauri_ipc_json())
+        if k == "open_file":
+            if arg1 != "":
+                self.doc_text = arg1
+            elif payload != "":
+                self.doc_text = payload
+            self.revision = self.revision + 1
+            return Ok(self.render_tauri_ipc_json())
+        if k == "text_input":
+            self.doc_text = if arg1 != "": arg1 else: payload
+            self.revision = self.revision + 1
+            return Ok(self.render_tauri_ipc_json())
+        if k == "back":
+            if self.active_tab == "features" or self.active_tab == "items":
+                self.active_tab = "workspace"
+                self.revision = self.revision + 1
+            else:
+                self.return_to_launcher()
+            return Ok(self.render_tauri_ipc_json())
+        if k == "quit":
+            self.quit_requested = true
+            self.last_message = "quit_requested"
+            return Ok(self.render_tauri_ipc_json())
+        Err("unsupported event: " + k)
+
+    me handle_tauri_event(raw: text) -> Result<text, text>:
+        val cleaned = _strip_bom(raw)
+        if cleaned == "":
+            return Err("empty event")
+        if cleaned.starts_with("{"):
+            val kind = _json_get_string(cleaned, "type")
+            val payload = _json_get_string(cleaned, "payload")
+            val arg1 = _json_get_string(cleaned, "arg1")
+            val w = _json_get_i32(cleaned, "width", self.width)
+            val h = _json_get_i32(cleaned, "height", self.height)
+            val top = _json_get_i32(cleaned, "top", self.insets.top)
+            val bottom = _json_get_i32(cleaned, "bottom", self.insets.bottom)
+            val left = _json_get_i32(cleaned, "left", self.insets.left)
+            val right = _json_get_i32(cleaned, "right", self.insets.right)
+            val ime_b = _json_get_i32(cleaned, "ime_bottom", self.insets.ime_bottom)
+            val next_insets = SuiteSafeInsets(top: top, bottom: bottom, left: left, right: right, ime_bottom: ime_b)
+            return self._dispatch_event(kind, payload, arg1, w, h, next_insets)
+        val parts = _split_pipe(cleaned)
+        val kind = if parts.len() > 0: parts[0] else: ""
+        val payload = if parts.len() > 1: parts[1] else: ""
+        val arg1 = if parts.len() > 2: parts[2] else: ""
+        var w = self.width
+        var h = self.height
+        var next_insets = self.insets
+        if kind.trim().to_lower() == "resize":
+            w = _parse_i32(payload, self.width)
+            h = _parse_i32(arg1, self.height)
+        elif kind.trim().to_lower() == "safe_insets":
+            val top = if parts.len() > 1: _parse_i32(parts[1], 0) else: 0
+            val bottom = if parts.len() > 2: _parse_i32(parts[2], 0) else: 0
+            val left = if parts.len() > 3: _parse_i32(parts[3], 0) else: 0
+            val right = if parts.len() > 4: _parse_i32(parts[4], 0) else: 0
+            val ime_b = if parts.len() > 5: _parse_i32(parts[5], 0) else: 0
+            next_insets = SuiteSafeInsets(top: top, bottom: bottom, left: left, right: right, ime_bottom: ime_b)
+        self._dispatch_event(kind, payload, arg1, w, h, next_insets)

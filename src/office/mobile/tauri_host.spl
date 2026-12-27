@@ -114,24 +114,139 @@ fn _string_array_json(items: [text]) -> text:
         i = i + 1
     out + "]"
 
+fn _find_json_start(raw: text, max_prefix: i64) -> i64:
+    var out: i64 = -1
+    var i: i64 = 0
+    val n = raw.byte_len()
+    val limit = if n < max_prefix: n else: max_prefix
+    while i < limit and out < 0:
+        if raw.substring(i, i + 1) == "{":
+            out = i
+        i = i + 1
+    out
+
 pub fn generate_mobile_theme_css(theme_name: text, touch_min_px: i32, insets: MobileSafeInsets) -> text:
-    val is_dark = theme_name.contains("dark")
-    val is_liquid = theme_name.contains("liquid")
-    val well_bg = if is_liquid:
-        (if is_dark: "#0D1322" else: "#FCFDFE")
-    else:
-        (if is_dark: "#1E1E20" else: "#FFFFFF")
-    val well_fg = if is_dark: "#F1F5F9" else: "#1D1D1F"
-    val chrome_blur = if is_liquid: "28px" else: "20px"
-    val chrome_bg = if is_dark: "rgba(24,28,36,0.78)" else: "rgba(248,250,252,0.82)"
-    val radius_lg = if is_liquid: "22px" else: "12px"
-    val radius_sm = if is_liquid: "10px" else: "6px"
-    ":root{--app-content-well:" + well_bg + ";--color-text-primary:" + well_fg + ";--touch-min:" + touch_min_px.to_text() + "px;--radius-lg:" + radius_lg + ";--radius-sm:" + radius_sm + ";--ime-bottom:" + insets.ime_bottom.to_text() + "px;}" +
-    ".office-topbar,.office-nav,.office-ime-strip,.office-inspector{background:" + chrome_bg + ";backdrop-filter:blur(" + chrome_blur + ");}" +
-    ".office-topbar button,.office-nav button,.office-ime-strip button,.office-feature-toolbar button{min-width:var(--touch-min);min-height:var(--touch-min);}" +
-    ".office-topbar{padding-top:env(safe-area-inset-top);}" +
-    ".office-bottom-bar,.office-ime-strip{padding-bottom:max(env(safe-area-inset-bottom),var(--ime-bottom));}" +
-    ".app-content-well{background:var(--app-content-well);color:var(--color-text-primary);opacity:1;backdrop-filter:none;border:none;width:100%;height:100%;}"
+    val t = theme_name.trim().to_lower()
+    var well_bg = "#FFFFFF"
+    var well_sec = "#F5F5F7"
+    var accent = "#007AFF"
+    var accent_fill = "#005FC7"
+    var on_accent = "#FFFFFF"
+    var fg_primary = "#1D1D1F"
+    var fg_secondary = "#4A4A52"
+    var chrome_bg = "rgba(245,246,248,0.88)"
+    var chrome_blur = "20px"
+    var chrome_sat = "140%"
+    var border_outer = "rgba(0,0,0,0.12)"
+    var specular_inner = "rgba(255,255,255,0.72)"
+    var radius_lg = "12px"
+    var radius_md = "10px"
+    var radius_sm = "6px"
+    var shell_bg = "#ECEEF2"
+    var shadow_elev = "0 1px 2px rgba(0,0,0,0.10),0 8px 24px rgba(0,0,0,0.10)"
+    var btn_bg = "rgba(255,255,255,0.72)"
+    var btn_border = "rgba(0,0,0,0.14)"
+
+    if t == "aqua_dark":
+        well_bg = "#1E1E20"
+        well_sec = "#252528"
+        accent = "#0A84FF"
+        accent_fill = "#0060DF"
+        on_accent = "#FFFFFF"
+        fg_primary = "#F5F5F7"
+        fg_secondary = "#B8B8C2"
+        chrome_bg = "rgba(30,30,34,0.88)"
+        chrome_blur = "22px"
+        chrome_sat = "145%"
+        border_outer = "rgba(0,0,0,0.58)"
+        specular_inner = "rgba(255,255,255,0.14)"
+        radius_lg = "12px"
+        radius_md = "10px"
+        radius_sm = "6px"
+        shell_bg = "#141416"
+        shadow_elev = "0 1px 2px rgba(0,0,0,0.58),0 8px 24px rgba(0,0,0,0.44)"
+        btn_bg = "rgba(255,255,255,0.08)"
+        btn_border = "rgba(255,255,255,0.16)"
+    elif t == "liquid_light":
+        well_bg = "#FCFDFE"
+        well_sec = "#F3F6FA"
+        accent = "#0071E3"
+        accent_fill = "#0071E3"
+        on_accent = "#FFFFFF"
+        fg_primary = "#0F172A"
+        fg_secondary = "#475569"
+        chrome_bg = "rgba(244,248,255,0.82)"
+        chrome_blur = "28px"
+        chrome_sat = "185%"
+        border_outer = "rgba(15,23,42,0.12)"
+        specular_inner = "rgba(255,255,255,0.82)"
+        radius_lg = "22px"
+        radius_md = "14px"
+        radius_sm = "10px"
+        shell_bg = "linear-gradient(145deg,#E6EFFB 0%,#F4F7FC 55%,#E9EEF8 100%)"
+        shadow_elev = "0 1px 2px rgba(0,0,0,0.10),0 8px 24px rgba(0,0,0,0.12)"
+        btn_bg = "rgba(255,255,255,0.74)"
+        btn_border = "rgba(15,23,42,0.14)"
+    elif t == "liquid_dark":
+        well_bg = "#0D1322"
+        well_sec = "#121A2D"
+        accent = "#38BDF8"
+        accent_fill = "#38BDF8"
+        on_accent = "#0B1220"
+        fg_primary = "#F1F5F9"
+        fg_secondary = "#94A3B8"
+        chrome_bg = "rgba(16,24,42,0.82)"
+        chrome_blur = "28px"
+        chrome_sat = "190%"
+        border_outer = "rgba(2,6,23,0.62)"
+        specular_inner = "rgba(226,240,255,0.24)"
+        radius_lg = "22px"
+        radius_md = "14px"
+        radius_sm = "10px"
+        shell_bg = "linear-gradient(145deg,#070B16 0%,#0E172E 55%,#090F1E 100%)"
+        shadow_elev = "0 1px 2px rgba(0,0,0,0.62),0 8px 24px rgba(0,0,0,0.48)"
+        btn_bg = "rgba(255,255,255,0.08)"
+        btn_border = "rgba(226,240,255,0.18)"
+
+    ":root{--app-content-well:" + well_bg + ";--app-content-well-secondary:" + well_sec + ";--color-accent:" + accent + ";--color-accent-fill:" + accent_fill + ";--color-on-accent:" + on_accent + ";--color-text-primary:" + fg_primary + ";--color-text-secondary:" + fg_secondary + ";--chrome-bg:" + chrome_bg + ";--chrome-blur:" + chrome_blur + ";--chrome-sat:" + chrome_sat + ";--glass-border-outer:" + border_outer + ";--glass-specular-inner:" + specular_inner + ";--radius-lg:" + radius_lg + ";--radius-md:" + radius_md + ";--radius-sm:" + radius_sm + ";--shell-bg:" + shell_bg + ";--shadow-elevation:" + shadow_elev + ";--btn-bg:" + btn_bg + ";--btn-border:" + btn_border + ";--touch-min:" + touch_min_px.to_text() + "px;--ime-bottom:" + insets.ime_bottom.to_text() + "px;}" +
+    "html,body,#office-root,.office-mobile-root{background:var(--shell-bg);color:var(--color-text-primary);}" +
+    ".office-topbar,.office-nav,.office-ime-strip,.office-inspector,.office-drawer,.office-contextual-panel{background:var(--chrome-bg);color:var(--color-text-primary);backdrop-filter:blur(var(--chrome-blur)) saturate(var(--chrome-sat));-webkit-backdrop-filter:blur(var(--chrome-blur)) saturate(var(--chrome-sat));box-shadow:inset 0 1px 0 var(--glass-specular-inner),var(--shadow-elevation);}" +
+    ".office-list-pane{background:var(--chrome-bg);color:var(--color-text-primary);backdrop-filter:blur(var(--chrome-blur)) saturate(var(--chrome-sat));-webkit-backdrop-filter:blur(var(--chrome-blur)) saturate(var(--chrome-sat));border:none;border-right:1px solid var(--glass-border-outer);}" +
+    ".office-feature-toolbar{background:var(--app-content-well-secondary);border:none;border-bottom:1px solid var(--glass-border-outer);}" +
+    ".office-drawer{border:1px solid var(--glass-border-outer);border-radius:var(--radius-md);margin:6px 8px;padding-bottom:24px;box-shadow:inset 0 1px 0 var(--glass-specular-inner),inset 0 -10px 14px -10px rgba(0,0,0,0.16),var(--shadow-elevation);}" +
+    ".office-drawer.office-drawer-sheet{flex:1;max-height:none;margin:0;border:none;border-radius:0;overflow-y:auto;padding:10px 12px 12px;}" +
+    ".office-drawer.office-drawer-sheet h3{font-size:13px;margin:0;}" +
+    ".office-drawer.office-drawer-sheet .office-feature-list{gap:4px;margin-top:6px;}" +
+    ".office-drawer.office-drawer-sheet .office-feature-item{padding:4px 10px;gap:8px;}" +
+    ".office-contextual-panel{border:1px solid var(--glass-border-outer);border-radius:var(--radius-md);margin:6px 8px;padding:10px 12px;box-shadow:0 1px 3px rgba(0,0,0,0.12),0 6px 18px rgba(0,0,0,0.10);}" +
+    ".office-inspector{border:none;border-left:1px solid var(--glass-border-outer);width:248px;min-width:248px;padding:10px;}" +
+    ".office-inspector .office-contextual-panel{margin:0;padding:10px 12px;border-radius:var(--radius-md);box-shadow:0 1px 3px rgba(0,0,0,0.12),0 6px 18px rgba(0,0,0,0.10);max-height:none;}" +
+    ".office-nav.office-sidebar,.office-nav.office-rail{border:none;border-right:1px solid var(--glass-border-outer);}" +
+    ".office-feature-item{display:flex;flex-wrap:nowrap;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--glass-border-outer);border-radius:var(--radius-md);background:var(--app-content-well-secondary);}" +
+    ".office-feature-info{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1;}" +
+    ".office-feature-title{font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}" +
+    ".office-feature-meta{font-size:11px;color:var(--color-text-secondary);opacity:1;font-variant-numeric:tabular-nums;text-align:left;}" +
+    ".office-feature-item button{flex-shrink:0;min-width:68px;min-height:var(--touch-min);}" +
+    ".office-app-badge{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;width:24px;height:24px;}" +
+    ".office-icon{width:18px;height:18px;flex-shrink:0;display:block;}" +
+    ".office-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--color-text-primary);font-weight:600;}" +
+    ".office-mobile-root button{display:inline-flex;align-items:center;justify-content:center;gap:4px;background:var(--btn-bg);color:var(--color-text-primary);border:1px solid var(--btn-border);border-radius:var(--radius-sm);font-weight:500;white-space:nowrap;flex-shrink:0;box-shadow:inset 0 1px 0 var(--glass-specular-inner);}" +
+    ".office-mobile-root button:focus-visible{outline:2px solid var(--color-accent);outline-offset:1px;}" +
+    ".office-mobile-root button[data-active=\"true\"]{background:var(--color-accent-fill);color:var(--color-on-accent);border-color:var(--color-accent-fill);font-weight:600;box-shadow:inset 0 1px 0 rgba(255,255,255,0.22);}" +
+    ".office-topbar button,.office-nav button,.office-ime-strip button,.office-feature-toolbar button,.office-drawer button,.office-contextual-panel button{min-width:var(--touch-min);min-height:var(--touch-min);padding:0 8px;}" +
+    ".office-panel-header button{min-width:var(--touch-min);min-height:var(--touch-min);margin:-6px -8px -6px 0;padding:0;border-radius:var(--radius-sm);font-size:16px;border-color:transparent;background:transparent;box-shadow:none;}" +
+    ".office-panel-header button:hover{background:rgba(128,128,128,0.14);}" +
+    ".office-topbar{border:none;border-bottom:1px solid var(--glass-border-outer);padding:6px 12px;min-height:calc(var(--touch-min) + 12px);padding-top:max(6px,env(safe-area-inset-top));padding-left:max(8px,env(safe-area-inset-left));padding-right:max(8px,env(safe-area-inset-right));gap:6px;}" +
+    ".office-bottom-bar,.office-ime-strip{border:none;border-top:1px solid var(--glass-border-outer);padding-top:4px;padding-bottom:max(4px,env(safe-area-inset-bottom),var(--ime-bottom));gap:4px;padding-left:6px;padding-right:6px;}" +
+    ".office-bottom-bar button{flex:1;min-width:var(--touch-min);flex-direction:column;gap:2px;font-size:11px;padding:4px 4px;}" +
+    ".office-bottom-bar button:not([data-active=\"true\"]){border-color:transparent;background:transparent;box-shadow:none;}" +
+    ".office-recent-list button{width:100%;justify-content:flex-start;text-align:left;}" +
+    ".office-statusbar,.office-badge,.office-feature-meta{font-variant-numeric:tabular-nums;}" +
+    ".office-statusbar{background:var(--app-content-well-secondary);color:var(--color-text-secondary);opacity:1;border:none;border-top:1px solid var(--glass-border-outer);}" +
+    ".office-badge{background:var(--btn-bg);color:var(--color-text-secondary);border:1px solid var(--glass-border-outer);}" +
+    ".office-panel-body{color:var(--color-text-primary);}" +
+    ".app-content-well{background:var(--app-content-well);color:var(--color-text-primary);opacity:1;backdrop-filter:none;border:none;width:100%;height:100%;}" +
+    ".office-bare-editor{background:var(--app-content-well);color:var(--color-text-primary);caret-color:var(--color-accent);}"
 
 fn _json_extract_string(raw: text, key: text) -> text:
     val needle = "\"" + key + "\":\""
@@ -176,14 +291,14 @@ fn _json_extract_int(raw: text, key: text, fallback: i32) -> i32:
     val parts = raw.split(needle)
     if parts.len() < 2:
         return fallback
-    val tail = parts[1].trim()
+    val tail = parts[1].trim() + " "
     var num_txt = ""
     var i: i64 = 0
-    val n = tail.len()
+    val n = tail.byte_len()
     var done = false
     while i < n and not done:
         val ch = tail.substring(i, i + 1)
-        if ch == "-" or _digit_val(ch) >= 0:
+        if (ch == "-" and num_txt == "") or _digit_val(ch) >= 0:
             num_txt = num_txt + ch
         else:
             done = true
@@ -260,6 +375,10 @@ pub fn parse_tauri_mobile_event(raw: text) -> TauriMobileEvent:
         return TauriMobileEvent(kind: "noop", payload: "", arg1: "", arg2: "", width: 0, height: 0, insets: zero)
     if trimmed.starts_with("{"):
         return _parse_tauri_json_event(trimmed)
+    val json_idx = _find_json_start(trimmed, 8)
+    if json_idx >= 0:
+        val end_idx = trimmed.byte_len()
+        return _parse_tauri_json_event(trimmed.substring(json_idx, end_idx))
     val parts = trimmed.split("|")
     val head = parts[0].trim().to_lower()
     val p1 = if parts.len() > 1: parts[1] else: ""
@@ -336,7 +455,7 @@ fn _parse_i32_default(raw: text, fallback: i32) -> i32:
         i = 1
     var acc: i32 = 0
     var saw_digit = false
-    while i < t.len():
+    while i < t.byte_len():
         val ch = t.substring(i, i + 1)
         val d = _digit_val(ch)
         if d < 0:

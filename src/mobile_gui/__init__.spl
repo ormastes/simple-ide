@@ -1,0 +1,25 @@
+#![allow(primitive_api)]
+# Simple Mobile Studio GUI Suite
+#
+# Lightweight standalone mobile shell covering all 12 simple-ide apps
+# with Studio iconography (icon_guide.md), adaptive phone/tablet layout,
+# Golden Material Layering Law themes (gui_guide.md), and Tauri 2.0 IPC v1.
+
+pub use mobile_gui.app_registry.{
+    MobileGuiAppSpec,
+    default_mobile_gui_apps,
+    find_mobile_app,
+    mobile_app_ids,
+    render_studio_app_icon_svg
+}
+pub use mobile_gui.adaptive_shell.{
+    SuiteSafeInsets,
+    MobileSuiteLayoutSpec,
+    compute_suite_layout,
+    generate_suite_theme_css,
+    render_mobile_suite_html
+}
+pub use mobile_gui.suite_app.{
+    MobileAppSuite,
+    feature_estimated_kb
+}
