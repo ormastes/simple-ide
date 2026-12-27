@@ -1,0 +1,119 @@
+# @manual_section Simple Mobile GUI Apps Suite
+# @cover src/mobile_gui/app_registry.spl 80%
+# @cover src/mobile_gui/adaptive_shell.spl 80%
+# @cover src/mobile_gui/suite_app.spl 80%
+# @req REQ-SUITE-001 REQ-SUITE-002 REQ-SUITE-003 REQ-SUITE-004
+# @req REQ-SUITE-005 REQ-SUITE-006 REQ-SUITE-007 REQ-SUITE-008
+# @req NFR-SUITE-001 NFR-SUITE-002 NFR-SUITE-003 NFR-SUITE-004
+"""
+# Simple Mobile GUI Apps Suite — Operator Scenario Spec
+
+End-to-end SPipe specification verifying the 12-app Simple Mobile GUI Suite
+launcher and adaptive shell backed by **Tauri 2.0 Simple GUI** (`app://` IPC
+v1) across **Phone** and **Tablet** form factors, enforcing Studio material
+layering (`--app-content-well` opaque, `0px` blur), touch floors (`48dp`
+Android / `44pt` iOS), and a strict import-closure firewall.
+"""
+
+use std.spec.{describe, it, expect}
+use std.io_runtime.{read_file}
+use mobile_gui.app_registry.{mobile_app_ids}
+use mobile_gui.suite_app.{MobileAppSuite}
+
+fn step(label: text):
+    """SPipe manual step marker."""
+    expect(label.len() > 0).to_equal(true)
+
+fn _suite_source_files() -> [text]:
+    [
+        "src/mobile_gui/app_registry.spl",
+        "src/mobile_gui/adaptive_shell.spl",
+        "src/mobile_gui/suite_app.spl",
+        "src/mobile_gui/main.spl"
+    ]
+
+fn _forbidden_suite_imports() -> [text]:
+    [
+        "office.word.",
+        "office.sheets.",
+        "office.odf_ooxml",
+        "ide.main",
+        "editor.editor_controller",
+        "std.io_runtime",
+        "feature_bridge"
+    ]
+
+describe "Simple Mobile GUI Apps Suite (SPipe E2E)":
+
+    it "REQ-SUITE-001/002/007 launches the 12-app launcher on Phone and Tablet over Tauri 2.0 IPC v1":
+        step("Verify registry exposes all 12 mobile apps")
+        val ids = mobile_app_ids()
+        expect(ids.len()).to_equal(12)
+
+        step("Launch Android phone suite in bare mode and emit Tauri 2.0 IPC v1 envelope")
+        var phone = MobileAppSuite.new_phone("android")
+        expect(phone.is_bare_mode()).to_equal(true)
+        expect(phone.loaded_feature_count()).to_equal(0)
+        expect(phone.current_layout().nav_pattern).to_equal("bottom")
+        expect(phone.current_layout().touch_target_min_px).to_equal(48)
+        val phone_env = phone.render_tauri_ipc_json()
+        expect(phone_env).to_contain("\"backend\":\"tauri2\"")
+        expect(phone_env).to_contain("\"protocol\":\"app://\"")
+        for id in ids:
+            expect(phone_env).to_contain(id)
+
+        step("Launch iOS tablet suite and confirm sidebar two-pane landscape layout")
+        var tablet = MobileAppSuite.new_tablet("ios")
+        tablet.resize(1180, 820)
+        tablet.set_theme("aqua_light")
+        expect(tablet.current_layout().device_class).to_equal("tablet")
+        expect(tablet.current_layout().nav_pattern).to_equal("sidebar")
+        expect(tablet.current_layout().two_pane).to_equal(true)
+        expect(tablet.current_layout().touch_target_min_px).to_equal(44)
+        val tab_env = tablet.render_tauri_ipc_json()
+        expect(tab_env).to_contain("\"backend\":\"tauri2\"")
+        expect(tab_env).to_contain("aqua_light")
+
+    it "REQ-SUITE-003/004/005 opens office, ide, files, scm, test_runner, and game with opaque well and touch floor":
+        step("Open representative apps across Android (48dp) and iOS (44pt) suites")
+        val targets = ["office", "ide", "files", "scm", "test_runner", "game"]
+
+        var android_suite = MobileAppSuite.new_phone("android")
+        android_suite.set_theme("liquid_dark")
+        for app_id in targets:
+            _ = android_suite.open_app(app_id)
+            val layout = android_suite.current_layout()
+            expect(layout.content_well_opaque).to_equal(true)
+            expect(layout.content_well_blur_px).to_equal(0)
+            expect(layout.touch_target_min_px).to_equal(48)
+            val env = android_suite.render_tauri_ipc_json()
+            expect(env).to_contain(app_id)
+            expect(env).to_contain("--app-content-well")
+            expect(env).to_contain("backdrop-filter:none")
+            android_suite.return_to_launcher()
+
+        var ios_suite = MobileAppSuite.new_tablet("ios")
+        ios_suite.set_theme("aqua_light")
+        for app_id in targets:
+            _ = ios_suite.open_app(app_id)
+            val layout = ios_suite.current_layout()
+            expect(layout.content_well_opaque).to_equal(true)
+            expect(layout.content_well_blur_px).to_equal(0)
+            expect(layout.touch_target_min_px).to_equal(44)
+            ios_suite.return_to_launcher()
+
+    it "NFR-SUITE-001/002 enforces strict import-closure firewall on src/mobile_gui modules":
+        step("Scan src/mobile_gui/{app_registry,adaptive_shell,suite_app,main}.spl for forbidden heavy imports")
+        val files = _suite_source_files()
+        val forbidden = _forbidden_suite_imports()
+        var violations: [text] = []
+        for path in files:
+            val content = read_file(path) ?? ""
+            expect(content.len() > 0).to_equal(true)
+            for line in content.split("\n"):
+                val trimmed = line.trim()
+                if trimmed.starts_with("use "):
+                    for bad in forbidden:
+                        if trimmed.contains(bad):
+                            violations.push(path + ":" + bad)
+        expect(violations.join(",")).to_equal("")

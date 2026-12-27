@@ -74,7 +74,10 @@ describe "Office mobile Phone & Tablet layout":
         val recents = [RecentDocItem(title: "notes.txt", path: "notes.txt", modified: false)]
         val html = build_mobile_ui_html_full(spec, "notes.txt", "hello", ["office.word.rich_text"], drawer, recents, "word.bold", "**hello**", "Rich(1)")
         expect(html).to_contain("office-feature-drawer")
+        expect(html).to_contain("office-drawer-sheet")
         expect(html).to_contain("feature_unload:office.word.rich_text")
         expect(html).to_contain("feature_load:office.word.tables")
-        expect(html).to_contain("office-contextual-panel")
-        expect(html).to_contain("data-opaque=\"true\"")
+        val edit_spec = compute_office_mobile_layout("android", MobileFormFactorPreset.PhonePortrait, 390, 844, MobileSafeInsets.zero(), "aqua_light", "edit", 1, true)
+        val edit_html = build_mobile_ui_html_full(edit_spec, "notes.txt", "hello", ["office.word.rich_text"], drawer, recents, "word.bold", "**hello**", "Rich(1)")
+        expect(edit_html).to_contain("office-contextual-panel")
+        expect(edit_html).to_contain("data-opaque=\"true\"")

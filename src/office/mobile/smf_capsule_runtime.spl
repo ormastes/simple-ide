@@ -1,0 +1,108 @@
+#![allow(primitive_api)]
+# Simple Office Mobile - Isolated SMF Capsule Runtime Bridge
+#
+# Isolated from core bare-text mobile modules. ONLY this module imports
+# office.mobile.feature_bridge to validate DynSMF manifests, enforce ABI v1
+# and store policies (iOS LazyCapsuleAot vs Android DynSmfOnDemand), and
+# execute loaded feature capsules against OfficeMobileApp.
+
+use office.mobile.feature_manifest.{default_office_feature_catalog, find_feature_for_command}
+use office.mobile.dynsmf_manifest.{DynSmfArtifactEntry, DYNSMF_MANIFEST_ABI_VERSION, build_dynsmf_manifest, validate_dynsmf_manifest}
+use office.mobile.feature_loader.{DynamicFeatureLoader, FeatureLoadMode, feature_load_mode_label}
+use office.mobile.feature_bridge.{register_default_office_feature_handlers, execute_office_capsule}
+use office.mobile.app.{OfficeMobileApp}
+
+struct SmfCapsuleExecutionResult:
+    feature_id: text
+    smf_path: text
+    abi_version: i64
+    store_mode: text
+    output: text
+
+pub fn resolve_capsule_artifact(entries: [DynSmfArtifactEntry], feature_id: text) -> Result<DynSmfArtifactEntry, text>:
+    val fid = feature_id.trim()
+    if fid == "":
+        return Err("empty capsule feature_id")
+    match validate_dynsmf_manifest(entries):
+        case Err(err):
+            return Err(err)
+        case Ok(_):
+            for entry in entries:
+                if entry.feature_id == fid:
+                    return Ok(entry)
+    Err("capsule artifact not found for feature: " + fid)
+
+pub fn execute_loaded_smf_capsule(
+    loader: DynamicFeatureLoader,
+    feature_id: text,
+    command: text,
+    doc_text: text,
+    arg: text
+) -> Result<SmfCapsuleExecutionResult, text>:
+    val catalog = if loader.catalog.len() > 0: loader.catalog else: default_office_feature_catalog()
+    val entries = build_dynsmf_manifest(catalog)
+    match validate_dynsmf_manifest(entries):
+        case Err(err):
+            return Err(err)
+        case Ok(_):
+            match resolve_capsule_artifact(entries, feature_id):
+                case Err(err):
+                    return Err(err)
+                case Ok(entry):
+                    if entry.abi_version != DYNSMF_MANIFEST_ABI_VERSION:
+                        return Err("unsupported capsule ABI version: " + entry.abi_version.to_text())
+                    if not loader.is_loaded(feature_id):
+                        return Err("capsule feature is not loaded: " + feature_id)
+                    val p = loader.platform.trim().to_lower()
+                    if p == "ios" or p == "ipados":
+                        match loader.preferred_mode:
+                            case FeatureLoadMode.DynSmfOnDemand:
+                                return Err("store policy violation: DynSmfOnDemand is not permitted on iOS; use LazyCapsuleAot")
+                            case FeatureLoadMode.LazyCapsuleAot:
+                                if not entry.ios_aot_capsule:
+                                    return Err("capsule is not permitted for iOS AOT: " + feature_id)
+                    elif p == "android":
+                        match loader.preferred_mode:
+                            case FeatureLoadMode.DynSmfOnDemand:
+                                if not entry.android_dynsmf:
+                                    return Err("capsule is not permitted for Android DynSmf: " + feature_id)
+                            case FeatureLoadMode.LazyCapsuleAot:
+                                if not entry.ios_aot_capsule:
+                                    return Err("capsule is not permitted for LazyCapsuleAot: " + feature_id)
+                    match execute_office_capsule(feature_id, command, doc_text, arg):
+                        case Err(err):
+                            Err(err)
+                        case Ok(output):
+                            Ok(SmfCapsuleExecutionResult(
+                                feature_id: entry.feature_id,
+                                smf_path: entry.smf_path,
+                                abi_version: entry.abi_version,
+                                store_mode: feature_load_mode_label(loader.preferred_mode),
+                                output: output
+                            ))
+
+pub fn run_app_command_with_capsule(
+    app: OfficeMobileApp,
+    command: text,
+    arg: text
+) -> Result<(OfficeMobileApp, SmfCapsuleExecutionResult), text>:
+    var out = app
+    out.loader = register_default_office_feature_handlers(out.loader)
+    match find_feature_for_command(out.loader.catalog, command):
+        case None:
+            Err("unknown capsule command: " + command)
+        case Some(fid):
+            match out.load_feature(fid):
+                case Err(err):
+                    out.last_message = "error:" + err
+                    Err(err)
+                case Ok(_):
+                    match execute_loaded_smf_capsule(out.loader, fid, command, out.plain_text(), arg):
+                        case Err(err):
+                            out.last_message = "error:" + err
+                            Err(err)
+                        case Ok(receipt):
+                            out.panel_title = command
+                            out.panel_text = receipt.output
+                            out.last_message = receipt.output
+                            Ok((out, receipt))

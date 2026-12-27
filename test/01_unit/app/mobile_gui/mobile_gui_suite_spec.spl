@@ -1,0 +1,124 @@
+# Unit spec for the 12-app Mobile GUI Suite registry, Studio icons, adaptive shell, and lazy loading.
+
+use std.spec.{describe, it, expect}
+use mobile_gui.app_registry.{
+    default_mobile_gui_apps,
+    find_mobile_app,
+    mobile_app_ids,
+    render_studio_app_icon_svg
+}
+use mobile_gui.suite_app.{MobileAppSuite}
+
+fn _expected_suite_app_ids() -> [text]:
+    [
+        "office",
+        "ide",
+        "editor",
+        "files",
+        "dashboard",
+        "llm_dashboard",
+        "pdf_viewer",
+        "simple_viewer",
+        "scm",
+        "console",
+        "test_runner",
+        "game"
+    ]
+
+fn _studio_themes() -> [text]:
+    ["aqua_light", "aqua_dark", "liquid_light", "liquid_dark"]
+
+describe "Mobile GUI Suite registry, icons, adaptive layout, and lazy loading":
+
+    it "registers all 12 mobile apps with non-empty tui_badge and color_family":
+        val apps = default_mobile_gui_apps()
+        val ids = mobile_app_ids()
+        val expected = _expected_suite_app_ids()
+        expect(apps.len()).to_equal(12)
+        expect(ids.len()).to_equal(12)
+
+        for id in expected:
+            expect(ids.contains(id)).to_equal(true)
+            match find_mobile_app(id):
+                case Some(spec):
+                    expect(spec.tui_badge.len()).to_be_greater_than(0)
+                    expect(spec.color_family.len()).to_be_greater_than(0)
+                case nil:
+                    expect("missing registered app: " + id).to_equal("")
+
+        match find_mobile_app("nonexistent_mobile_app"):
+            case nil: pass_do_nothing
+            case Some(_): expect("expected nil for unknown app_id").to_equal("")
+
+    it "renders patent-clean Studio SVG icons across all 4 themes":
+        val ids = _expected_suite_app_ids()
+        val themes = _studio_themes()
+        for theme in themes:
+            for id in ids:
+                val svg = render_studio_app_icon_svg(id, theme, 64)
+                expect(svg).to_contain("<svg")
+                expect(svg).to_contain("</svg>")
+                val lower = svg.to_lower()
+                expect(lower.contains("finder")).to_equal(false)
+                expect(lower.contains("traffic")).to_equal(false)
+
+    it "adapts layout across phone portrait, phone landscape, tablet portrait, and tablet landscape":
+        var android_suite = MobileAppSuite.new_phone("android")
+        val phone_p = android_suite.current_layout()
+        expect(phone_p.device_class).to_equal("phone")
+        expect(phone_p.nav_pattern).to_equal("bottom")
+        expect(phone_p.two_pane).to_equal(false)
+        expect(phone_p.touch_target_min_px).to_equal(48)
+        expect(phone_p.content_well_opaque).to_equal(true)
+        expect(phone_p.content_well_blur_px).to_equal(0)
+
+        android_suite.resize(844, 390)
+        val phone_l = android_suite.current_layout()
+        expect(phone_l.nav_pattern).to_equal("rail")
+        expect(phone_l.two_pane).to_equal(false)
+
+        var ios_suite = MobileAppSuite.new_tablet("ios")
+        ios_suite.resize(820, 1180)
+        val tab_p = ios_suite.current_layout()
+        expect(tab_p.device_class).to_equal("tablet")
+        expect(tab_p.nav_pattern).to_equal("rail")
+        expect(tab_p.touch_target_min_px).to_equal(44)
+        expect(tab_p.content_well_opaque).to_equal(true)
+        expect(tab_p.content_well_blur_px).to_equal(0)
+
+        ios_suite.resize(1180, 820)
+        val tab_l = ios_suite.current_layout()
+        expect(tab_l.device_class).to_equal("tablet")
+        expect(tab_l.nav_pattern).to_equal("sidebar")
+        expect(tab_l.two_pane).to_equal(true)
+
+    it "boots bare, enforces store policy mode, lazily loads per-app features, and reclaims memory":
+        var android_suite = MobileAppSuite.new_phone("android")
+        expect(android_suite.is_bare_mode()).to_equal(true)
+        expect(android_suite.loaded_feature_count()).to_equal(0)
+        expect(android_suite.store_mode()).to_equal("dyn_smf")
+
+        var ios_suite = MobileAppSuite.new_phone("ios")
+        expect(ios_suite.is_bare_mode()).to_equal(true)
+        expect(ios_suite.store_mode()).to_equal("lazy_aot_capsule")
+
+        _ = android_suite.open_app("office")
+        _ = android_suite.load_app_feature("office")
+        expect(android_suite.loaded_feature_count()).to_be_greater_than(0)
+        expect(android_suite.is_bare_mode()).to_equal(false)
+
+        _ = android_suite.load_app_feature("ide")
+        expect(android_suite.loaded_feature_count()).to_be_greater_than(1)
+
+        _ = android_suite.unload_app_feature("ide")
+        expect(android_suite.loaded_feature_count()).to_be_greater_than(0)
+
+        _ = android_suite.on_memory_warning()
+        expect(android_suite.loaded_feature_count()).to_equal(0)
+        expect(android_suite.is_bare_mode()).to_equal(true)
+
+        android_suite.return_to_launcher()
+        android_suite.set_theme("liquid_dark")
+        val env = android_suite.render_tauri_ipc_json()
+        expect(env).to_contain("\"backend\":\"tauri2\"")
+        expect(env).to_contain("liquid_dark")

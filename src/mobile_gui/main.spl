@@ -1,0 +1,189 @@
+#![allow(primitive_api)]
+# Simple Mobile Studio GUI - Standalone CLI & Tauri 2.0 IPC Host Entrypoint
+#
+# Flags:
+#   --app <id|launcher>
+#   --target <android|ios>
+#   --form-factor <phone|phone_landscape|tablet|tablet_landscape>
+#   --width <px>  --height <px>
+#   --theme <aqua_light|aqua_dark|liquid_light|liquid_dark>
+#   --probe
+#   --ipc
+
+use mobile_gui.suite_app.{MobileAppSuite}
+
+@unsafe(reason: "raw process argument-array ownership ABI for standalone lightweight mobile binary", capabilities: [ffi])
+extern fn sys_get_args() -> [text]
+
+@unsafe(reason: "Tauri 2.0 IPC stdin line reader for interactive mobile host bridge", capabilities: [ffi])
+extern fn rt_stdin_read_line() -> text?
+
+struct MobileSuiteCliConfig:
+    app_id: text
+    platform: text
+    form_factor: text
+    width: i32
+    height: i32
+    theme_name: text
+    probe: bool
+    ipc_mode: bool
+
+fn _digit_val(ch: text) -> i32:
+    var out: i32 = -1
+    if ch == "0":
+        out = 0
+    elif ch == "1":
+        out = 1
+    elif ch == "2":
+        out = 2
+    elif ch == "3":
+        out = 3
+    elif ch == "4":
+        out = 4
+    elif ch == "5":
+        out = 5
+    elif ch == "6":
+        out = 6
+    elif ch == "7":
+        out = 7
+    elif ch == "8":
+        out = 8
+    elif ch == "9":
+        out = 9
+    out
+
+fn _parse_cli_i32(raw: text, fallback: i32) -> i32:
+    val t = raw.trim()
+    if t == "":
+        return fallback
+    var acc: i32 = 0
+    var saw_digit = false
+    var i: i64 = 0
+    while i < t.len():
+        val d = _digit_val(t.substring(i, i + 1))
+        if d < 0:
+            return fallback
+        acc = acc * 10 + d
+        saw_digit = true
+        i = i + 1
+    if saw_digit: acc else: fallback
+
+pub fn parse_mobile_suite_cli_args(args: [text]) -> MobileSuiteCliConfig:
+    var app_id = "launcher"
+    var platform = "android"
+    var form_factor = "phone"
+    var width: i32 = 0
+    var height: i32 = 0
+    var theme_name = "aqua_light"
+    var probe = false
+    var ipc_mode = false
+
+    var i: i64 = 0
+    while i < args.len():
+        val arg = args[i]
+        if arg == "--probe":
+            probe = true
+            i = i + 1
+        elif arg == "--ipc":
+            ipc_mode = true
+            i = i + 1
+        elif arg == "--app" and i + 1 < args.len():
+            app_id = args[i + 1].trim().to_lower()
+            i = i + 2
+        elif arg.starts_with("--app="):
+            app_id = arg.substring(6, arg.len()).trim().to_lower()
+            i = i + 1
+        elif arg == "--target" and i + 1 < args.len():
+            platform = args[i + 1].trim().to_lower()
+            i = i + 2
+        elif arg.starts_with("--target="):
+            platform = arg.substring(9, arg.len()).trim().to_lower()
+            i = i + 1
+        elif arg == "--form-factor" and i + 1 < args.len():
+            form_factor = args[i + 1].trim().to_lower()
+            i = i + 2
+        elif arg.starts_with("--form-factor="):
+            form_factor = arg.substring(14, arg.len()).trim().to_lower()
+            i = i + 1
+        elif arg == "--width" and i + 1 < args.len():
+            width = _parse_cli_i32(args[i + 1], 0)
+            i = i + 2
+        elif arg.starts_with("--width="):
+            width = _parse_cli_i32(arg.substring(8, arg.len()), 0)
+            i = i + 1
+        elif arg == "--height" and i + 1 < args.len():
+            height = _parse_cli_i32(args[i + 1], 0)
+            i = i + 2
+        elif arg.starts_with("--height="):
+            height = _parse_cli_i32(arg.substring(9, arg.len()), 0)
+            i = i + 1
+        elif arg == "--theme" and i + 1 < args.len():
+            theme_name = args[i + 1].trim().to_lower()
+            i = i + 2
+        elif arg.starts_with("--theme="):
+            theme_name = arg.substring(8, arg.len()).trim().to_lower()
+            i = i + 1
+        else:
+            i = i + 1
+
+    MobileSuiteCliConfig(
+        app_id: app_id,
+        platform: platform,
+        form_factor: form_factor,
+        width: width,
+        height: height,
+        theme_name: theme_name,
+        probe: probe,
+        ipc_mode: ipc_mode
+    )
+
+fn _resolve_form_factor_dims(form_factor: text, width: i32, height: i32) -> (i32, i32):
+    var w = width
+    var h = height
+    if w <= 0 or h <= 0:
+        if form_factor == "phone_landscape":
+            w = 844
+            h = 390
+        elif form_factor == "tablet":
+            w = 820
+            h = 1180
+        elif form_factor == "tablet_landscape":
+            w = 1180
+            h = 820
+        else:
+            w = 390
+            h = 844
+    (w, h)
+
+fn main() -> i32:
+    val args = sys_get_args()
+    val cfg = parse_mobile_suite_cli_args(args)
+
+    var suite = if cfg.form_factor == "tablet" or cfg.form_factor == "tablet_landscape":
+        MobileAppSuite.new_tablet(cfg.platform)
+    else:
+        MobileAppSuite.new_phone(cfg.platform)
+
+    val dims = _resolve_form_factor_dims(cfg.form_factor, cfg.width, cfg.height)
+    suite.resize(dims.0, dims.1)
+    suite.set_theme(cfg.theme_name)
+    if cfg.app_id != "" and cfg.app_id != "launcher":
+        suite.open_app(cfg.app_id)
+
+    print suite.render_tauri_ipc_json()
+
+    if cfg.ipc_mode:
+        while not suite.quit_requested:
+            val maybe_line = rt_stdin_read_line()
+            match maybe_line:
+                case Some(line):
+                    val res = suite.handle_tauri_event(line)
+                    match res:
+                        case Ok(env_json):
+                            print env_json
+                        case Err(err_msg):
+                            print "{\"type\":\"error\",\"ipc_version\":1,\"message\":\"" + err_msg.replace("\"", "\\\"") + "\"}"
+                case nil:
+                    break
+
+    0

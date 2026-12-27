@@ -1,0 +1,162 @@
+# Unit spec for BOM-resilient Tauri IPC, 4-theme CSS, and SMF capsule runtime.
+
+use std.spec.{describe, it, expect}
+use office.mobile.app.{OfficeMobileApp}
+use office.mobile.dynsmf_manifest.{DYNSMF_MANIFEST_ABI_VERSION, build_dynsmf_manifest}
+use office.mobile.feature_loader.{DynamicFeatureLoader, FeatureLoadMode}
+use office.mobile.feature_manifest.{default_office_feature_catalog}
+use office.mobile.layout.{MobileSafeInsets}
+use office.mobile.smf_capsule_runtime.{
+    SmfCapsuleExecutionResult,
+    execute_loaded_smf_capsule,
+    resolve_capsule_artifact,
+    run_app_command_with_capsule
+}
+use office.mobile.tauri_host.{generate_mobile_theme_css, parse_tauri_mobile_event}
+
+describe "SMF capsule runtime and BOM-resilient mobile IPC":
+
+    it "strips UTF-8 BOM prefix when parsing Tauri mobile IPC JSON events":
+        val raw_resize = "\u{FEFF}{\"type\":\"resize\",\"width\":820,\"height\":1180}"
+        val ev = parse_tauri_mobile_event(raw_resize)
+        expect(ev.kind).to_equal("resize")
+        expect(ev.width).to_equal(820)
+        expect(ev.height).to_equal(1180)
+
+        val raw_cmd = "\u{FEFF}{\"type\":\"command\",\"payload\":\"word.bold\"}"
+        val cmd_ev = parse_tauri_mobile_event(raw_cmd)
+        expect(cmd_ev.kind).to_equal("command")
+        expect(cmd_ev.payload).to_equal("word.bold")
+
+    it "emits 4-theme gui_guide.md CSS with opaque 0px-blur content well":
+        val insets = MobileSafeInsets.zero()
+        val aqua_light = generate_mobile_theme_css("aqua_light", 48, insets)
+        expect(aqua_light).to_contain("--app-content-well:#FFFFFF")
+        expect(aqua_light).to_contain("backdrop-filter:none")
+        expect(aqua_light).to_contain("--touch-min:48px")
+
+        val aqua_dark = generate_mobile_theme_css("aqua_dark", 44, insets)
+        expect(aqua_dark).to_contain("--app-content-well:#1E1E20")
+        expect(aqua_dark).to_contain("backdrop-filter:none")
+        expect(aqua_dark).to_contain("--touch-min:44px")
+
+        val liquid_light = generate_mobile_theme_css("liquid_light", 44, insets)
+        expect(liquid_light).to_contain("--app-content-well:#FCFDFE")
+        expect(liquid_light).to_contain("backdrop-filter:none")
+
+        val liquid_dark = generate_mobile_theme_css("liquid_dark", 48, insets)
+        expect(liquid_dark).to_contain("--app-content-well:#0D1322")
+        expect(liquid_dark).to_contain("backdrop-filter:none")
+
+    it "resolves DynSMF capsule artifacts on hit and fails closed on miss":
+        val entries = build_dynsmf_manifest(default_office_feature_catalog())
+        match resolve_capsule_artifact(entries, "office.word.rich_text"):
+            case Ok(entry):
+                expect(entry.feature_id).to_equal("office.word.rich_text")
+                expect(entry.smf_path).to_equal("features/office_word_rich_text.smf")
+                expect(entry.abi_version).to_equal(DYNSMF_MANIFEST_ABI_VERSION)
+            case Err(e):
+                expect(e).to_equal("")
+
+        match resolve_capsule_artifact(entries, "office.missing.capsule"):
+            case Err(msg):
+                expect(msg.len()).to_be_greater_than(0)
+            case Ok(_):
+                expect("expected capsule artifact miss error").to_equal("")
+
+    it "fails closed when executing a dormant SMF capsule":
+        val loader = DynamicFeatureLoader.new_default("android")
+        match execute_loaded_smf_capsule(loader, "office.word.rich_text", "word.bold", "Draft text", ""):
+            case Err(msg):
+                expect(msg.len()).to_be_greater_than(0)
+            case Ok(_):
+                expect("expected dormant capsule execution error").to_equal("")
+
+    it "executes loaded capsules via run_app_command_with_capsule for core commands":
+        var app = OfficeMobileApp.new_phone("android")
+        app.type_text("Quarterly plan and action items")
+
+        match run_app_command_with_capsule(app, "word.bold", "Quarterly"):
+            case Ok(pair):
+                app = pair.0
+                val res: SmfCapsuleExecutionResult = pair.1
+                expect(res.feature_id).to_equal("office.word.rich_text")
+                expect(res.smf_path).to_end_with(".smf")
+                expect(res.abi_version).to_equal(DYNSMF_MANIFEST_ABI_VERSION)
+                expect(res.store_mode).to_equal("dyn_smf")
+                expect(res.output.len()).to_be_greater_than(0)
+            case Err(e):
+                expect(e).to_equal("")
+
+        match run_app_command_with_capsule(app, "word.insert_table", "2x2"):
+            case Ok(pair):
+                app = pair.0
+                val res: SmfCapsuleExecutionResult = pair.1
+                expect(res.feature_id).to_equal("office.word.tables")
+                expect(res.smf_path).to_end_with(".smf")
+                expect(res.abi_version).to_equal(DYNSMF_MANIFEST_ABI_VERSION)
+                expect(res.store_mode).to_equal("dyn_smf")
+                expect(res.output.len()).to_be_greater_than(0)
+            case Err(e):
+                expect(e).to_equal("")
+
+        match run_app_command_with_capsule(app, "find", "action"):
+            case Ok(pair):
+                app = pair.0
+                val res: SmfCapsuleExecutionResult = pair.1
+                expect(res.feature_id).to_equal("office.editor.find_replace")
+                expect(res.smf_path).to_end_with(".smf")
+                expect(res.output.len()).to_be_greater_than(0)
+            case Err(e):
+                expect(e).to_equal("")
+
+        match run_app_command_with_capsule(app, "md.preview", ""):
+            case Ok(pair):
+                app = pair.0
+                val res: SmfCapsuleExecutionResult = pair.1
+                expect(res.feature_id).to_equal("office.markdown")
+                expect(res.smf_path).to_end_with(".smf")
+                expect(res.output.len()).to_be_greater_than(0)
+            case Err(e):
+                expect(e).to_equal("")
+
+        match run_app_command_with_capsule(app, "office.export_docx", "plan.docx"):
+            case Ok(pair):
+                app = pair.0
+                val res: SmfCapsuleExecutionResult = pair.1
+                expect(res.feature_id).to_equal("office.codec.ooxml_odf")
+                expect(res.smf_path).to_end_with(".smf")
+                expect(res.output).to_contain("ooxml_manifest:format=docx")
+            case Err(e):
+                expect(e).to_equal("")
+
+    it "enforces iOS lazy AOT capsule policy versus Android DynSmf policy":
+        var ios_app = OfficeMobileApp.new_phone("ios")
+        ios_app.type_text("iOS capsule note")
+        match ios_app.loader.load_with_mode("office.word.rich_text", FeatureLoadMode.DynSmfOnDemand):
+            case Err(msg):
+                expect(msg).to_contain("store policy")
+            case Ok(_):
+                expect("expected iOS DynSmfOnDemand rejection").to_equal("")
+
+        match run_app_command_with_capsule(ios_app, "word.bold", "iOS"):
+            case Ok(pair):
+                val res: SmfCapsuleExecutionResult = pair.1
+                expect(res.store_mode).to_equal("lazy_aot_capsule")
+                expect(res.abi_version).to_equal(DYNSMF_MANIFEST_ABI_VERSION)
+                expect(res.smf_path).to_end_with(".smf")
+                expect(res.output.len()).to_be_greater_than(0)
+            case Err(e):
+                expect(e).to_equal("")
+
+        var android_app = OfficeMobileApp.new_phone("android")
+        android_app.type_text("Android dynsmf note")
+        match run_app_command_with_capsule(android_app, "word.bold", "Android"):
+            case Ok(pair):
+                val res: SmfCapsuleExecutionResult = pair.1
+                expect(res.store_mode).to_equal("dyn_smf")
+                expect(res.abi_version).to_equal(DYNSMF_MANIFEST_ABI_VERSION)
+                expect(res.smf_path).to_end_with(".smf")
+                expect(res.output.len()).to_be_greater_than(0)
+            case Err(e):
+                expect(e).to_equal("")

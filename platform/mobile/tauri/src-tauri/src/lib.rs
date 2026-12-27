@@ -10,8 +10,8 @@ use serde::Serialize;
 use tauri::{Emitter, Manager, WindowEvent};
 
 use ipc::{
-    invoke_roundtrip_reply, lifecycle_focus_action, resolve_runtime_mode, OfficeProcessBridge,
-    OfficeRenderEnvelope, ShellRuntimeMode,
+    invoke_roundtrip_reply, lifecycle_focus_action, resolve_runtime_mode, EmbeddedMobileEngine,
+    OfficeProcessBridge, OfficeRenderEnvelope, ShellRuntimeMode,
 };
 
 static APP_BACKGROUNDED: AtomicBool = AtomicBool::new(false);
@@ -21,6 +21,7 @@ struct ShellState {
     platform: String,
     last_render_json: String,
     bridge: Option<OfficeProcessBridge>,
+    engine: EmbeddedMobileEngine,
 }
 
 #[derive(Debug, Serialize)]
@@ -59,14 +60,15 @@ fn send_office_event(
     state: tauri::State<'_, Mutex<ShellState>>,
 ) -> Result<String, String> {
     let mut guard = state.lock().map_err(|_| "shell state poisoned".to_string())?;
-    if let Some(ref mut bridge) = guard.bridge {
-        let reply = bridge.send_event(&event_json)?;
-        if let Ok(env) = OfficeRenderEnvelope::parse_json(&reply) {
-            guard.last_render_json = serde_json::to_string(&env).unwrap_or_else(|_| reply.clone());
-        }
-        return Ok(reply);
+    let reply = if let Some(ref mut bridge) = guard.bridge {
+        bridge.send_event(&event_json)?
+    } else {
+        guard.engine.handle_event(&event_json)?
+    };
+    if let Ok(env) = OfficeRenderEnvelope::parse_json(&reply) {
+        guard.last_render_json = serde_json::to_string(&env).unwrap_or_else(|_| reply.clone());
     }
-    Ok(guard.last_render_json.clone())
+    Ok(reply)
 }
 
 fn current_platform() -> &'static str {
@@ -84,37 +86,21 @@ pub fn run() {
     let env_mode = env::var("SIMPLE_OFFICE_RUNTIME_MODE").ok();
     let mode = resolve_runtime_mode(cfg!(mobile), env_mode.as_deref());
     let platform = current_platform().to_string();
+    let engine = EmbeddedMobileEngine::new(&platform, 390, 844);
+    let fallback_json = serde_json::to_string(&engine.render_envelope()).unwrap_or_default();
 
     let (bridge, initial_json) = if mode == ShellRuntimeMode::Subprocess {
         if let Ok(bin_path) = env::var("SIMPLE_OFFICE_BINARY") {
             let ff = env::var("SIMPLE_OFFICE_FORM_FACTOR").unwrap_or_else(|_| "phone".to_string());
             match OfficeProcessBridge::spawn(&bin_path, &platform, &ff) {
                 Ok((b, first)) => (Some(b), first),
-                Err(_) => (
-                    None,
-                    serde_json::to_string(&OfficeRenderEnvelope::fallback_bare_envelope(
-                        &platform, 390, 844,
-                    ))
-                    .unwrap_or_default(),
-                ),
+                Err(_) => (None, fallback_json),
             }
         } else {
-            (
-                None,
-                serde_json::to_string(&OfficeRenderEnvelope::fallback_bare_envelope(
-                    &platform, 390, 844,
-                ))
-                .unwrap_or_default(),
-            )
+            (None, fallback_json)
         }
     } else {
-        (
-            None,
-            serde_json::to_string(&OfficeRenderEnvelope::fallback_bare_envelope(
-                &platform, 390, 844,
-            ))
-            .unwrap_or_default(),
-        )
+        (None, fallback_json)
     };
 
     let state = Mutex::new(ShellState {
@@ -122,6 +108,7 @@ pub fn run() {
         platform,
         last_render_json: initial_json,
         bridge,
+        engine,
     });
 
     tauri::Builder::default()
@@ -139,11 +126,17 @@ pub fn run() {
                     APP_BACKGROUNDED.store(!focused, Ordering::SeqCst);
                     let state = window.state::<Mutex<ShellState>>();
                     if let Ok(mut guard) = state.lock() {
-                        if let Some(ref mut bridge) = guard.bridge {
-                            if let Ok(reply) = bridge.send_event(ev_json) {
-                                guard.last_render_json = reply.clone();
-                                let _ = window.emit("office-render", reply);
+                        let reply_res = if let Some(ref mut bridge) = guard.bridge {
+                            bridge.send_event(ev_json)
+                        } else {
+                            guard.engine.handle_event(ev_json)
+                        };
+                        if let Ok(reply) = reply_res {
+                            if let Ok(env) = OfficeRenderEnvelope::parse_json(&reply) {
+                                guard.last_render_json =
+                                    serde_json::to_string(&env).unwrap_or_else(|_| reply.clone());
                             }
+                            let _ = window.emit("office-render", reply);
                         }
                     };
                 }
@@ -155,11 +148,17 @@ pub fn run() {
                 );
                 let state = window.state::<Mutex<ShellState>>();
                 if let Ok(mut guard) = state.lock() {
-                    if let Some(ref mut bridge) = guard.bridge {
-                        if let Ok(reply) = bridge.send_event(&resize_json) {
-                            guard.last_render_json = reply.clone();
-                            let _ = window.emit("office-render", reply);
+                    let reply_res = if let Some(ref mut bridge) = guard.bridge {
+                        bridge.send_event(&resize_json)
+                    } else {
+                        guard.engine.handle_event(&resize_json)
+                    };
+                    if let Ok(reply) = reply_res {
+                        if let Ok(env) = OfficeRenderEnvelope::parse_json(&reply) {
+                            guard.last_render_json =
+                                serde_json::to_string(&env).unwrap_or_else(|_| reply.clone());
                         }
+                        let _ = window.emit("office-render", reply);
                     }
                 };
             }
