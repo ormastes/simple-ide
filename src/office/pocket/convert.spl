@@ -1,0 +1,437 @@
+#![allow(primitive_api)]
+# Pocket Office - file formats: CSV, Markdown preview, DOCX and XLSX
+
+use common.web.html_escape.{html_escape}
+use std.nogc_sync_mut.archive.zip.{zip_extract_text, zip_write, zip_text_file, ZipFile}
+use office.pocket.formula.{Calc, show, ref_at, col_name, is_number, tail}
+
+# ---------------------------------------------------------------- CSV
+
+pub fn csv_parse(src: text) -> [[text]]:
+    var rows: [[text]] = []
+    if src == "":
+        return rows
+    val clean = src.replace("\r\n", "\n")
+    if not clean.contains("\""):
+        for line in clean.split("\n"):
+            rows.push(line.split(","))
+    else:
+        var row: [text] = []
+        var field = ""
+        var quoted = false
+        var closing = false
+        for ch in clean.chars():
+            if quoted and not closing:
+                if ch == "\"":
+                    closing = true
+                else:
+                    field = field + ch
+            elif closing and ch == "\"":
+                field = field + "\""
+                closing = false
+            else:
+                if closing:
+                    closing = false
+                    quoted = false
+                if ch == "\"" and field == "":
+                    quoted = true
+                elif ch == ",":
+                    row.push(field)
+                    field = ""
+                elif ch == "\n":
+                    row.push(field)
+                    rows.push(row)
+                    row = []
+                    field = ""
+                else:
+                    field = field + ch
+        row.push(field)
+        rows.push(row)
+    # A final newline ends the last row; it does not start another.
+    if clean.ends_with("\n"):
+        _ = rows.pop()
+    rows
+
+fn _csv_field(raw: text) -> text:
+    if raw.contains(",") or raw.contains("\"") or raw.contains("\n"):
+        return "\"" + raw.replace("\"", "\"\"") + "\""
+    raw
+
+pub fn csv_text(rows: [[text]]) -> text:
+    var lines: [text] = []
+    for row in rows:
+        var cells: [text] = []
+        for raw in row:
+            cells.push(_csv_field(raw))
+        lines.push(cells.join(","))
+    if lines.len() == 0: "" else: lines.join("\n") + "\n"
+
+# ----------------------------------------------------- Markdown preview
+
+fn _pairs(src: text, mark: text, open: text, close: text) -> text:
+    val parts = src.split(mark)
+    if parts.len() < 3:
+        return src
+    var out = parts[0]
+    var i: i64 = 1
+    while i < parts.len():
+        if i + 1 < parts.len():
+            out = out + open + parts[i] + close + parts[i + 1]
+        else:
+            out = out + mark + parts[i]
+        i = i + 2
+    out
+
+fn _inline(line: text) -> text:
+    val b = _pairs(html_escape(line), "**", "<strong>", "</strong>")
+    _pairs(_pairs(b, "*", "<em>", "</em>"), "`", "<code>", "</code>")
+
+fn _heading_level(line: text) -> i64:
+    if line.starts_with("# "):
+        return 1
+    if line.starts_with("## "):
+        return 2
+    if line.starts_with("### "):
+        return 3
+    0
+
+fn _is_rule_row(line: text) -> bool:
+    line.contains("-") and line.replace("|", "").replace("-", "").replace(":", "").trim() == ""
+
+fn _table_cells(line: text) -> [text]:
+    var t = line.trim()
+    if t.starts_with("|"):
+        t = tail(t, 1)
+    if t.ends_with("|"):
+        t = t.substring(0, t.byte_len() - 1)
+    var out: [text] = []
+    for c in t.split("|"):
+        out.push(c.trim())
+    out
+
+pub fn markdown_html(src: text) -> text:
+    var out: [text] = []
+    var open = ""
+    for raw in src.replace("\r\n", "\n").split("\n"):
+        val line = raw.trim()
+        var want = ""
+        if line.starts_with("- ") or line.starts_with("* "):
+            want = "ul"
+        elif line.starts_with("|"):
+            want = "table"
+        if open != "" and open != want:
+            out.push("</" + open + ">")
+            open = ""
+        if want != "" and open == "":
+            out.push("<" + want + ">")
+            open = want
+        val level = _heading_level(line)
+        if want == "ul":
+            val item = tail(line, 2)
+            if item.starts_with("[x] "):
+                out.push("<li class='todo done'>" + _inline(tail(item, 4)) + "</li>")
+            elif item.starts_with("[ ] "):
+                out.push("<li class='todo'>" + _inline(tail(item, 4)) + "</li>")
+            else:
+                out.push("<li>" + _inline(item) + "</li>")
+        elif want == "table":
+            if not _is_rule_row(line):
+                var cells = ""
+                for c in _table_cells(line):
+                    cells = cells + "<td>" + _inline(c) + "</td>"
+                out.push("<tr>" + cells + "</tr>")
+        elif level > 0:
+            out.push("<h{level}>" + _inline(tail(line, level + 1)) + "</h{level}>")
+        elif line == "---":
+            out.push("<hr>")
+        elif line.starts_with("> "):
+            out.push("<blockquote>" + _inline(tail(line, 2)) + "</blockquote>")
+        elif line != "":
+            out.push("<p>" + _inline(line) + "</p>")
+    if open != "":
+        out.push("</" + open + ">")
+    out.join("")
+
+# ---------------------------------------------------------------- XML
+
+fn _xml(raw: text) -> text:
+    raw.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+
+fn _unxml(raw: text) -> text:
+    raw.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
+
+# Bodies of every <tag ...>body</tag>, with its attributes: (attrs, body).
+# A longer name with the same start (w:r / w:rPr) stays inside the body.
+fn _elements(src: text, tag: text) -> [(text, text)]:
+    var out: [(text, text)] = []
+    val close = "</" + tag + ">"
+    var attrs = ""
+    var body = ""
+    var inside = false
+    var first = true
+    for part in src.split("<" + tag):
+        if first:
+            first = false
+        elif inside:
+            body = body + "<" + tag + part
+        elif part.starts_with(">") or part.starts_with(" ") or part.starts_with("/"):
+            val gt = part.index_of(">") ?? 0
+            attrs = part.substring(0, gt)
+            if attrs.ends_with("/"):
+                out.push((attrs, ""))
+            else:
+                body = tail(part, gt + 1)
+                inside = true
+        if inside and body.contains(close):
+            out.push((attrs, body.split(close)[0]))
+            inside = false
+    out
+
+fn _attr(attrs: text, name: text) -> text:
+    val parts = attrs.split(" " + name + "=\"")
+    if parts.len() < 2: "" else: parts[1].split("\"")[0]
+
+fn _has_flag(props: text, tag: text) -> bool:
+    for hit in _elements(props, tag):
+        val v = _attr(hit.0, "w:val")
+        return v != "0" and v != "false" and v != "none"
+    false
+
+fn _package(parts: [(text, text)], main_part: text, main_type: text, office_type: text) -> [(text, text)]:
+    val head = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
+    var types = head + "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">" +
+        "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>" +
+        "<Default Extension=\"xml\" ContentType=\"application/xml\"/>" +
+        "<Override PartName=\"/" + main_part + "\" ContentType=\"" + main_type + "\"/>" + office_type + "</Types>"
+    var out: [(text, text)] = []
+    out.push(("[Content_Types].xml", types))
+    out.push(("_rels/.rels", head + "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"" + main_part + "\"/></Relationships>"))
+    for p in parts:
+        out.push((p.0, head + p.1))
+    out
+
+fn _zip(parts: [(text, text)]) -> [u8]:
+    var files: [ZipFile] = []
+    for p in parts:
+        files.push(zip_text_file(p.0, p.1))
+    zip_write(files)
+
+# --------------------------------------------------------------- DOCX
+
+fn _run(content: text, props: text) -> text:
+    if content == "":
+        return ""
+    val rpr = if props == "": "" else: "<w:rPr>" + props + "</w:rPr>"
+    "<w:r>" + rpr + "<w:t xml:space=\"preserve\">" + _xml(content) + "</w:t></w:r>"
+
+fn _runs(line: text) -> text:
+    var out = ""
+    val bold = line.split("**")
+    var i: i64 = 0
+    while i < bold.len():
+        # An unpaired last mark is plain text.
+        val paired = bold.len() % 2 == 1
+        val is_bold = paired and i % 2 == 1
+        val piece = if not paired and i == bold.len() - 1 and i > 0: "**" + bold[i] else: bold[i]
+        val it = piece.split("*")
+        if it.len() % 2 == 1:
+            var j: i64 = 0
+            while j < it.len():
+                out = out + _run(it[j], (if is_bold: "<w:b/>" else: "") + (if j % 2 == 1: "<w:i/>" else: ""))
+                j = j + 1
+        else:
+            out = out + _run(piece, if is_bold: "<w:b/>" else: "")
+        i = i + 1
+    out
+
+fn _para(style: text, line: text) -> text:
+    val ppr = if style == "": "" else: "<w:pPr><w:pStyle w:val=\"" + style + "\"/></w:pPr>"
+    "<w:p>" + ppr + _runs(line) + "</w:p>"
+
+pub fn markdown_docx(src: text) -> [u8]:
+    var body = ""
+    var table = ""
+    for raw in src.replace("\r\n", "\n").split("\n"):
+        val line = raw.trim()
+        if line.starts_with("|"):
+            if not _is_rule_row(line):
+                table = table + "<w:tr>"
+                for c in _table_cells(line):
+                    table = table + "<w:tc><w:tcPr><w:tcW w:w=\"0\" w:type=\"auto\"/></w:tcPr>" + _para("", c) + "</w:tc>"
+                table = table + "</w:tr>"
+        else:
+            if table != "":
+                body = body + "<w:tbl><w:tblPr><w:tblStyle w:val=\"TableGrid\"/><w:tblW w:w=\"0\" w:type=\"auto\"/></w:tblPr>" + table + "</w:tbl>"
+                table = ""
+            val level = _heading_level(line)
+            if level > 0:
+                body = body + _para("Heading{level}", tail(line, level + 1))
+            elif line.starts_with("- ") or line.starts_with("* "):
+                body = body + _para("ListBullet", "• " + tail(line, 2))
+            else:
+                body = body + _para("", raw)
+    if table != "":
+        body = body + "<w:tbl><w:tblPr><w:tblStyle w:val=\"TableGrid\"/><w:tblW w:w=\"0\" w:type=\"auto\"/></w:tblPr>" + table + "</w:tbl><w:p/>"
+    val ns = " xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\""
+    var styles = "<w:styles" + ns + "><w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style>"
+    var n = 1
+    for size in ["40", "32", "26"]:
+        styles = styles + "<w:style w:type=\"paragraph\" w:styleId=\"Heading{n}\"><w:name w:val=\"heading {n}\"/><w:basedOn w:val=\"Normal\"/><w:rPr><w:b/><w:sz w:val=\"" + size + "\"/></w:rPr></w:style>"
+        n = n + 1
+    styles = styles + "<w:style w:type=\"paragraph\" w:styleId=\"ListBullet\"><w:name w:val=\"List Bullet\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:ind w:left=\"360\"/></w:pPr></w:style>" +
+        "<w:style w:type=\"table\" w:styleId=\"TableGrid\"><w:name w:val=\"Table Grid\"/><w:tblPr><w:tblBorders>"
+    for side in ["top", "left", "bottom", "right", "insideH", "insideV"]:
+        styles = styles + "<w:" + side + " w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"auto\"/>"
+    styles = styles + "</w:tblBorders></w:tblPr></w:style></w:styles>"
+    val wml = "application/vnd.openxmlformats-officedocument.wordprocessingml."
+    _zip(_package(
+        [
+            ("word/document.xml", "<w:document" + ns + "><w:body>" + body + "<w:sectPr/></w:body></w:document>"),
+            ("word/styles.xml", styles),
+            ("word/_rels/document.xml.rels", "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/></Relationships>")
+        ],
+        "word/document.xml", wml + "document.main+xml",
+        "<Override PartName=\"/word/styles.xml\" ContentType=\"" + wml + "styles+xml\"/>"))
+
+fn _docx_line(para: text) -> text:
+    var line = ""
+    for run in _elements(para, "w:r"):
+        var piece = ""
+        for t in _elements(run.1.replace("<w:tab/>", "<w:t>\t</w:t>").replace("<w:br/>", "<w:t> </w:t>"), "w:t"):
+            piece = piece + _unxml(t.1)
+        if piece.trim() != "":
+            if _has_flag(run.1, "w:i"):
+                piece = "*" + piece + "*"
+            if _has_flag(run.1, "w:b"):
+                piece = "**" + piece + "**"
+        line = line + piece
+    # Word splits one bold phrase over several runs.
+    line.replace("****", "")
+
+# Paragraphs, headings, lists and tables as Markdown. Empty = not a DOCX.
+pub fn docx_markdown(data: [u8]) -> text:
+    val xml = zip_extract_text(data, "word/document.xml")
+    var out: [text] = []
+    var first = true
+    for chunk in xml.split("<w:tbl>"):
+        var rest = chunk
+        if not first:
+            val halves = chunk.split("</w:tbl>")
+            var r = 0
+            for row in _elements(halves[0], "w:tr"):
+                var cells: [text] = []
+                for cell in _elements(row.1, "w:tc"):
+                    var words: [text] = []
+                    for p in _elements(cell.1, "w:p"):
+                        words.push(_docx_line(p.1))
+                    cells.push(words.join(" ").replace("|", "/"))
+                out.push("| " + cells.join(" | ") + " |")
+                if r == 0:
+                    var rule: [text] = []
+                    for c in cells:
+                        rule.push("---")
+                    out.push("| " + rule.join(" | ") + " |")
+                r = r + 1
+            rest = if halves.len() > 1: halves[1] else: ""
+        first = false
+        for p in _elements(rest, "w:p"):
+            val line = _docx_line(p.1)
+            var style = ""
+            for s in _elements(p.1, "w:pStyle"):
+                style = _attr(s.0, "w:val")
+            if style.starts_with("Heading") and ["1", "2", "3"].contains(style.replace("Heading", "")):
+                val marks = if style.ends_with("1"): "# " elif style.ends_with("2"): "## " else: "### "
+                out.push(marks + line.replace("**", ""))
+            elif style == "Title":
+                out.push("# " + line.replace("**", ""))
+            elif p.1.contains("<w:numPr>") or style.starts_with("List"):
+                out.push("- " + (if line.starts_with("• "): tail(line, "• ".byte_len()) else: line))
+            else:
+                out.push(line)
+    out.join("\n")
+
+# --------------------------------------------------------------- XLSX
+
+# XLSX separates arguments with commas only.
+fn _xlsx_formula(src: text) -> text:
+    var out: [text] = []
+    for part in src.split("\""):
+        out.push(if out.len() % 2 == 0: part.replace(";", ",") else: part)
+    out.join("\"")
+
+pub fn rows_xlsx(rows: [[text]]) -> [u8]:
+    var calc = Calc.over(rows)
+    var data = ""
+    var r: i64 = 0
+    while r < rows.len():
+        data = data + "<row r=\"{r + 1}\">"
+        var c: i64 = 0
+        while c < rows[r].len():
+            val raw = rows[r][c]
+            val at = " r=\"" + col_name(c) + "{r + 1}\""
+            if raw.starts_with("="):
+                val v = calc.cell(c, r)
+                val kind = if v.kind == "num": "" elif v.kind == "err": " t=\"e\"" else: " t=\"str\""
+                data = data + "<c" + at + kind + "><f>" + _xml(_xlsx_formula(tail(raw, 1))) + "</f><v>" + _xml(show(v)) + "</v></c>"
+            elif is_number(raw):
+                data = data + "<c" + at + "><v>" + raw.trim().replace("+", "") + "</v></c>"
+            elif raw != "":
+                data = data + "<c" + at + " t=\"inlineStr\"><is><t xml:space=\"preserve\">" + _xml(raw) + "</t></is></c>"
+            c = c + 1
+        data = data + "</row>"
+        r = r + 1
+    val sml = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    val rel = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    val kind = "application/vnd.openxmlformats-officedocument.spreadsheetml."
+    _zip(_package(
+        [
+            ("xl/workbook.xml", "<workbook xmlns=\"" + sml + "\" xmlns:r=\"" + rel + "\"><sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>"),
+            ("xl/worksheets/sheet1.xml", "<worksheet xmlns=\"" + sml + "\"><sheetData>" + data + "</sheetData></worksheet>"),
+            ("xl/_rels/workbook.xml.rels", "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"" + rel + "/worksheet\" Target=\"worksheets/sheet1.xml\"/></Relationships>")
+        ],
+        "xl/workbook.xml", kind + "sheet.main+xml",
+        "<Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"" + kind + "worksheet+xml\"/>"))
+
+fn _texts(xml: text) -> text:
+    var out = ""
+    for t in _elements(xml, "t"):
+        out = out + _unxml(t.1)
+    out
+
+# First worksheet as raw cells; formulas stay formulas. Empty = not an XLSX.
+pub fn xlsx_rows(data: [u8]) -> [[text]]:
+    val xml = zip_extract_text(data, "xl/worksheets/sheet1.xml")
+    var shared: [text] = []
+    for si in _elements(zip_extract_text(data, "xl/sharedStrings.xml"), "si"):
+        shared.push(_texts(si.1))
+    var rows: [[text]] = []
+    for row in _elements(xml, "row"):
+        var cells: [text] = []
+        for c in _elements(row.1, "c"):
+            val at = ref_at(_attr(c.0, "r"))
+            val col = if at.0 >= 0: at.0 else: cells.len()
+            while cells.len() <= col and cells.len() < 702:
+                cells.push("")
+            var value = ""
+            for v in _elements(c.1, "v"):
+                value = _unxml(v.1)
+            val kind = _attr(c.0, "t")
+            if kind == "s" and is_number(value):
+                var i: i64 = 0
+                for s in shared:
+                    if "{i}" == value:
+                        cells[col] = s
+                    i = i + 1
+            elif kind == "inlineStr":
+                cells[col] = _texts(c.1)
+            else:
+                cells[col] = value
+            # A shared formula without text keeps its cached value.
+            for f in _elements(c.1, "f"):
+                if f.1 != "":
+                    cells[col] = "=" + _unxml(f.1)
+        val at_row = _attr(row.0, "r")
+        while at_row != "" and "{rows.len() + 1}" != at_row and rows.len() < 20000:
+            rows.push([])
+        rows.push(cells)
+    rows

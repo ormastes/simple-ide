@@ -60,7 +60,7 @@
 - `layout.spl`: `FeatureDrawerItem`, `RecentDocItem`, `build_mobile_ui_html_full(...)` rendering Feature Loader Drawer (`active_tab == "features"`), Files/Recent pane (`active_tab == "files"` or Tablet `two_pane`), and contextual output panel / Inspector.
 - `tauri_host.spl`: adds `feature_load`, `save_file`, `new_doc`, `dismiss_panel`, `quit` event types and `active_tab`, `store_mode`, `modified` fields on the render JSON envelope.
 - `main.spl`: `--ipc` runs the live stdin/stdout JSON event loop (`rt_stdin_read_line()` -> `handle_tauri_event` -> render JSON envelope).
-- `platform/mobile/tauri/src-tauri/`: Rust Tauri 2.0 shell (`ipc.rs`, `lib.rs`, `main.rs`) + zero-CDN `dist/index.html`.
+- `platform/mobile/tauri/src-tauri/`: Rust Tauri 2.0 shell (`engine.rs`, `lib.rs`, `main.rs`) around the AOT engine `src/office/pocket`; `pocket_step(state, message)` returns the next state and the reply, so each event's memory is released at once.
 
 ## 2. Error Handling Rules
 

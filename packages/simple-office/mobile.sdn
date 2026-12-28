@@ -2,7 +2,7 @@ application:
   id: com.simple.office
   name: Simple Office
   version: 0.1.0
-  entry: src/office/mobile/main.spl
+  entry: src/office/pocket/main.spl
 
 gui:
   renderer: tauri
@@ -14,26 +14,18 @@ android:
   target_sdk: 36
   ndk_major: 28
   page_size_16kb: true
-  abis:
-    - arm64-v8a
-    - x86_64
-  package_format: aab
+  abis: [arm64-v8a, x86_64]
+  package: aab
 
 ios:
-  deployment_target: "14.0"
+  deployment_target: "15.0"
   xcode_major: 26
-  architectures:
-    - arm64
-  package_format: ipa
+  architectures: [arm64]
+  package: ipa
 
+# Store rule: all code is inside the app; nothing is loaded later.
 runtime:
   execution: aot
   linkage: static
   jit_enabled: false
   subprocess_fallback: false
-
-features:
-  cold_start_mode: bare_text_editor
-  android_load_mode: dyn_smf
-  ios_load_mode: lazy_aot_capsule
-  catalog: src/office/mobile/feature_manifest.spl

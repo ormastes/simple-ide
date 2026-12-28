@@ -51,7 +51,7 @@ All feature integration crosses `DynamicFeatureLoader` via metadata records, top
 | `src/office/mobile/app.spl` | Coordinator owning `BareTextEditor`, `DynamicFeatureLoader`, `TauriMobileHost`, Back stack, active tab, recent docs, contextual panel, live resize reflow | `bare_editor`, `feature_manifest`, `feature_loader`, `layout`, `tauri_host` |
 | `src/office/mobile/feature_bridge.spl` | Isolated adapter registering concrete feature handlers (Word rich text, Tables, Outline, Find/Replace, Markdown, OOXML/ODF codec, Calc, Slides, Mail, Planner) | `feature_loader`, `feature_manifest` |
 | `src/office/mobile/main.spl` | CLI/host entrypoint (`--target`, `--form-factor`, `--gui`, `--width`, `--height`, `--theme`, `--file`, `--probe`, `--ipc` live loop) | `app`, `tauri_host`, `layout`, `feature_loader` |
-| `platform/mobile/tauri/` | Runnable Tauri 2.0 Rust + WebView shell (`dist/index.html`, `src-tauri/src/{ipc,lib,main}.rs`, ACL capabilities) | Tauri 2.0 (`ipc_version = 1`) |
+| `platform/mobile/tauri/` | Runnable Tauri 2.0 Rust + WebView shell (`dist/`, `src-tauri/src/{engine,lib,main}.rs`); it links the AOT engine `src/office/pocket` in process | Tauri 2.0 (`ipc_version = 1`) |
 
 ## 4. SDK Integration (`ormastes/simple` `release/1.0.0`)
 
