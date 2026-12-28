@@ -211,8 +211,15 @@ describe "diagram documents in the editor controller":
         val ctrl = _controller([path])
         _keys(ctrl, ["t"])
         expect(_surfaces(ctrl.extension_host)).to_equal(0)
+        _keys(ctrl, [":", "d", "i", "a", "g", "r", "a", "m", "\r"])
+        expect(ctrl.status_msg).to_equal("diagram: 2 nodes, 1 edges")
+        expect(_surfaces(ctrl.extension_host)).to_equal(1)
+        _keys(ctrl, ["t"])
         _keys(ctrl, ["i", "#", "\x1b"])
         expect(ctrl.session.active_buffer().full_text()).to_equal("#" + SOURCE)
+        # With its first line commented out the text is no diagram.
+        _keys(ctrl, [":", "d", "i", "a", "g", "r", "a", "m", "\r"])
+        expect(ctrl.status_msg).to_equal("not a diagram document")
         file_delete(path)
 
     it "closes the viewport with the tab":

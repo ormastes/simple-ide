@@ -912,6 +912,7 @@ pub fn ide_native_click(state: IdeNativeState, x: i64, y: i64) -> (IdeNativeStat
     var s = res.0
     s.editor_dragging = false
     s.search_dragging = false
+    s.diagram_drag_from = None
     (s, res.1)
 
 # reason: extends drag selection while left pointer button is held
@@ -952,8 +953,9 @@ pub fn ide_native_mouse_up(state: IdeNativeState) -> (IdeNativeState, bool):
         var dropped = state
         dropped.diagram_drag_from = None
         if val to = state.diagram_drag_to:
-            if to.x != from.x or to.y != from.y:
-                val distance = SdnGraphPoint(x: to.x - from.x, y: to.y - from.y)
+            val distance = SdnGraphPoint(x: to.x - from.x, y: to.y - from.y)
+            # Less than 4 pixels is a click with an unsteady hand.
+            if distance.x.abs() >= 4 or distance.y.abs() >= 4:
                 return (_ide_diagram_act(dropped, DiagramAction.MoveBy(distance: distance)), true)
         return (dropped, false)
     if not state.editor_dragging and not state.search_dragging:
