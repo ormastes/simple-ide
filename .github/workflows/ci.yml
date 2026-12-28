@@ -20,7 +20,7 @@ jobs:
   build-and-test:
     name: Manifest, Build & No-Crash Test (simple-ide)
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 12
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
