@@ -10,7 +10,7 @@ Writer documents, and reviewers of the universal-platform plan §7.1 Writer row.
 ## Operator workflow
 bin/simple test test/01_unit/app/office/word_lossy_save_spec.spl
 ## Compatibility and limitations
-Formats with exporters: docx (native, every feature), md, html, odt, fodt, txt.
+Formats with exporters: docx (default) and md, which keep every feature, html, odt, fodt, txt.
 RTF has no exporter and is reported as UnsupportedFormat, never written.
 ## Verification guidance and troubleshooting
 A refused save writes no file; check the dropped list in the failure message
@@ -29,6 +29,7 @@ use std.nogc_sync_mut.io_runtime.{file_read_bytes}
 use std.nogc_sync_mut.file_system.permissions.{file_set_mode}
 use std.nogc_sync_mut.io.file_ops.{file_atomic_write_last_non_atomic}
 use common.rich_text.attributed_text.{RichDocument, DocBlock, BlockKind, TextSpan, InlineStyle, CommentDef, RevisionDef}
+use app.office.file_formats.{parse_markdown_document}
 use app.office.odf_ooxml.{docx_bytes_to_document, docx_document_xml_to_document}
 use app.office.office_api.{WriterSaveError, writer_save_as, writer_document_features, writer_all_features, writer_native_format}
 
@@ -167,15 +168,18 @@ describe "Writer save-as: lossy exports are refused or reported, never silent":
         step("Verify no file was written")
         expect(file_exists(path)).to_equal(false)
 
-    it "refuses a lossy Markdown export of tracked changes and underline":
+    it "keeps every Writer feature through Markdown":
         # @req REQ-WP12-002
+        # Contract change 2026-12-28 at the user's request (was: refused):
+        # Markdown is a full Writer format beside DOCX.
         step("Export the all-features document to Markdown without opting in")
         val path = _scratch("full.md")
-        val outcome = _outcome(writer_save_as(_full_doc(), path, "md", false))
-        # @capture(text): outcome string for the Markdown export
-        step("Verify exactly underline, strike and revision are reported dropped")
-        expect(outcome).to_equal("lossy:underline,strike,revision")
-        expect(file_exists(path)).to_equal(false)
+        expect(_outcome(writer_save_as(_full_doc(), path, "md", false))).to_equal("ok:")
+        val back = parse_markdown_document(read_file(path), "full")
+        # @capture(text): block/span payload of the reloaded Markdown document
+        step("Verify every block kind, span text, style, link, footnote, comment and revision payload survived")
+        expect(_doc_payload(back)).to_equal(_doc_payload(_full_doc()))
+        expect(back.revisions[0].timestamp_text).to_equal("2026-12-08")
 
     it "writes the lossy export when allow_lossy is set and reports the same dropped list":
         # @req REQ-WP12-003
@@ -223,19 +227,19 @@ describe "Writer save-as: lossy exports are refused or reported, never silent":
         expect(outcome).to_equal("unsupported:rtf")
         expect(file_exists(path)).to_equal(false)
 
-    it "refuses a Markdown export of a bold hyperlink because Markdown links carry no style":
+    it "keeps a bold hyperlink through Markdown":
         # @req REQ-WP12-007
         step("Export a paragraph whose only span is a bold hyperlink to Markdown")
         val link = TextSpan(text: "docs", style: InlineStyle.Bold, link_url: "https://example.org", footnote_id: "", comment_id: "", revision_id: "")
         val doc = RichDocument(title: "boldlink", blocks: [DocBlock(kind: BlockKind.Paragraph, spans: [link])], comments: [], revisions: [])
         val path = _scratch("boldlink.md")
         val outcome = _outcome(writer_save_as(doc, path, "md", false))
-        # @capture(text): outcome string for the bold-link Markdown export
-        step("Verify the save was refused naming the styled link and nothing was written")
-        expect(outcome).to_equal("lossy:styled_link")
-        expect(file_exists(path)).to_equal(false)
+        # @capture(text): payload of the reloaded bold-link document
+        step("Verify the save lost nothing and the link reads back bold")
+        expect(outcome).to_equal("ok:")
+        expect(_doc_payload(parse_markdown_document(read_file(path), "boldlink"))).to_equal(_doc_payload(doc))
 
-    it "reports span combinations Markdown and HTML flatten even when each feature alone is supported":
+    it "reports span combinations HTML flattens and Markdown keeps":
         # @req REQ-WP12-008
         step("Export a bold hyperlink to HTML")
         val link = TextSpan(text: "docs", style: InlineStyle.Bold, link_url: "https://example.org", footnote_id: "", comment_id: "", revision_id: "")
@@ -251,9 +255,11 @@ describe "Writer save-as: lossy exports are refused or reported, never silent":
         blocks.push(DocBlock(kind: BlockKind.CodeBlock, spans: [_span("x = ", InlineStyle.Normal), _span("1", InlineStyle.Bold)]))
         blocks.push(DocBlock(kind: BlockKind.FootnoteDef, spans: [note_def]))
         val doc = RichDocument(title: "flat", blocks: blocks, comments: [], revisions: [])
-        val md_outcome = _outcome(writer_save_as(doc, _scratch("flat.md"), "md", false))
-        step("Verify Markdown names the styled footnote and the styled code block")
-        expect(md_outcome).to_equal("lossy:styled_footnote,styled_code_block")
+        val md_path = _scratch("flat.md")
+        val md_outcome = _outcome(writer_save_as(doc, md_path, "md", false))
+        step("Verify Markdown keeps the styled footnote and the styled code block")
+        expect(md_outcome).to_equal("ok:")
+        expect(_doc_payload(parse_markdown_document(read_file(md_path), "flat"))).to_equal(_doc_payload(doc))
 
     it "keeps every span of a multi-span footnote definition in an HTML export":
         # @req REQ-WP12-009

@@ -138,12 +138,6 @@ fn kind_of(name: text) -> BlockKind:
     if n == "title": return BlockKind.Heading1
     BlockKind.Paragraph
 
-fn is_blank(spans: [TextSpan]) -> bool:
-    for sp in spans:
-        if sp.text.trim() != "":
-            return false
-    true
-
 pub fn odt_content_to_document(content_xml: text, title: text) -> RichDocument:
     """Parse ODF text content in one pass over its tags."""
     var doc = RichDocument.new(title)
@@ -225,6 +219,8 @@ pub fn odt_content_to_document(content_xml: text, title: text) -> RichDocument:
                             kind = if level == "1": BlockKind.Heading1 elif level == "2": BlockKind.Heading2 else: BlockKind.Heading3
                         elif lists.len() > 0:
                             kind = if lists[lists.len() - 1]: BlockKind.OrderedItem else: BlockKind.BulletItem
+                        if empty and not in_table:
+                            doc.blocks.push(DocBlock(kind: kind, spans: []))
                     else:
                         in_block = false
                         chars = ""
@@ -233,7 +229,7 @@ pub fn odt_content_to_document(content_xml: text, title: text) -> RichDocument:
                                 cell.push(TextSpan(text: " ", style: InlineStyle.Normal, link_url: "", footnote_id: "", comment_id: "", revision_id: ""))
                             for sp in spans:
                                 cell.push(sp)
-                        elif not is_blank(spans):
+                        else:
                             doc.blocks.push(DocBlock(kind: kind, spans: spans))
             "text:span":
                 if ends:

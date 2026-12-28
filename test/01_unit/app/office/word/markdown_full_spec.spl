@@ -1,0 +1,124 @@
+# Markdown and DOCX as full Word formats: what the editor holds comes back
+# unchanged from either, and from one to the other.
+use std.spec
+use std.common.rich_text.attributed_text.{RichDocument, DocBlock, BlockKind, TextSpan, InlineStyle, CommentDef, RevisionDef, span_styles, span_restyled, comment_def_for, revision_def_for}
+use app.office.file_formats.{document_to_markdown, parse_markdown_document}
+use app.office.odf_ooxml.{docx_bytes_to_document, document_to_docx_bytes, odt_bytes_to_document, document_to_odt_bytes}
+use app.office.desktop.word_model.{word_from_document, word_to_document}
+
+fn run(s: text, styles: text) -> TextSpan:
+    noted(s, styles, "", "")
+
+fn noted(s: text, styles: text, comment: text, revision: text) -> TextSpan:
+    span_restyled(TextSpan(text: s, style: InlineStyle.Normal, link_url: "", footnote_id: "", comment_id: comment, revision_id: revision), styles)
+
+fn doc_of(kind: BlockKind, spans: [TextSpan]) -> RichDocument:
+    var doc = RichDocument.new("t")
+    doc.blocks = [DocBlock(kind: kind, spans: spans)]
+    doc
+
+fn shape(doc: RichDocument) -> text:
+    var out = ""
+    for b in doc.blocks:
+        out = out + "{b.kind}:"
+        for sp in b.spans:
+            val c = comment_def_for(doc.comments, sp.comment_id)
+            val r = revision_def_for(doc.revisions, sp.revision_id)
+            out = out + "[" + [sp.text, span_styles(sp), sp.link_url, sp.footnote_id, c.author, c.text, r.id, r.author, r.kind, r.timestamp_text].join("|") + "]"
+        out = out + "\n"
+    out
+
+fn again(doc: RichDocument) -> text:
+    shape(parse_markdown_document(document_to_markdown(doc), "t"))
+
+fn plain_kept(s: text) -> text:
+    val doc = doc_of(BlockKind.Paragraph, [run(s, "")])
+    if again(doc) == shape(doc): "" else: s + " -> " + document_to_markdown(doc) + "; "
+
+describe "Markdown keeps a whole Word document":
+    it "keeps every pair of neighbouring style combinations":
+        val sets = ["", "b", "i", "u", "s", "c", "bi", "bu", "is", "us", "ic", "bis", "bius", "biusc"]
+        var bad = ""
+        for a in sets:
+            for b in sets:
+                if a != b:
+                    val doc = doc_of(BlockKind.Paragraph, [run("one", a), run("two", b), run("three", a)])
+                    if again(doc) != shape(doc):
+                        bad = bad + a + "/" + b + " " + document_to_markdown(doc) + "; "
+        for a in ["", "b", "i", "bi", "c", "bc", "s"]:
+            for b in ["", "b", "i", "bi", "c", "bc", "s"]:
+                for c in ["", "b", "i", "bi", "c", "bc", "s"]:
+                    if a != b and b != c:
+                        val doc = doc_of(BlockKind.Paragraph, [run("one ", a), run("two", b), run(" three", c)])
+                        if again(doc) != shape(doc):
+                            bad = bad + a + "/" + b + "/" + c + " " + document_to_markdown(doc) + "; "
+        expect(bad).to_equal("")
+
+    it "keeps marks that were typed as text":
+        var bad = ""
+        for s in ["2 * 3 * 4", "**not bold**", "a `b` c", "`", "~~x~~", "<u>x</u>", "\{++x++}", "\{==x==}", "[x](y)", "[^1]", "[^1]: x", "a[>>b: c<<]", "# x", "## x", "- x", "* x", "> x", "1. x", "12. x", "```", "```styled", "<br>", "&#32;", "a\\*b", "\\", "C:\\dir\\", " edge ", "one ", "two  ", " ", "\tx\t", "   ", "", "snake_case_name", "a & b <c>", "#tag", "-5", "![alt](a*b*.png)", "| a | *b* |", "한국어 *별* 🙂"]:
+            bad = bad + plain_kept(s)
+        expect(bad).to_equal("")
+
+    it "leaves ordinary prose and pictures unescaped":
+        for s in ["5 * 3 = 15!", "C:\\dir\\file", "![alt](pic.png)", "| a | b |", "#tag and [brackets] \{braces}"]:
+            expect(document_to_markdown(doc_of(BlockKind.Paragraph, [run(s, "")]))).to_equal(s)
+
+    it "keeps comments on exactly the text they cover":
+        var doc = doc_of(BlockKind.Paragraph, [run("before ", ""), noted("mid", "", "1", ""), noted("dle", "b", "1", ""), run(" after ", ""), noted("last", "i", "2", "")])
+        doc.blocks.push(DocBlock(kind: BlockKind.Heading2, spans: [noted("next", "", "2", "")]))
+        doc.comments = [CommentDef(id: "1", author: "Ann: QA", text: "a]b <<] \{x} \\ two\nlines"), CommentDef(id: "2", author: "", text: "spans paragraphs")]
+        expect(again(doc)).to_equal(shape(doc))
+        val back = parse_markdown_document(document_to_markdown(doc), "t")
+        expect(back.comments.len()).to_equal(2)
+
+    it "keeps tracked changes with author, time and id":
+        var doc = doc_of(BlockKind.Paragraph, [run("a ", ""), noted("new ", "", "", "r1"), noted("bold", "b", "1", "r1"), noted("old", "", "", "r2"), run(" z", "")])
+        doc.blocks.push(DocBlock(kind: BlockKind.BulletItem, spans: [noted("more", "", "", "r1")]))
+        doc.comments = [CommentDef(id: "1", author: "Ann", text: "why?")]
+        doc.revisions = [RevisionDef(id: "r1", author: "Bo | B", kind: "insert", timestamp_text: "2026-12-28T10:00:00Z"), RevisionDef(id: "r2", author: "", kind: "delete", timestamp_text: "")]
+        expect(again(doc)).to_equal(shape(doc))
+        expect(parse_markdown_document(document_to_markdown(doc), "t").revisions.len()).to_equal(2)
+
+    it "reads CriticMarkup written by other programs":
+        val doc = parse_markdown_document("a \{++b++} c \{--d--}\n\n\{++e++}", "t")
+        expect(doc.revisions.len()).to_equal(3)
+        expect(doc.revisions[1].kind).to_equal("delete")
+        expect(doc.blocks[0].spans[1].text).to_equal("b")
+        expect(again(doc)).to_equal(shape(doc))
+
+    it "keeps links and footnotes with styles and awkward addresses":
+        val link = TextSpan(text: "wiki [1]", style: InlineStyle.Italic, link_url: "https://e.org/A_(b)\\c", footnote_id: "", comment_id: "", revision_id: "", also: "c")
+        val mark = TextSpan(text: "", style: InlineStyle.Bold, link_url: "", footnote_id: "n1", comment_id: "", revision_id: "")
+        val note = TextSpan(text: "see ", style: InlineStyle.Normal, link_url: "", footnote_id: "n1", comment_id: "", revision_id: "")
+        val more = TextSpan(text: "this", style: InlineStyle.Underline, link_url: "", footnote_id: "n1", comment_id: "", revision_id: "")
+        var doc = doc_of(BlockKind.Paragraph, [run("wow!", ""), link, mark])
+        doc.blocks.push(DocBlock(kind: BlockKind.FootnoteDef, spans: [note, more]))
+        expect(again(doc)).to_equal(shape(doc))
+
+    it "keeps empty paragraphs, and code with blank lines, fences and styles":
+        var doc = doc_of(BlockKind.Heading1, [run("", "")])
+        doc.blocks.push(DocBlock(kind: BlockKind.Paragraph, spans: [run("", "")]))
+        doc.blocks.push(DocBlock(kind: BlockKind.CodeBlock, spans: [run("\n  a = 1\n\n```\n*b*\n", "")]))
+        doc.blocks.push(DocBlock(kind: BlockKind.BulletItem, spans: [run("", "")]))
+        doc.blocks.push(DocBlock(kind: BlockKind.CodeBlock, spans: [run("x *= ", ""), run("1", "b"), run("\ny", "")]))
+        expect(again(doc)).to_equal(shape(doc))
+
+    it "gives the editor back its own text and formatting":
+        val src = parse_markdown_document("# T\n\n```\none\ntwo\n```\n\n~~a~~ <u>b</u> \{++c++}\{>>r1 | now | Bo<<}\n\n| h |\n| --- |\n| x |", "t")
+        val w = word_from_document(src)
+        val saved = document_to_markdown(word_to_document("t", w.0, w.1))
+        expect(saved).to_equal(document_to_markdown(src))
+        val w2 = word_from_document(parse_markdown_document(saved, "t"))
+        expect(w2.0).to_equal(w.0)
+        expect(w2.1.kinds).to_equal(w.1.kinds)
+
+    it "goes to DOCX and back to the same Markdown":
+        val md = "# T ~~a~~ <u>b</u>\n\n<br>\n\n**x *y*** 2\\*3\\*4[>>Ann: n<<] \{++c++}\{>>1 | 2026-12-28T10:00:00Z | Bo<<}\n\n| h |\n| --- |\n| x |\n\n<br>\n\n- one\n\n- <br>\n\n```\na\n\nb\n```\n\n<br>"
+        val back = docx_bytes_to_document(document_to_docx_bytes(parse_markdown_document(md, "t")), "t")
+        # DOCX has one paragraph per line of code, as the editor does.
+        expect(document_to_markdown(back)).to_equal(md)
+
+    it "keeps empty paragraphs in ODT":
+        val doc = parse_markdown_document("a\n\n<br>\n\nb\n\n<br>", "t")
+        expect(document_to_markdown(odt_bytes_to_document(document_to_odt_bytes(doc), "t"))).to_equal(document_to_markdown(doc))

@@ -69,10 +69,12 @@ fn macro_new_document(title: text) -> RichDocument:
 
 fn _doc_push(doc: RichDocument, kind: BlockKind, content: text) -> RichDocument:
     var d = doc
-    val r = parse_inline_spans(content, d.comments.len() + 1)
+    val r = parse_inline_spans(content, d.comments.len() + d.revisions.len() + 1)
     d.blocks.push(DocBlock(kind: kind, spans: r.spans))
     for c in r.comments:
         d.comments.push(c)
+    for v in r.revisions:
+        d.revisions.push(v)
     d
 
 fn macro_add_heading(doc: RichDocument, level: i32, content: text) -> RichDocument:
@@ -111,7 +113,7 @@ fn writer_all_features() -> [text]:
     ["bold", "italic", "underline", "strike", "inline_code", "link", "footnote", "comment", "revision", "heading", "bullet_list", "ordered_list", "quote", "code_block"]
 
 fn writer_native_format() -> text:
-    """DOCX is the Writer format that carries every model feature."""
+    """The Writer default. Markdown carries every model feature too."""
     "docx"
 
 fn writer_export_formats() -> [text]:
@@ -119,10 +121,8 @@ fn writer_export_formats() -> [text]:
 
 fn writer_format_features(format: text) -> [text]:
     """Features the format's exporter represents; [] for txt and unknown."""
-    if format == "docx":
+    if format == "docx" or format == "md":
         return writer_all_features()
-    if format == "md":
-        return ["bold", "italic", "inline_code", "link", "footnote", "comment", "heading", "bullet_list", "ordered_list", "quote", "code_block"]
     if format == "html":
         return ["bold", "italic", "underline", "strike", "inline_code", "link", "footnote", "comment", "heading", "bullet_list", "ordered_list", "quote", "code_block"]
     if format == "odt" or format == "fodt":
@@ -178,11 +178,9 @@ fn writer_document_features(doc: RichDocument) -> [text]:
 fn writer_lost_combinations(format: text) -> [text]:
     """Span combinations `format` flattens although it carries each part
     alone. Only formats that support the parts list them — elsewhere the
-    part itself is already reported dropped. md/html write a link or a
-    footnote reference without its style, and the definition / code-block
-    body as plain text (md) or one plain run (html/docx footnotes)."""
-    if format == "md":
-        return ["styled_link", "styled_footnote", "styled_code_block"]
+    part itself is already reported dropped. html writes a link or a
+    footnote reference without its style, and html and docx write the
+    definition as one plain run. md keeps them all."""
     if format == "html":
         return ["styled_link", "styled_footnote"]
     if format == "docx":

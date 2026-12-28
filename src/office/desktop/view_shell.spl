@@ -9,7 +9,7 @@ use app.office.desktop.menus.{menu_names, menu_items, item_part}
 use app.office.desktop.flow.{flow_selection, flow_caret, flow_underline}
 use app.office.desktop.geometry.{MENU_H, TOOL_H, STAT_H, BODY_Y, field_shown, field_lines, field_offset, field_origin}
 use app.office.desktop.word_model.{word_style_at}
-use app.office.desktop.files.{app_formats, file_ext, mail_account}
+use app.office.desktop.files.{app_formats, save_type, mail_account}
 use app.office.sheets.cell_format.{formats_get}
 use nogc_sync_mut.ui.studio_text_buffer.{StudioTextBuffer}
 
@@ -399,7 +399,7 @@ fn draw_file_dialog(ui: Ui, s: OfficeNativeState):
     if saving:
         ui.label(x + 24, fy + 38, 28, "Type", pal.dim, 13)
         var tx = x + 76
-        val cur = file_ext(picked)
+        val cur = save_type(picked)
         for ext in app_formats(s.active_app):
             val on = ext == cur
             val tw = ui.text_w("." + ext, 13) + 22

@@ -40,6 +40,11 @@ pub fn file_ext(path: text) -> text:
     val parts = name.split(".")
     if parts.len() < 2: "" else: parts[parts.len() - 1].lower()
 
+pub fn save_type(path: text) -> text:
+    """The format a path asks for; `.markdown` is `.md`."""
+    val ext = file_ext(path)
+    if ext == "markdown": "md" else: ext
+
 pub fn base_name(path: text) -> text:
     val parts = path.split("/")
     parts[parts.len() - 1]
@@ -109,7 +114,7 @@ pub fn open_path(state: OfficeNativeState, path: text) -> (OfficeNativeState, te
             else:
                 doc = parse_markdown_document(file_read(path), name)
             if ext != "txt":
-                if doc.blocks.len() == 0 and file_read_bytes(path).len() > 0 and ext != "md":
+                if doc.blocks.len() == 0 and file_read_bytes(path).len() > 0 and not ["md", "markdown"].contains(ext):
                     return (state, "The document could not be read: " + name)
                 val w = word_from_document(doc)
                 s.word_text = w.0
@@ -324,7 +329,7 @@ fn save_problem(e: WriterSaveError) -> text:
 pub fn save_path(state: OfficeNativeState, path: text) -> (OfficeNativeState, text):
     """Write the active document. Callers show `save_losses` first."""
     var s = commit_cell(state)
-    val ext = file_ext(path)
+    val ext = save_type(path)
     if not app_formats(s.active_app).contains(ext):
         return (s, "Choose one of these types: ." + app_formats(s.active_app).join(", ."))
     if not is_dir(parent_dir(path)):

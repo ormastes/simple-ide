@@ -20,7 +20,7 @@ SIMPLE_GUI=1 simple run src/office/desktop/main.spl sheets budget.xlsx
 
 | App | Opens and saves | Not kept in the file |
 |---|---|---|
-| Word | docx, odt, md, txt; saves html | see the save prompt; it lists what a format drops |
+| Word | docx (default) and md keep everything; also odt, txt; saves html | see the save prompt; it lists what a format drops |
 | Sheets | xlsx, ods, csv, swbk | xlsx keeps charts, alignment and column widths; the save prompt lists what ods, csv and swbk drop |
 | Slides | pptx; still opens the older deck files | fonts, charts and animations from other programs, and pictures that are not PNG or JPEG; the app says so when it opens such a file |
 | Mail | mbox | |
@@ -70,3 +70,19 @@ slice with `byte_len()`, or Korean text loses its end.
 
 Tests: `test/02_integration/app/office/office_desktop_workflows_spec.spl` drives
 each app through clicks and keys and reads its files back.
+
+## Word's Markdown
+
+`.md` holds a whole Word document. Beside the usual marks it uses:
+
+| Feature | Written as |
+|---|---|
+| Strikethrough, underline | `~~text~~`, `<u>text</u>` |
+| Comment | `text[>>Author: note<<]`; `{==text==}[>>...<<]` when the range needs marking |
+| Tracked change | CriticMarkup: `{++added++}{>>id \| time \| author<<}`, `{--removed--}{>>...<<}` |
+| Empty paragraph | a line with only `<br>` |
+| Formatting inside code | a code block opened with `styled` |
+| A mark typed as text | `\*`, only where it would otherwise be read as formatting |
+
+Not modelled when opening someone else's Markdown: nested list levels, headings
+below level 3 (kept as text) and a code block's language name.

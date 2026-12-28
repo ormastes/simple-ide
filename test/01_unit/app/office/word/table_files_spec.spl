@@ -38,12 +38,12 @@ describe "Word tables and lists in files":
         expect(xml.ends_with("</office:document-content>")).to_equal(true)
         expect(xml).to_contain("<table:table-header-rows>")
 
-    it "read a Word bullet list and skip Word's empty paragraphs":
+    it "read a Word bullet list and keep Word's empty paragraphs":
         val num = "<w:numbering><w:abstractNum w:abstractNumId=\"4\"><w:lvl w:ilvl=\"0\"><w:numFmt w:val=\"bullet\"/></w:lvl></w:abstractNum><w:num w:numId=\"7\"><w:abstractNumId w:val=\"4\"/></w:num></w:numbering>"
         val body = "<w:document><w:body><w:p w:rsidR=\"00A\"/><w:p w:rsidR=\"00B\"><w:pPr><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"7\"/></w:numPr></w:pPr><w:r><w:t>item</w:t></w:r></w:p></w:body></w:document>"
         val doc = docx_bytes_to_document(zip_write_stored([zip_text_file("word/document.xml", body), zip_text_file("word/numbering.xml", num)]), "t")
-        expect(doc.blocks.len()).to_equal(1)
-        expect(doc.blocks[0].kind == BlockKind.BulletItem).to_equal(true)
+        expect(doc.blocks.len()).to_equal(2)
+        expect(doc.blocks[1].kind == BlockKind.BulletItem).to_equal(true)
 
     it "read ODT styles by meaning, not by name":
         val xml = "<office:automatic-styles><style:style style:name=\"T9\" style:family=\"text\"><style:text-properties fo:font-weight=\"bold\"/></style:style></office:automatic-styles><text:p>a<text:s text:c=\"2\"/><text:span text:style-name=\"T9\">b</text:span></text:p>"

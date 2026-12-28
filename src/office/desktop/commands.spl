@@ -9,7 +9,7 @@ use app.office.desktop.state.{OfficeNativeState, active_text, app_slot, caret_to
 use app.office.desktop.word_model.{toggled, word_set_style, word_set_link, word_set_kind, word_to_document}
 use app.office.desktop.sheet_ops.{sort_area, dedupe_area, is_total_row, Area, a1, ref_col, ref_row, area_of, area_text, used_area, shift_lines, clear_area, area_to_tsv, paste_tsv, copy_area, fill_area, format_area, align_area, cell_number}
 use app.office.desktop.files.{load_account, save_account, mail_account,
-    file_ext, base_name, parent_dir, app_formats, open_path, new_document, save_losses, save_path, save_settings, browse, parse_addrs, status_of, priority_of
+    file_ext, save_type, base_name, parent_dir, app_formats, open_path, new_document, save_losses, save_path, save_settings, browse, parse_addrs, status_of, priority_of
 }
 use app.office.desktop.geometry.{sheet_reveal, scroll_sheet_to}
 use app.office.sheets.spreadsheet.{Sheet}
@@ -138,7 +138,7 @@ fn write_now(state: OfficeNativeState, path: text, then: text) -> OfficeNativeSt
 # Save to `path`, asking first when the format would lose something.
 fn save_checked(state: OfficeNativeState, path: text, then: text) -> OfficeNativeState:
     var s = commit_cell(state)
-    val losses = save_losses(s, file_ext(path))
+    val losses = save_losses(s, save_type(path))
     if losses.len() == 0:
         return write_now(s, path, then)
     s.dlg = "lossy"
@@ -286,7 +286,7 @@ pub fn dialog_cmd(state: OfficeNativeState, arg: text) -> OfficeNativeState:
         val ext = arg.slice(5, arg.byte_len())
         val name = field_get(s, "path")
         val old = file_ext(name)
-        val stem = if old != "" and app_formats(s.active_app).contains(old): name.slice(0, name.byte_len() - old.byte_len() - 1) else: name
+        val stem = if old != "" and app_formats(s.active_app).contains(save_type(name)): name.slice(0, name.byte_len() - old.byte_len() - 1) else: name
         return caret_to_end(field_set(s, "path", stem + "." + ext))
     match kind:
         "open":
@@ -306,7 +306,7 @@ pub fn dialog_cmd(state: OfficeNativeState, arg: text) -> OfficeNativeState:
             if name == "":
                 s.dlg_note = "Type a name for the file."
                 return s
-            if not app_formats(s.active_app).contains(file_ext(name)):
+            if not app_formats(s.active_app).contains(save_type(name)):
                 name = name + "." + app_formats(s.active_app)[0]
             val path = full_path(s, name)
             if file_exists(path) and path != doc_path(s) and arg != "replace":

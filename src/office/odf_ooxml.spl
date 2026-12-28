@@ -369,16 +369,6 @@ fn _docx_para_spans(para_xml: text, rels: [_DocxRelEntry], start_id: i32) -> _Do
         return r
     _DocxSpansResult(spans: [_span("")], revisions: r.revisions, next_id: r.next_id)
 
-fn _docx_para_text(para_xml: text, rels: [_DocxRelEntry]) -> text:
-    """Concatenate every run's text within one paragraph. Revision ids are
-    discarded here (start_id 0, result unused past `.spans`) — this helper
-    only checks whether a paragraph has any text at all."""
-    var out = ""
-    val result = _docx_para_spans(para_xml, rels, 0)
-    for span in result.spans:
-        out = "{out}{span.text}"
-    out
-
 struct _MdImage:
     """Result of matching a paragraph's plain text against the whole-block
     `![alt](src)` image convention (mirrors html_render.spl's `_image_html`)."""
@@ -436,19 +426,22 @@ fn _docx_next_table(xml: text, from: i32) -> i32:
     if a >= 0: a else: _find_from(xml, "<w:tbl ", from)
 
 fn _docx_next_para(xml: text, from: i32) -> i32:
-    """The next paragraph with content; Word writes empty ones as
-    `<w:p w:rsidR=".."/>`, which has no closing tag to look for."""
-    var i = from
-    while true:
-        val p = _find_from(xml, "<w:p ", i)
-        val p2 = _find_from(xml, "<w:p>", i)
-        if p < 0 or (p2 >= 0 and p2 < p):
-            return p2
-        val e = _find_from(xml, ">", p)
-        if e < 0 or xml.slice(e - 1, e) != "/":
-            return p
-        i = e + 1
-    -1
+    """The next paragraph. Word writes empty ones as `<w:p w:rsidR=".."/>`,
+    which has no closing tag to look for: see `_docx_para_end`."""
+    var first = -1
+    for tag in ["<w:p>", "<w:p ", "<w:p/>"]:
+        val p = _find_from(xml, tag, from)
+        if p >= 0 and (first < 0 or p < first):
+            first = p
+    first
+
+fn _docx_para_end(xml: text, start: i32) -> (i32, i32):
+    """Where the paragraph's content ends, and the first byte after it."""
+    val tag_end = _find_from(xml, ">", start)
+    if tag_end > 0 and xml.slice(tag_end - 1, tag_end) == "/":
+        return (tag_end, tag_end + 1)
+    val e = _find_from(xml, "</w:p>", start)
+    (e, e + 6)
 
 struct _DocxTable:
     blocks: [DocBlock]
@@ -471,10 +464,10 @@ fn _docx_table_blocks(table_xml: text, rels: [_DocxRelEntry], start_id: i32) -> 
                 val p = _docx_next_para(tc, i)
                 if p < 0:
                     break
-                val e = _find_from(tc, "</w:p>", p)
-                if e < 0:
+                val end = _docx_para_end(tc, p)
+                if end.0 < 0:
                     break
-                val got = _docx_para_spans(tc.slice(p, e), rels, next_id)
+                val got = _docx_para_spans(tc.slice(p, end.0), rels, next_id)
                 if spans.len() > 0 and got.spans.len() > 0:
                     spans.push(_span(" "))
                 for sp in got.spans:
@@ -482,7 +475,7 @@ fn _docx_table_blocks(table_xml: text, rels: [_DocxRelEntry], start_id: i32) -> 
                 for rd in got.revisions:
                     revisions.push(rd)
                 next_id = got.next_id
-                i = e + 6
+                i = end.1
             cells.push(spans)
         if cells.len() > 0:
             blocks.push(row_block(cells))
@@ -511,6 +504,7 @@ fn _docx_document_xml_to_document_with_rels(document_xml: text, rels: [_DocxRelE
     var next_rev_id = 1
     var i = 0
     var tbl = _docx_next_table(document_xml, 0)
+    var after_table = -1
     while i < document_xml.byte_len():
         val start = _docx_next_para(document_xml, i)
         if tbl >= 0 and (start < 0 or tbl < start):
@@ -523,27 +517,30 @@ fn _docx_document_xml_to_document_with_rels(document_xml: text, rels: [_DocxRelE
                     doc.revisions.push(rd)
                 next_rev_id = got.next_id
                 i = tbl_end + 8
+                after_table = i
                 tbl = _docx_next_table(document_xml, i)
                 continue
             tbl = -1
         if start < 0:
             break
-        val end_pos = _find_from(document_xml, "</w:p>", start)
-        if end_pos < 0:
+        val para_end = _docx_para_end(document_xml, start)
+        if para_end.0 < 0:
             break
-        val para = document_xml.slice(start, end_pos)
+        val para = document_xml.slice(start, para_end.0)
+        # The empty paragraph that must follow a table is not the writer's.
+        if start == after_table and para.ends_with("/"):
+            i = para_end.1
+            continue
         val img_block = _docx_drawing_image(para, rels, zip_bytes)
         if img_block.is_some():
             doc.blocks.push(img_block)
         else:
-            val content = _docx_para_text(para, rels)
-            if content.trim() != "":
-                val pr = _docx_para_spans(para, rels, next_rev_id)
-                doc.blocks.push(DocBlock(kind: _docx_para_kind(para), spans: pr.spans))
-                for rd in pr.revisions:
-                    doc.revisions.push(rd)
-                next_rev_id = pr.next_id
-        i = end_pos + 6
+            val pr = _docx_para_spans(para, rels, next_rev_id)
+            doc.blocks.push(DocBlock(kind: _docx_para_kind(para), spans: pr.spans))
+            for rd in pr.revisions:
+                doc.revisions.push(rd)
+            next_rev_id = pr.next_id
+        i = para_end.1
     doc
 
 fn docx_document_xml_to_document(document_xml: text, title: text) -> RichDocument:
@@ -1687,6 +1684,14 @@ fn _docx_styled_run(styles: text, content: text) -> text:
     val props = (if styles.contains("c"): "<w:rStyle w:val=\"InlineCode\"/>" else: "") + (if styles.contains("b"): "<w:b/>" else: "") + (if styles.contains("i"): "<w:i/>" else: "") + (if styles.contains("s"): "<w:strike/>" else: "") + (if styles.contains("u"): "<w:u w:val=\"single\"/>" else: "")
     if props == "": "<w:r>{content}</w:r>" else: "<w:r><w:rPr>{props}</w:rPr>{content}</w:r>"
 
+fn _docx_date(when: text) -> text:
+    """Word refuses a file whose w:date is not a date and time; anything else
+    becomes the fixed one that comments carry, so exports stay repeatable."""
+    val day = when.byte_len() >= 10 and when.byte_at(4) == 45 and when.byte_at(7) == 45
+    if day and when.byte_len() == 10: when + "T00:00:00Z"
+    elif day and when.byte_len() >= 19 and when.byte_at(10) == 84: _xml_attr_escape(when)
+    else: "2026-01-01T00:00:00Z"
+
 fn _docx_run(span: TextSpan, rels: _DocxRels, revisions: [RevisionDef]) -> _DocxBuildResult:
     """One <w:r> (or <w:hyperlink><w:r>...</w:r></w:hyperlink> when the span
     carries a link_url), styled runs unaffected by hyperlink-wrapping. A span
@@ -1708,8 +1713,7 @@ fn _docx_run(span: TextSpan, rels: _DocxRels, revisions: [RevisionDef]) -> _Docx
     a delete-kind revision wraps it in <w:del w:id=".." w:author=".."
     w:date="..">, and ALSO swaps the run's content tag from <w:t> to
     <w:delText> (OOXML requires delText inside w:del — Word rejects a plain
-    <w:t> there). w:date is the same fixed constant `_comments_xml` uses
-    ("2026-01-01T00:00:00Z"), keeping export deterministic. Ceiling: a span
+    <w:t> there). w:date is the change's own time, see `_docx_date`. Ceiling: a span
     whose revision_id doesn't resolve to a RevisionDef (dangling id) is
     written as an ordinary, unwrapped run — same defensive-empty-value
     contract as `revision_def_for`."""
@@ -1746,9 +1750,9 @@ fn _docx_run(span: TextSpan, rels: _DocxRels, revisions: [RevisionDef]) -> _Docx
         val rev_id_attr = _xml_attr_escape(rd.id)
         val author_attr = _xml_attr_escape(rd.author)
         if rd.kind == "delete":
-            xml = "<w:del w:id=\"{rev_id_attr}\" w:author=\"{author_attr}\" w:date=\"2026-01-01T00:00:00Z\">{xml}</w:del>"
+            xml = "<w:del w:id=\"{rev_id_attr}\" w:author=\"{author_attr}\" w:date=\"{_docx_date(rd.timestamp_text)}\">{xml}</w:del>"
         else:
-            xml = "<w:ins w:id=\"{rev_id_attr}\" w:author=\"{author_attr}\" w:date=\"2026-01-01T00:00:00Z\">{xml}</w:ins>"
+            xml = "<w:ins w:id=\"{rev_id_attr}\" w:author=\"{author_attr}\" w:date=\"{_docx_date(rd.timestamp_text)}\">{xml}</w:ins>"
     _DocxBuildResult(xml: xml, rels: out_rels)
 
 fn _docx_drawing_xml(rid: text, alt: text, src: text) -> text:

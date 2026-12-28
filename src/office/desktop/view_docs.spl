@@ -3,6 +3,7 @@
 # Word, Sheets and Slides views. Geometry comes from `geometry.spl`, so what
 # is painted here is what the mouse code hit-tests.
 
+use std.common.math.math.{math_sin, math_cos}
 use std.common.rich_text.attributed_text.{span_styles}
 use std.common.format.{format_fixed}
 use app.office.desktop.ui.{Ui, argb, with_alpha, hex_color, ui_create, office_pal}
@@ -501,12 +502,12 @@ fn draw_pie(ui: Ui, labels: [text], values: [f64], total: f64, x: i64, y: i64, w
             val rf = r.to_f64()
             ui.eng.draw_triangle_filled(
                 ui.i(cx), ui.i(cy),
-                ui.i(cx) + (a0.cos() * rf * ui.k.to_f64() / 1000.0).to_i32(), ui.i(cy) + (a0.sin() * rf * ui.k.to_f64() / 1000.0).to_i32(),
-                ui.i(cx) + (a1r.cos() * rf * ui.k.to_f64() / 1000.0).to_i32(), ui.i(cy) + (a1r.sin() * rf * ui.k.to_f64() / 1000.0).to_i32(), c
+                ui.i(cx) + (math_cos(a0) * rf * ui.k.to_f64() / 1000.0).to_i32(), ui.i(cy) + (math_sin(a0) * rf * ui.k.to_f64() / 1000.0).to_i32(),
+                ui.i(cx) + (math_cos(a1r) * rf * ui.k.to_f64() / 1000.0).to_i32(), ui.i(cy) + (math_sin(a1r) * rf * ui.k.to_f64() / 1000.0).to_i32(), c
             )
             j = j + 1
         val edge = turn * 6.283185307
-        ui.line(cx, cy, cx + (edge.cos() * r.to_f64()).to_i64(), cy + (edge.sin() * r.to_f64()).to_i64(), ui.pal.card, 2)
+        ui.line(cx, cy, cx + (math_cos(edge) * r.to_f64()).to_i64(), cy + (math_sin(edge) * r.to_f64()).to_i64(), ui.pal.card, 2)
         turn = turn + part
         if ly < y + h - 20:
             ui.rect(x + 266, ly + 4, 10, 10, c)
