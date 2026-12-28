@@ -80,9 +80,14 @@ final class OfficeUITests: XCTestCase {
         XCTAssertTrue(save.waitForExistence(timeout: 20), "the save dialog did not open")
         save.tap()
         // Exports outlive the app: an earlier run may have left the same file.
+        // The confirmation fades, so watch for it and the dialog together.
         let replace = app.alerts.buttons.matching(NSPredicate(format: "label IN %@", ["Replace", "대치"])).firstMatch
-        if replace.waitForExistence(timeout: 5) { replace.tap() }
-        see("Exported")
+        let done = app.webViews.staticTexts["Exported"].firstMatch
+        for _ in 0..<40 where !done.exists {
+            if replace.exists { replace.tap() }
+            usleep(250_000)
+        }
+        XCTAssertTrue(done.exists, "the export was not confirmed")
     }
 
     func testDocumentSurvivesTermination() {

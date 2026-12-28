@@ -168,14 +168,14 @@
 			path = UITests;
 			sourceTree = "<group>";
 		};
-		"TEMP_3916B8C5-95BD-4202-8681-AE2F663B99DB" /* x86_64 */ = {
+		"TEMP_1852D0E9-241D-4E86-AEC6-BB68B6A3DE54" /* x86_64 */ = {
 			isa = PBXGroup;
 			children = (
 			);
 			path = x86_64;
 			sourceTree = "<group>";
 		};
-		"TEMP_3CE5C5A8-FEB2-4340-9C08-8C4BEE15EED0" /* arm64 */ = {
+		"TEMP_FD52CAA1-D463-4AD4-8F34-4DDD4B934111" /* arm64 */ = {
 			isa = PBXGroup;
 			children = (
 			);
