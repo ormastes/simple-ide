@@ -118,7 +118,8 @@ pub fn render_slide_html(slide: Slide) -> text:
         val tag = _slide_element_style_tag(slide.layout, index)
         val content = _slide_element_text(el)
         val style = resolve_style(tag, [])
-        val css = style_to_css_text(style)
+        # A quoted font name would end the style="..." attribute.
+        val css = style_to_css_text(style).replace("\"", "'")
         val box_css = _slide_element_box_css(el)
         out = "{out}<div class=\"{tag}\" style=\"{box_css} {css}\">{content}</div>"
         index = index + 1

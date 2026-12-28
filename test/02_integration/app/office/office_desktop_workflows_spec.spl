@@ -327,6 +327,9 @@ describe "Web preview":
         w = run_command(w, "select-all").0
         w = office_native_type(w, "줄\n".repeat(80))
         w = render(run_command(w, "preview").0)
+        val written = w.word_text
+        w = office_native_type(w, "x")
+        expect(w.word_text).to_equal(written)
         w = press_key(w, 34, 0)
         expect(w.preview_scroll > 0).to_equal(true)
 

@@ -44,3 +44,10 @@ exit 139 to exit 0.
 Still open: on ormastes/simple@21780d79257 the reproducer stops earlier, because
 `src/lib/nogc_sync_mut/ui/gui_renderer.spl` does not compile (E1003). Evidence:
 `doc/08_tracking/evidence/bugclose_s2_2026-12-23.md`.
+
+## Update 2026-12-28
+
+`office_native_sheets_render_spec.spl` passes 2 of 2 in a CI-style checkout
+against an unpatched `ormastes/simple` library at `48e665c380` (Rust seed, JIT).
+The host was rewritten on `src/office/desktop/`. The record stays open until the
+reproducer is run on a self-hosted binary.

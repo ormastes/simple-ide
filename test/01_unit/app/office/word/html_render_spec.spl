@@ -51,6 +51,15 @@ describe "word HTML render: block styling from the shared theme":
         expect(html).to_contain("font-style: italic;")
         expect(html).to_contain("border-left: 4px solid #cccccc;")
 
+    it "keeps quoted font names inside the style attribute":
+        # Two attributes, class and style: a raw quote inside would add more.
+        val html = render_block_html(_block(BlockKind.CodeBlock, "x"))
+        expect(html).to_contain("font-family")
+        expect(html.split("\"").len()).to_equal(5)
+
+    it "renders a bullet as a list item":
+        expect(render_block_html(_block(BlockKind.BulletItem, "One"))).to_contain("<li>One</li></ul>")
+
 describe "word HTML render: whole document":
     """A document renders as a styled <article> wrapping each block."""
 
