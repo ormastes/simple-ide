@@ -23,7 +23,8 @@ fn _line(item: DiagramDraw) -> text:
         case DiagramDraw.Line(from, to, kind): "line {from.x},{from.y} {to.x},{to.y} {kind}"
         case DiagramDraw.Arrow(tip, left, right, kind): "arrow {tip.x},{tip.y} {left.x},{left.y} {right.x},{right.y} {kind}"
         case DiagramDraw.Node(area, selected): "node {area.x},{area.y} {area.w}x{area.h} {selected}"
-        case DiagramDraw.Label(at, content): "label {at.x},{at.y} {content}"
+        case DiagramDraw.NodeLabel(at, content): "label {at.x},{at.y} {content}"
+        case DiagramDraw.EdgeLabel(at, content): "edge label {at.x},{at.y} {content}"
 
 fn _lines(session: SdnGraphSession) -> [text]:
     var out: [text] = []
@@ -43,6 +44,13 @@ describe "diagram draw list":
             "line 160,64 240,64 normal", "arrow 240,64 230,69 230,59 normal",
             "node 40,40 120x48 false", "label 96,56 A",
             "node 240,40 120x48 false", "label 296,56 B"])
+
+    it "draws an edge to the same node as a loop with its label beside it":
+        # Right side x = 160, middle y = 64; the loop is 24 wide and 20 high.
+        expect(_lines(_opened("graph: g\na: A\na -> a: r\n"))).to_equal([
+            "line 160,54 184,54 normal", "line 184,54 184,74 normal", "line 184,74 160,74 normal",
+            "arrow 160,74 170,69 170,79 normal", "edge label 188,56 r",
+            "node 40,40 120x48 false", "label 96,56 A"])
 
     it "marks the selected node":
         val session = sdn_session_select(_opened("graph: g\na: A\n"), ["a"], []).unwrap()

@@ -29,7 +29,9 @@ use std.editor.backend.gui_sdl_bridge.{gui_sdl_init, gui_sdl_shutdown, gui_sdl_p
 use std.editor.view.dock_zone.{dock_pixel_drop_target, dock_pixel_tab_at, dock_pixel_zone_size, dock_pixel_layout_rect}
 use app.editor.editor_controller.{EditorController}
 use app.editor.profile_plan.{profile_apply, profile_sync_context, shell_view_ids}
-use app.editor.commands.{editor_dispatch_session}
+use app.editor.commands.{editor_dispatch_session, editor_save_active}
+use app.editor.editor_ctrl_core.{ctrl_sync_diagrams, ctrl_dispatch_diagram_key}
+use std.editor.services.sdn_graph_edit.{sdn_session_export_svg}
 use app.editor.desktop_commands.{editor_clipboard_copy, editor_clipboard_paste}
 use nogc_sync_mut.ui.gui_renderer.{gui_ime_preedit_cp_range}
 use nogc_sync_mut.ui.studio_text_buffer.{StudioTextBuffer, stb_clamp, stb_cp_len, stb_normalize_newlines}
@@ -121,6 +123,7 @@ fn gui_shell_run_profile(session: EditSession, profile: text):
         state.ctrl._poll_inlay_hint_refresh_after(100)
         state.ctrl._poll_debug_dap_client()
         state.ctrl._poll_build()
+        ctrl_sync_diagrams(state.ctrl)
         profile_sync_context(state.ctrl, profile)
         val frame = gui_shell_render_frame(state)
         gui_shell_present_frame(frame)
@@ -152,6 +155,7 @@ fn gui_shell_run_sdl_profile(session: EditSession, profile: text):
         state.ctrl._poll_inlay_hint_refresh_after(100)
         state.ctrl._poll_debug_dap_client()
         state.ctrl._poll_build()
+        ctrl_sync_diagrams(state.ctrl)
         profile_sync_context(state.ctrl, profile)
         val frame = gui_shell_render_frame(state, true)
         gui_shell_present_frame_sdl(window, frame)
@@ -514,8 +518,32 @@ fn _gui_shell_editor_mouse_move(state: GuiShellState, data: text) -> GuiShellSta
     s.ctrl = ctrl
     s
 
+# Text editing events have no meaning on a diagram. Returns false for events that
+# keep their ordinary handling (tabs, file tree, resize, save, palette).
+fn _gui_shell_diagram_event(state: GuiShellState, event_kind: text, event_data: text) -> bool:
+    if state.ctrl.diagrams.active(state.ctrl.session).is_none():
+        return false
+    if ["text", "ime-preedit", "ime-commit", "editor-mouse-down", "editor-mouse-move"].contains(event_kind):
+        if event_kind == "text" and state.ctrl.session.mode == editor_mode_command():
+            return false
+        if event_kind == "text":
+            state.ctrl.handle_key(event_data, [])
+        return true
+    if event_kind != "key":
+        return false
+    val name = event_data.replace("Cmd+", "Ctrl+").replace("Shift+Ctrl+", "Ctrl+Shift+")
+    if name == "Ctrl+Z" or name == "Ctrl+z":
+        ctrl_dispatch_diagram_key(state.ctrl, "u")
+        return true
+    if name == "Ctrl+Shift+Z" or name == "Ctrl+Y" or name == "Ctrl+y":
+        ctrl_dispatch_diagram_key(state.ctrl, "\x12")
+        return true
+    ["Backspace", "Delete", "Ctrl+A", "Ctrl+X", "Ctrl+V"].contains(name)
+
 fn gui_shell_handle_event(state: GuiShellState, event_kind: text, event_data: text) -> GuiShellState:
     var state = state
+    if _gui_shell_diagram_event(state, event_kind, event_data):
+        return state
     if event_kind == "key":
         state = _gui_handle_key_state(state, event_data)
     elif event_kind == "text":
@@ -1170,14 +1198,14 @@ fn _gui_handle_key(mut state: GuiShellState, key: text):
         state.ctrl.status_msg = action_debug.status_msg
         return
     if gui_key == "Ctrl+S":
-        state.ctrl.session.save_active()
+        val save_gs = editor_save_active(state.ctrl.session)
         val doc_gs = state.ctrl.session.active_document()
         if doc_gs != nil and doc_gs.language_id == "markdown":
             val buf_gs = state.ctrl.session.active_buffer()
             if buf_gs != nil:
                 val gs_content = md_buffer_content(buf_gs)
                 doc_gs.cached_md_stats = md_compute_stats(gs_content)
-        state.ctrl.status_msg = "saved"
+        state.ctrl.status_msg = save_gs.message
         return
     if gui_key == "Ctrl+O":
         state.ctrl.status_msg = "open dialog"
@@ -1290,6 +1318,7 @@ fn _gui_activate_active_language(state: GuiShellState):
     state.ctrl.extension_host.activate_language(doc.language_id)
     state.ctrl.extension_host.emit_event("onDidOpenTextDocument", doc.path())
     state.ctrl.extension_host.emit_event("onLanguage:" + doc.language_id, doc.path())
+    ctrl_sync_diagrams(state.ctrl)
 
 # --- Drag/docking for dock panels ---
 
@@ -1369,6 +1398,8 @@ fn gui_shell_render_frame(state: GuiShellState, spatial_dock: bool = false) -> G
     var editor_html = ""
     if state.ctrl.settings_view.is_some():
         editor_html = gui_render_settings_html(state.ctrl.settings_view, state.ctrl.config)
+    elif val view = state.ctrl.diagrams.active(state.ctrl.session):
+        editor_html = "<div class=\"diagram-viewport\" data-selected=\"" + _gui_shell_escape_html(view.session.selected_nodes.join(" ")) + "\">" + sdn_session_export_svg(view.session) + "</div>"
     elif buffer != nil:
         val doc = state.ctrl.session.active_document()
         var lang = "text"

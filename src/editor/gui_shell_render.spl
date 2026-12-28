@@ -27,6 +27,7 @@ use std.editor.view.preview_pane.{preview_pane_render_for_editor}
 use std.editor.view.outline_panel.{outline_panel_render}
 use app.editor.gui_shell.{GuiShellState, DragState, MouseCoords, gui_shell_dock_sections, gui_shell_dock_zone_style}
 use app.editor.ide_gui_frame.{IdeGuiFrame, ide_render_gui_frame}
+use std.editor.services.sdn_graph_edit.{sdn_session_export_svg}
 use app.editor.ide_a2ui_shell_render.{ide_a2ui_resolve_view_id, ide_a2ui_render_panel_html}
 
 
@@ -58,6 +59,8 @@ fn gui_shell_render_frame(state: GuiShellState, spatial_dock: bool = false) -> G
     var editor_html = ""
     if state.ctrl.settings_view.is_some():
         editor_html = gui_render_settings_html(state.ctrl.settings_view, state.ctrl.config)
+    elif val view = state.ctrl.diagrams.active(state.ctrl.session):
+        editor_html = "<div class=\"diagram-viewport\" data-selected=\"" + _gui_shell_escape_html(view.session.selected_nodes.join(" ")) + "\">" + sdn_session_export_svg(view.session) + "</div>"
     elif buffer != nil:
         val doc = state.ctrl.session.active_document()
         var lang = "text"

@@ -16,6 +16,8 @@ use std.editor.extensions.builtin.md_commands.{md_buffer_content, md_commands_pa
 use app.editor.commands.*
 use app.editor.editor_path_text_helpers.*
 use app.editor.md_dispatch.*
+use app.editor.diagram_viewport.{DiagramAction}
+use std.editor.services.sdn_graph.{SdnGraphPoint}
 
 fn ctrl_handle_key(ctrl: mut EditorController, key: text, rects: [SplitRect]) -> EditorAction:
     if key == "":
@@ -36,6 +38,37 @@ fn ctrl_handle_key(ctrl: mut EditorController, key: text, rects: [SplitRect]) ->
     if ctrl.session.mode == editor_mode_insert():
         return ctrl_dispatch_insert_key(ctrl, key)
 
+    EditorAction(redraw: true, quit: false, status_msg: ctrl.status_msg)
+
+# Open or close the viewports of diagram documents. Returns the message it put
+# in the status line, if any.
+fn ctrl_sync_diagrams(ctrl: mut EditorController) -> text?:
+    val message = ctrl.diagrams.sync(ctrl.extension_host, ctrl.session)
+    if val shown = message:
+        ctrl.status_msg = shown
+    # Insert mode belongs to the text editor.
+    if ctrl.session.mode == editor_mode_insert() and ctrl.diagrams.active(ctrl.session).is_some():
+        ctrl.session.mode = editor_mode_normal()
+    message
+
+# Keys of a diagram document. No key reaches the text behind it.
+fn ctrl_dispatch_diagram_key(ctrl: mut EditorController, key: text) -> EditorAction:
+    val action: DiagramAction? = match key:
+        "n": Some(DiagramAction.SelectNext)
+        "p": Some(DiagramAction.SelectPrevious)
+        "h": Some(DiagramAction.MoveBy(distance: SdnGraphPoint(x: -8, y: 0)))
+        "l": Some(DiagramAction.MoveBy(distance: SdnGraphPoint(x: 8, y: 0)))
+        "k": Some(DiagramAction.MoveBy(distance: SdnGraphPoint(x: 0, y: -8)))
+        "j": Some(DiagramAction.MoveBy(distance: SdnGraphPoint(x: 0, y: 8)))
+        "u": Some(DiagramAction.Undo)
+        "\x12": Some(DiagramAction.Redo)
+        _: None
+    if val known = action:
+        ctrl.status_msg = ctrl.diagrams.act(ctrl.extension_host, ctrl.session, known)
+    elif key == "t":
+        ctrl.status_msg = ctrl.diagrams.toggle_text(ctrl.extension_host, ctrl.session)
+    else:
+        ctrl.status_msg = "diagram: n/p select, h/j/k/l move, u undo, Ctrl+R redo, t edit as text, :diagram back, :w save"
     EditorAction(redraw: true, quit: false, status_msg: ctrl.status_msg)
 
 fn ctrl_toggle_file_tree(ctrl: mut EditorController):
@@ -405,6 +438,11 @@ fn ctrl_dispatch_command_key(ctrl: mut EditorController, key: text) -> EditorAct
             ctrl.session.mode = editor_mode_normal()
             ctrl.commandline = ""
             return ctrl_wiki_vault_search(ctrl, parsed.payload)
+        if parsed.name == "diagram":
+            ctrl.session.mode = editor_mode_normal()
+            ctrl.commandline = ""
+            ctrl.status_msg = ctrl.diagrams.toggle_text(ctrl.extension_host, ctrl.session)
+            return EditorAction(redraw: true, quit: false, status_msg: ctrl.status_msg)
         val dispatch_result = editor_dispatch_session(ctrl.session, parsed)
         ctrl.status_msg = dispatch_result.message
         if dispatch_result.quit:
@@ -520,6 +558,9 @@ fn ctrl_dispatch_normal_key(ctrl: mut EditorController, key: text, rects: [Split
 
     if ctrl.focus_panel == "file_tree":
         return ctrl_dispatch_file_tree_key(ctrl, key)
+
+    if ctrl.diagrams.active(ctrl.session).is_some() and key != ":" and key != "q":
+        return ctrl_dispatch_diagram_key(ctrl, key)
 
     var buffer = ctrl.session.active_buffer()
     if buffer == nil:
@@ -1144,6 +1185,7 @@ fn ctrl_activate_active_language(ctrl: mut EditorController):
     ctrl.extension_host.activate_language(doc.language_id)
     ctrl.extension_host.emit_event("onDidOpenTextDocument", doc.path())
     ctrl.extension_host.emit_event("onLanguage:" + doc.language_id, doc.path())
+    ctrl_sync_diagrams(ctrl)
     val buffer = ctrl.session.active_buffer()
     if buffer == nil:
         return

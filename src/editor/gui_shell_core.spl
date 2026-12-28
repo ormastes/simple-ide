@@ -18,6 +18,7 @@ use app.editor.editor_markdown_helpers.*
 use app.editor.editor_path_text_helpers.*
 use app.editor.editor_ctrl_debug.*
 use app.editor.editor_ctrl_lsp.*
+use app.editor.commands.{editor_save_active}
 use app.editor.desktop_commands.{editor_clipboard_copy, editor_clipboard_paste}
 use nogc_sync_mut.ui.gui_renderer.{gui_ime_preedit_cp_range}
 use nogc_sync_mut.ui.studio_text_buffer.{StudioTextBuffer, stb_clamp, stb_cp_len, stb_normalize_newlines}
@@ -1236,14 +1237,14 @@ fn _gui_handle_key(state: GuiShellState, key: text):
         state.ctrl.status_msg = action_debug.status_msg
         return
     if gui_key == "Ctrl+S":
-        state.ctrl.session.save_active()
+        val save_gs = editor_save_active(state.ctrl.session)
         val doc_gs = state.ctrl.session.active_document()
         if doc_gs != nil and doc_gs.language_id == "markdown":
             val buf_gs = state.ctrl.session.active_buffer()
             if buf_gs != nil:
                 val gs_content = md_buffer_content(buf_gs)
                 doc_gs.cached_md_stats = md_compute_stats(gs_content)
-        state.ctrl.status_msg = "saved"
+        state.ctrl.status_msg = save_gs.message
         return
     if gui_key == "Ctrl+O":
         state.ctrl.status_msg = "open dialog"

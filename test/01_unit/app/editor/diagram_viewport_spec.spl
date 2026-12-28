@@ -1,0 +1,249 @@
+# Diagram documents of an edit session and the viewports they hold.
+#
+# Positions are worked out by hand (first node at 40,40) and read back by
+# parsing the buffer or the saved file, not from the edit session.
+
+use std.spec
+use std.io_runtime.{file_read, file_write, file_delete}
+use std.editor.core.session.{EditSession}
+use std.editor.extensions.host.*
+use std.editor.services.sdn_graph.{SdnGraphPoint, sdn_graph_parse}
+use app.editor.diagram_viewport.{DiagramViewports, DiagramAction}
+use app.editor.editor_controller.{EditorController}
+use app.editor.editor_ctrl_core.{ctrl_activate_active_language}
+use app.editor.commands.{editor_dispatch_session, editor_cmd}
+use app.editor.tui_shell.{tui_diagram_lines}
+use app.editor.gui_shell.{gui_shell_new, gui_shell_render_frame, gui_shell_handle_event}
+
+val SOURCE = "graph: g\na: A\nb: B\na -> b\n"
+
+fn _file(name: text, content: text) -> text:
+    val path = "diagram_viewport_spec_{name}"
+    file_write(path, content)
+    path
+
+fn _session(paths: [text]) -> EditSession:
+    var session = EditSession.new()
+    for path in paths:
+        session.open_file(path)
+    session
+
+fn _place(source: text, id: text) -> text:
+    for node in sdn_graph_parse(source).nodes:
+        if node.id == id:
+            if val at = node.position:
+                return "{at.x},{at.y}"
+            return "auto"
+    "absent"
+
+fn _surfaces(host: ExtensionHost) -> i64:
+    host.viewports.surface_count("draw-sdd").value
+
+fn _controller(paths: [text]) -> EditorController:
+    var ctrl = EditorController.new(_session(paths))
+    ctrl_activate_active_language(ctrl)
+    ctrl
+
+fn _keys(ctrl: EditorController, keys: [text]):
+    for key in keys:
+        ctrl.handle_key(key, [])
+
+describe "diagram viewports of a session":
+
+    it "leaves text documents alone, without viewport work or a message":
+        val host = extension_host_with_builtins()
+        val diagrams = DiagramViewports.new()
+        val path = _file("plain.sdn", "package:\n  name: demo\n")
+        expect(diagrams.sync(host, _session([path])).is_none()).to_equal(true)
+        expect(host.viewport_activity().provider_lookups.value).to_equal(0)
+        file_delete(path)
+
+    it "keeps one lease per open diagram and returns it when the tab closes":
+        val host = extension_host_with_builtins()
+        val diagrams = DiagramViewports.new()
+        val one = _file("one.sdn", SOURCE)
+        val two = _file("two.sdn", SOURCE)
+        var session = _session([one])
+        diagrams.sync(host, session)
+        session.open_file(two)
+        diagrams.sync(host, session)
+        expect(_surfaces(host)).to_equal(2)
+        expect(session.documents[0].custom_editor_id).to_equal("draw.sdd.viewport")
+        session.close_tab()
+        diagrams.sync(host, session)
+        expect(_surfaces(host)).to_equal(1)
+        expect(diagrams.active(session).unwrap().path).to_equal(one)
+        file_delete(one)
+        file_delete(two)
+
+    it "falls back to text with a message, and no lease, when the diagram cannot be opened":
+        val host = extension_host_with_builtins()
+        val diagrams = DiagramViewports.new()
+        val path = _file("twice.sdn", "graph: g\na: A\na: B\n")
+        val session = _session([path])
+        expect(diagrams.sync(host, session).unwrap_or("")).to_equal("opened as text: node 'a' is declared twice")
+        expect(diagrams.active(session).is_none()).to_equal(true)
+        expect(_surfaces(host)).to_equal(0)
+        expect(session.documents[0].custom_editor_id).to_equal("")
+        expect(diagrams.sync(host, session).is_none()).to_equal(true)
+        file_delete(path)
+
+    it "falls back to text with a message when no provider is installed":
+        val host = ExtensionHost.new()
+        val diagrams = DiagramViewports.new()
+        val path = _file("none.sdn", SOURCE)
+        val session = _session([path])
+        expect(diagrams.sync(host, session).unwrap_or("")).to_equal("opened as text: no viewport accepts document kind 'sdd.graph'")
+        expect(diagrams.active(session).is_none()).to_equal(true)
+        file_delete(path)
+
+    it "keeps unsaved work as text when the extension closes":
+        val host = extension_host_with_builtins()
+        val diagrams = DiagramViewports.new()
+        val path = _file("gone.sdn", SOURCE)
+        val session = _session([path])
+        diagrams.sync(host, session)
+        diagrams.act(host, session, DiagramAction.SelectNext)
+        diagrams.act(host, session, DiagramAction.MoveBy(distance: SdnGraphPoint(x: 8, y: 16)))
+        host.deactivate("draw-sdd")
+        expect(diagrams.sync(host, session).unwrap_or("")).to_equal("diagram closed (viewport closed); editing as text")
+        expect(diagrams.active(session).is_none()).to_equal(true)
+        expect(session.documents[0].custom_editor_id).to_equal("")
+        expect(_place(session.active_buffer().full_text(), "a")).to_equal("48,56")
+        expect(session.active_buffer().dirty).to_equal(true)
+        file_delete(path)
+
+    it "moves, undoes and redoes through the buffer, and is clean again after undo":
+        val host = extension_host_with_builtins()
+        val diagrams = DiagramViewports.new()
+        val path = _file("edit.sdn", SOURCE)
+        val session = _session([path])
+        diagrams.sync(host, session)
+        expect(diagrams.act(host, session, DiagramAction.MoveBy(distance: SdnGraphPoint(x: 8, y: 0)))).to_equal("nothing is selected")
+        expect(diagrams.act(host, session, DiagramAction.SelectNext)).to_equal("selected a")
+        diagrams.act(host, session, DiagramAction.MoveBy(distance: SdnGraphPoint(x: 8, y: 0)))
+        expect(_place(session.active_buffer().full_text(), "a")).to_equal("48,40")
+        expect(diagrams.act(host, session, DiagramAction.Undo)).to_equal("undone")
+        expect(session.active_buffer().full_text()).to_equal(SOURCE)
+        expect(session.active_buffer().dirty).to_equal(false)
+        expect(diagrams.act(host, session, DiagramAction.Undo)).to_equal("nothing to undo")
+        expect(diagrams.act(host, session, DiagramAction.Redo)).to_equal("redone")
+        expect(_place(session.active_buffer().full_text(), "a")).to_equal("48,40")
+        file_delete(path)
+
+    it "refuses edits that a save could not write back":
+        val host = extension_host_with_builtins()
+        val diagrams = DiagramViewports.new()
+        val source = "graph: g\n# keep me\na: A\n"
+        val path = _file("comment.sdn", source)
+        val session = _session([path])
+        diagrams.sync(host, session)
+        diagrams.act(host, session, DiagramAction.SelectNext)
+        val answer = diagrams.act(host, session, DiagramAction.MoveBy(distance: SdnGraphPoint(x: 8, y: 0)))
+        expect(answer).to_equal("view only: an edit would lose comment: # keep me")
+        expect(session.active_buffer().full_text()).to_equal(source)
+        file_delete(path)
+
+    it "follows text that changed under the diagram":
+        val host = extension_host_with_builtins()
+        val diagrams = DiagramViewports.new()
+        val path = _file("reload.sdn", SOURCE)
+        val session = _session([path])
+        diagrams.sync(host, session)
+        var buffer = session.active_buffer()
+        buffer.replace_content("graph: g\nz: Z\n")
+        session.update_active_buffer(buffer)
+        diagrams.sync(host, session)
+        expect(diagrams.act(host, session, DiagramAction.SelectNext)).to_equal("selected z")
+        expect(_surfaces(host)).to_equal(1)
+        file_delete(path)
+
+describe "save":
+
+    it "reports saved only after the file is written":
+        val path = _file("save.sdn", SOURCE)
+        val session = _session([path])
+        var buffer = session.active_buffer()
+        buffer.replace_content("graph: g\nz: Z\n")
+        session.update_active_buffer(buffer)
+        val result = editor_dispatch_session(session, editor_cmd("save"))
+        expect(result.message).to_equal("saved")
+        expect(file_read(path)).to_equal("graph: g\nz: Z\n")
+        expect(session.active_buffer().dirty).to_equal(false)
+        file_delete(path)
+
+    it "keeps the work and names the error when the file cannot be written":
+        # A file where the folder should be.
+        val blocker = _file("blocker", "")
+        val session = _session([blocker + "/save.sdn"])
+        var buffer = session.active_buffer()
+        buffer.replace_content("work")
+        session.update_active_buffer(buffer)
+        val result = editor_dispatch_session(session, editor_cmd("save"))
+        expect(result.ok).to_equal(false)
+        expect(result.message.starts_with("save failed: write failed: ")).to_equal(true)
+        expect(session.active_buffer().full_text()).to_equal("work")
+        expect(session.active_buffer().dirty).to_equal(true)
+        file_delete(blocker)
+
+describe "diagram documents in the editor controller":
+
+    it "opens on activation, edits by key, and saves with :w":
+        val path = _file("ctrl.sdn", SOURCE)
+        val ctrl = _controller([path])
+        expect(ctrl.status_msg).to_equal("diagram: 2 nodes, 1 edges")
+        _keys(ctrl, ["n", "l", "j"])
+        expect(_place(ctrl.session.active_buffer().full_text(), "a")).to_equal("48,48")
+        _keys(ctrl, ["u", "u", "\x12", ":", "w", "\r"])
+        expect(ctrl.status_msg).to_equal("saved")
+        expect(_place(file_read(path), "a")).to_equal("48,40")
+        file_delete(path)
+
+    it "never types into the text behind a diagram":
+        val path = _file("typed.sdn", SOURCE)
+        val ctrl = _controller([path])
+        _keys(ctrl, ["i", "x", "x"])
+        expect(ctrl.session.active_buffer().full_text()).to_equal(SOURCE)
+        file_delete(path)
+
+    it "switches to text and back with t":
+        val path = _file("toggle.sdn", SOURCE)
+        val ctrl = _controller([path])
+        _keys(ctrl, ["t"])
+        expect(_surfaces(ctrl.extension_host)).to_equal(0)
+        _keys(ctrl, ["i", "#", "\x1b"])
+        expect(ctrl.session.active_buffer().full_text()).to_equal("#" + SOURCE)
+        file_delete(path)
+
+    it "closes the viewport with the tab":
+        val path = _file("close.sdn", SOURCE)
+        val ctrl = _controller([path])
+        expect(_surfaces(ctrl.extension_host)).to_equal(1)
+        _keys(ctrl, [":", "b", "d", "\r"])
+        expect(_surfaces(ctrl.extension_host)).to_equal(0)
+        file_delete(path)
+
+describe "diagram documents in the terminal":
+
+    it "lists the selected node and its place under the picture":
+        val path = _file("tui.sdn", SOURCE)
+        val ctrl = _controller([path])
+        _keys(ctrl, ["n", "l"])
+        val lines = tui_diagram_lines(ctrl.diagrams.active(ctrl.session).unwrap())
+        expect(lines.contains("> a  48,40")).to_equal(true)
+        expect(lines.contains("  b  automatic")).to_equal(true)
+        file_delete(path)
+
+describe "diagram documents in the HTML shell":
+
+    it "shows the picture instead of the text, and keeps typing out of it":
+        val path = _file("html.sdn", SOURCE)
+        var state = gui_shell_new(_session([path]))
+        ctrl_activate_active_language(state.ctrl)
+        val html = gui_shell_render_frame(state).editor_html
+        expect(html.contains("data-node=\"a\"")).to_equal(true)
+        expect(html.contains("a -&gt; b")).to_equal(false)
+        state = gui_shell_handle_event(state, "text", "zzz")
+        state = gui_shell_handle_event(state, "key", "Backspace")
+        expect(state.ctrl.session.active_buffer().full_text()).to_equal(SOURCE)
+        file_delete(path)

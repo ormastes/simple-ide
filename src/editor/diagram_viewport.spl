@@ -1,0 +1,256 @@
+# Diagram documents of an edit session.
+#
+# Opens an SDD diagram in a viewport instead of the text editor and keeps the
+# lease with the document until the document or its extension closes. The text
+# buffer stays the document: every edit is written through to it, so saving,
+# the unsaved mark and the fallback to text need no second path.
+#
+# Works on an ExtensionHost and an EditSession, so the controller shells and the
+# native window (which has no controller) share it. A shell calls `sync` after
+# anything that may have opened, closed or changed a document.
+
+use std.editor.core.session.{EditSession}
+use std.editor.extensions.host.{ExtensionHost}
+use std.editor.extensions.viewport_admission.{viewport_open_document}
+use std.editor.extensions.viewport_lease.{ViewportLease, ViewportRefusal, ViewportRevision, viewport_refusal_text}
+use std.editor.services.sdn_graph.{SdnGraphPoint}
+use std.editor.services.sdn_graph_edit.{SdnGraphSession, SdnGraphCommand, SdnGraphEditError,
+    sdn_session_open, sdn_session_save, sdn_session_select, sdn_session_apply, sdn_session_undo, sdn_session_redo}
+
+pub struct DiagramView:
+    path: text
+    lease: ViewportLease
+    session: SdnGraphSession
+    # Buffer text that `session` stands for.
+    mirrored: text
+    # The text as opened, and what the session writes for it without an edit:
+    # undoing every edit restores the author's own formatting.
+    source: text
+    unedited: text
+
+pub enum DiagramAction:
+    SelectNext
+    SelectPrevious
+    # None clears the selection.
+    SelectNode(id: text?)
+    MoveBy(distance: SdnGraphPoint)
+    Undo
+    Redo
+
+class DiagramViewports:
+    views: [DiagramView]
+    # Open documents that stay in the text editor.
+    as_text: [text]
+
+impl DiagramViewports:
+    static fn new() -> DiagramViewports:
+        DiagramViewports(views: [], as_text: [])
+
+    # The diagram shown for the active document.
+    fn active(session: EditSession) -> DiagramView?:
+        val path = session.active_document().path()
+        for view in self.views:
+            if view.path == path:
+                return Some(view)
+        None
+
+    # Bring the viewports in line with the session. Returns a message for the
+    # user when something changed.
+    me sync(host: ExtensionHost, session: EditSession) -> text?:
+        var paths: [text] = []
+        for doc in session.documents:
+            paths.push(doc.path())
+        var kept_text: [text] = []
+        for path in self.as_text:
+            if paths.contains(path):
+                kept_text.push(path)
+        self.as_text = kept_text
+        var message: text? = None
+        for view in self.views:
+            if not paths.contains(view.path):
+                self._drop(session, view.path)
+                host.close_viewport(view.lease)
+            elif val Err(reason) = host.admit_viewport_result(view.lease):
+                self._drop(session, view.path)
+                self.as_text.push(view.path)
+                message = Some("diagram closed (" + viewport_refusal_text(reason) + "); editing as text")
+        val path = session.active_document().path()
+        if path == "" or self.as_text.contains(path):
+            return message
+        val content = session.active_buffer().full_text()
+        match self.active(session):
+            case Some(view):
+                if view.mirrored != content:
+                    return self._reopen(host, session, view, content)
+            case None:
+                return self._open(host, session, path, content)
+        message
+
+    # Run one action on the active diagram. Returns the message to show.
+    me act(host: ExtensionHost, session: EditSession, action: DiagramAction) -> text:
+        match self.active(session):
+            case None: "no diagram is open"
+            case Some(view): self._act(host, session, view, action)
+
+    # Switch the active document between diagram and text.
+    me toggle_text(host: ExtensionHost, session: EditSession) -> text:
+        if val Some(view) = self.active(session):
+            self._drop(session, view.path)
+            self.as_text.push(view.path)
+            host.close_viewport(view.lease)
+            return "editing as text"
+        val path = session.active_document().path()
+        var others: [text] = []
+        for known in self.as_text:
+            if known != path:
+                others.push(known)
+        self.as_text = others
+        self.sync(host, session).unwrap_or("not a diagram document")
+
+    me _open(host: ExtensionHost, session: EditSession, path: text, content: text) -> text?:
+        match viewport_open_document(host, "document:" + path, path, content, None, ViewportRevision(value: 1u64)):
+            case Err(reason):
+                self.as_text.push(path)
+                match reason:
+                    case ViewportRefusal.TextRoute: None
+                    case _: Some("opened as text: " + viewport_refusal_text(reason))
+            case Ok(lease):
+                match sdn_session_open(content):
+                    case Err(error):
+                        self.as_text.push(path)
+                        host.close_viewport(lease)
+                        Some("opened as text: " + diagram_error_text(error))
+                    case Ok(opened):
+                        self.views.push(DiagramView(path: path, lease: lease, session: opened, mirrored: content,
+                            source: content, unedited: sdn_session_save(opened)))
+                        self._mark(session, path, lease.viewport_id)
+                        Some(_dgv_summary(opened))
+
+    # The text changed behind the diagram (reload, workspace edit).
+    me _reopen(host: ExtensionHost, session: EditSession, view: DiagramView, content: text) -> text?:
+        match sdn_session_open(content):
+            case Ok(opened):
+                self._put(host, DiagramView(path: view.path, lease: view.lease, session: opened, mirrored: content,
+                    source: content, unedited: sdn_session_save(opened)))
+                Some(_dgv_summary(opened))
+            case Err(error):
+                self._drop(session, view.path)
+                self.as_text.push(view.path)
+                host.close_viewport(view.lease)
+                Some("diagram closed (" + diagram_error_text(error) + "); editing as text")
+
+    me _act(host: ExtensionHost, session: EditSession, view: DiagramView, action: DiagramAction) -> text:
+        if val Err(reason) = host.admit_viewport_result(view.lease):
+            return viewport_refusal_text(reason)
+        val current = view.session
+        match action:
+            case DiagramAction.SelectNext: self._select(view, _dgv_neighbour(current, 1))
+            case DiagramAction.SelectPrevious: self._select(view, _dgv_neighbour(current, -1))
+            case DiagramAction.SelectNode(id): self._select(view, id)
+            case DiagramAction.MoveBy(distance):
+                if current.graph.dropped.len() > 0:
+                    return "view only: an edit would lose " + current.graph.dropped[0]
+                self._commit(host, session, view, sdn_session_apply(current, current.revision,
+                    SdnGraphCommand.MoveNodesBy(ids: current.selected_nodes, distance: distance)), "moved " + current.selected_nodes.join(", "))
+            case DiagramAction.Undo:
+                self._commit(host, session, view, sdn_session_undo(current, current.revision), "undone")
+            case DiagramAction.Redo:
+                self._commit(host, session, view, sdn_session_redo(current, current.revision), "redone")
+
+    me _select(view: DiagramView, id: text?) -> text:
+        val ids: [text] = if val chosen = id: [chosen] else: []
+        match sdn_session_select(view.session, ids, []):
+            case Err(error): diagram_error_text(error)
+            case Ok(next):
+                var changed = view
+                changed.session = next
+                self._replace(changed)
+                if ids.len() > 0: "selected " + ids[0] else: "nothing selected"
+
+    # Write an accepted edit through to the text buffer.
+    me _commit(host: ExtensionHost, session: EditSession, view: DiagramView,
+               result: Result<SdnGraphSession, SdnGraphEditError>, done: text) -> text:
+        match result:
+            case Err(error): diagram_error_text(error)
+            case Ok(next):
+                val written = sdn_session_save(next)
+                val content = if written == view.unedited: view.source else: written
+                var buffer = session.active_buffer()
+                buffer.replace_content(content)
+                buffer.dirty = content != session.active_document().content
+                session.update_active_buffer(buffer)
+                var changed = view
+                changed.session = next
+                changed.mirrored = content
+                self._put(host, changed)
+                done
+
+    # Store a view whose document changed, under the next document revision.
+    me _put(host: ExtensionHost, view: DiagramView):
+        var changed = view
+        if val Ok(lease) = host.advance_viewport_revision(view.lease, ViewportRevision(value: view.lease.revision.value + 1u64)):
+            changed.lease = lease
+        self._replace(changed)
+
+    me _replace(view: DiagramView):
+        var i = 0
+        while i < self.views.len():
+            if self.views[i].path == view.path:
+                self.views[i] = view
+            i = i + 1
+
+    me _drop(session: EditSession, path: text):
+        var kept: [DiagramView] = []
+        for view in self.views:
+            if view.path != path:
+                kept.push(view)
+        self.views = kept
+        self._mark(session, path, "")
+
+    # Both status bars show the editor that owns a document.
+    me _mark(session: EditSession, path: text, editor_id: text):
+        var i = 0
+        while i < session.documents.len():
+            if session.documents[i].path() == path:
+                var doc = session.documents[i]
+                doc.custom_editor_id = editor_id
+                session.documents[i] = doc
+            i = i + 1
+
+pub fn diagram_error_text(error: SdnGraphEditError) -> text:
+    match error:
+        case SdnGraphEditError.StaleRevision(_, _): "the diagram changed meanwhile"
+        case SdnGraphEditError.UnknownNode(id): "no node '" + id + "'"
+        case SdnGraphEditError.UnknownEdge(id): "no edge '" + id + "'"
+        case SdnGraphEditError.DuplicateNode(id): "node '" + id + "' is declared twice"
+        case SdnGraphEditError.DuplicateEdge(id): "edge '" + id + "' is declared twice"
+        case SdnGraphEditError.InvalidEndpoint(id): "edge end '" + id + "' is not a node"
+        case SdnGraphEditError.InvalidId(id): "'" + id + "' is not a valid ID"
+        case SdnGraphEditError.InvalidText(value): "text cannot be stored: " + value
+        case SdnGraphEditError.InvalidPosition(at): "position {at.x},{at.y} is out of range"
+        case SdnGraphEditError.NoTarget: "nothing is selected"
+        case SdnGraphEditError.NothingToUndo: "nothing to undo"
+        case SdnGraphEditError.NothingToRedo: "nothing to redo"
+        case SdnGraphEditError.NotStorable: "the diagram cannot be written back"
+
+fn _dgv_summary(session: SdnGraphSession) -> text:
+    val counts = "diagram: {session.graph.nodes.len()} nodes, {session.graph.edges.len()} edges"
+    if session.graph.dropped.len() > 0:
+        return counts + " (view only: an edit would lose " + session.graph.dropped[0] + ")"
+    counts
+
+# The node after (1) or before (-1) the selected one, in file order.
+fn _dgv_neighbour(session: SdnGraphSession, step: i64) -> text?:
+    val nodes = session.graph.nodes
+    val n = nodes.len()
+    if n == 0:
+        return None
+    var at = if step > 0 then -1 else: n
+    var i = 0
+    while i < n and session.selected_nodes.len() > 0:
+        if nodes[i].id == session.selected_nodes[0]:
+            at = i
+        i = i + 1
+    Some(nodes[(at + step + n) % n].id)
+
+export DiagramView, DiagramAction, DiagramViewports, diagram_error_text

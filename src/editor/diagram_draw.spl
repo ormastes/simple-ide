@@ -20,7 +20,8 @@ pub enum DiagramDraw:
     Arrow(tip: SdnGraphPoint, left: SdnGraphPoint, right: SdnGraphPoint, kind: text)
     Node(area: SdnGraphBox, selected: bool)
     # `at` is the top-left corner of the text.
-    Label(at: SdnGraphPoint, content: text)
+    NodeLabel(at: SdnGraphPoint, content: text)
+    EdgeLabel(at: SdnGraphPoint, content: text)
 
 # `pane` is the size of the pane.
 pub fn diagram_draw_list(session: SdnGraphSession, pane: SdnGraphPoint) -> [DiagramDraw]:
@@ -53,11 +54,13 @@ pub fn diagram_draw_list(session: SdnGraphSession, pane: SdnGraphPoint) -> [Diag
             out.push(DiagramDraw.Arrow(tip: end, left: SdnGraphPoint(x: base_x + side_x, y: base_y + side_y),
                 right: SdnGraphPoint(x: base_x - side_x, y: base_y - side_y), kind: edge.kind))
         if edge.label != "":
-            out.push(_dgd_label(SdnGraphPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 - DGD_LINE_H / 2 - 2), edge.label))
+            val beside_loop = SdnGraphPoint(x: a.x + a.w + DGD_LOOP + 4, y: a.y + a.h / 2 - DGD_LINE_H / 2)
+            val above_line = _dgd_text_at(SdnGraphPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 - DGD_LINE_H / 2 - 2), edge.label)
+            out.push(DiagramDraw.EdgeLabel(at: if edge.from_id == edge.to_id then beside_loop else: above_line, content: edge.label))
     var i = 0
     while i < boxes.len():
         out.push(DiagramDraw.Node(area: boxes[i], selected: session.selected_nodes.contains(nodes[i].id)))
-        out.push(_dgd_label(_dgd_center(boxes[i]), nodes[i].label))
+        out.push(DiagramDraw.NodeLabel(at: _dgd_text_at(_dgd_center(boxes[i]), nodes[i].label), content: nodes[i].label))
         i = i + 1
     out
 
@@ -94,8 +97,8 @@ fn _dgd_boxes(session: SdnGraphSession, pane: SdnGraphPoint) -> [SdnGraphBox]:
         out.push(SdnGraphBox(x: b.x - left, y: b.y - top, w: b.w, h: b.h))
     out
 
-fn _dgd_label(center: SdnGraphPoint, content: text) -> DiagramDraw:
-    DiagramDraw.Label(at: SdnGraphPoint(x: center.x - content.len() * DGD_CHAR_W / 2, y: center.y - DGD_LINE_H / 2), content: content)
+fn _dgd_text_at(center: SdnGraphPoint, content: text) -> SdnGraphPoint:
+    SdnGraphPoint(x: center.x - content.len() * DGD_CHAR_W / 2, y: center.y - DGD_LINE_H / 2)
 
 fn _dgd_center(b: SdnGraphBox) -> SdnGraphPoint:
     SdnGraphPoint(x: b.x + b.w / 2, y: b.y + b.h / 2)

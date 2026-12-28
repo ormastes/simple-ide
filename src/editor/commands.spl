@@ -5,9 +5,25 @@
 
 use std.editor.buffer.buffer.*
 use std.editor.core.session.*
+use std.editor.core.document.{document_save_error_text}
 use std.editor.services.md_diagnostics.*
 use std.editor.services.command_palette.*
 use app.editor.desktop_commands.*
+
+# Write the active document. The buffer loses its unsaved mark only when the
+# file was written; otherwise the message names the error.
+pub fn editor_save_active(session: EditSession) -> EditResult:
+    if session.active_index < 0 or session.active_index >= session.documents.len():
+        return edit_fail("save failed: no file open")
+    var buffer = session.active_buffer()
+    var doc = session.documents[session.active_index]
+    match doc.save_result(buffer.full_text()):
+        case Ok(_):
+            session.documents[session.active_index] = doc
+            buffer.dirty = false
+            session.update_active_buffer(buffer)
+            edit_ok("saved")
+        case Err(error): edit_fail("save failed: " + document_save_error_text(error))
 
 fn editor_dispatch_session(session: EditSession, cmd: EditCommand) -> EditResult:
     match cmd.name:
@@ -48,8 +64,8 @@ fn editor_dispatch_session(session: EditSession, cmd: EditCommand) -> EditResult
             session.focus_prev_group()
             edit_ok("focus prev")
         "save":
-            val ok = session.save_active()
-            if ok:
+            val saved = editor_save_active(session)
+            if saved.ok:
                 val doc_save = session.active_document()
                 if doc_save != nil and doc_save.language_id == "markdown":
                     val buf_save = session.active_buffer()
@@ -61,7 +77,7 @@ fn editor_dispatch_session(session: EditSession, cmd: EditCommand) -> EditResult
                             return edit_ok("saved ({dcount} diagnostics)")
                 edit_ok("saved")
             else:
-                edit_fail("save failed")
+                saved
         "open-dialog":
             val path = editor_open_file_dialog()
             if path != "":
@@ -210,6 +226,8 @@ fn editor_parse_commandline(line: text) -> EditCommand:
         return editor_cmd("close-other-groups")
     if trimmed == "open":
         return editor_cmd("open-dialog")
+    if trimmed == "diagram":
+        return editor_cmd("diagram")
     if trimmed == "saveas":
         return editor_cmd("save-dialog")
     if trimmed == "settings":
