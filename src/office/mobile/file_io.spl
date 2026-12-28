@@ -46,3 +46,13 @@ pub fn mobile_disk_write(path: text, content: text) -> Result<i64, text>:
         Ok(content.byte_len())
     else:
         Err("failed to write file: " + clean)
+
+@unsafe(reason: "native C runtime file removal", capabilities: [ffi])
+extern fn rt_file_delete(path: text) -> bool
+
+pub fn mobile_disk_delete(path: text) -> bool:
+    val clean = path.trim()
+    if clean == "":
+        return false
+    unsafe(capabilities: [ffi]):
+        rt_file_delete(clean)

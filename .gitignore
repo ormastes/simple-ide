@@ -5,3 +5,4 @@ platform/mobile/tauri/src-tauri/target/
 *.o
 *.log
 .DS_Store
+platform/mobile/tauri/src-tauri/engine/

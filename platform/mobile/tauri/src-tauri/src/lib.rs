@@ -1,169 +1,75 @@
-//! Simple Office Mobile — Tauri 2.0 Shell (Desktop + Android + iOS)
+//! Simple Office for Android and iOS: a WebView around the Simple engine.
 
-pub mod ipc;
+mod engine;
 
-use std::env;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use base64::{engine::general_purpose::STANDARD, Engine as _};
+use std::io::{Read, Write};
+use tauri::{AppHandle, Manager, State};
+use tauri_plugin_dialog::{DialogExt, FilePath};
+use tauri_plugin_fs::{FsExt, OpenOptions};
 
-use serde::Serialize;
-use tauri::{Emitter, Manager, WindowEvent};
+const MAX_IMPORT: u64 = 20 << 20;
 
-use ipc::{
-    invoke_roundtrip_reply, lifecycle_focus_action, resolve_runtime_mode, EmbeddedMobileEngine,
-    OfficeProcessBridge, OfficeRenderEnvelope, ShellRuntimeMode,
-};
-
-static APP_BACKGROUNDED: AtomicBool = AtomicBool::new(false);
-
-struct ShellState {
-    mode: ShellRuntimeMode,
-    platform: String,
-    last_render_json: String,
-    bridge: Option<OfficeProcessBridge>,
-    engine: EmbeddedMobileEngine,
+#[tauri::command(async)]
+fn office_event(fields: Vec<String>, engine: State<'_, engine::Engine>) -> Result<Vec<String>, String> {
+    engine.send(&fields)
 }
 
-#[derive(Debug, Serialize)]
-struct RuntimeInfo {
-    mode: ShellRuntimeMode,
-    platform: String,
-    ipc_version: u64,
-    protocol: &'static str,
+fn file_name(app: &AppHandle, path: &FilePath) -> String {
+    // Android gives a content:// address; its display name needs a lookup.
+    app.path().file_name(&path.to_string()).unwrap_or_default()
 }
 
-#[tauri::command]
-fn get_runtime_info(state: tauri::State<'_, Mutex<ShellState>>) -> RuntimeInfo {
-    let guard = state.lock().expect("shell state lock");
-    RuntimeInfo {
-        mode: guard.mode,
-        platform: guard.platform.clone(),
-        ipc_version: ipc::OFFICE_IPC_VERSION,
-        protocol: ipc::OFFICE_IPC_PROTOCOL,
+/// Lets the person pick a file and opens a copy of it. An empty answer means
+/// they cancelled.
+#[tauri::command(async)]
+fn office_import(app: AppHandle, engine: State<'_, engine::Engine>) -> Result<Vec<String>, String> {
+    let Some(path) = app.dialog().file().blocking_pick_file() else { return Ok(vec![]) };
+    let name = file_name(&app, &path);
+    let mut options = OpenOptions::new();
+    options.read(true);
+    let file = app.fs().open(path, options).map_err(|e| format!("The file could not be opened: {e}"))?;
+    let mut data = Vec::new();
+    file.take(MAX_IMPORT + 1).read_to_end(&mut data).map_err(|e| format!("The file could not be read: {e}"))?;
+    if data.len() as u64 > MAX_IMPORT {
+        return Err("Files over 20 MB are not supported".into());
     }
+    engine.send(&["import".into(), name, STANDARD.encode(data)])
 }
 
-#[tauri::command]
-fn invoke_roundtrip_ping(seq: u64) -> String {
-    invoke_roundtrip_reply(seq)
-}
-
-#[tauri::command]
-fn get_last_render(state: tauri::State<'_, Mutex<ShellState>>) -> String {
-    let guard = state.lock().expect("shell state lock");
-    guard.last_render_json.clone()
-}
-
-#[tauri::command]
-fn send_office_event(
-    event_json: String,
-    state: tauri::State<'_, Mutex<ShellState>>,
-) -> Result<String, String> {
-    let mut guard = state.lock().map_err(|_| "shell state poisoned".to_string())?;
-    let reply = if let Some(ref mut bridge) = guard.bridge {
-        bridge.send_event(&event_json)?
-    } else {
-        guard.engine.handle_event(&event_json)?
+/// Saves the open document where the person chooses. True when saved.
+#[tauri::command(async)]
+fn office_export(format: String, app: AppHandle, engine: State<'_, engine::Engine>) -> Result<bool, String> {
+    let reply = engine.send(&["export".into(), format.clone()])?;
+    let [kind, name, _mime, body] = reply.as_slice() else {
+        return Err(reply.last().cloned().unwrap_or_default());
     };
-    if let Ok(env) = OfficeRenderEnvelope::parse_json(&reply) {
-        guard.last_render_json = serde_json::to_string(&env).unwrap_or_else(|_| reply.clone());
+    if kind != "export" {
+        return Err("The document could not be exported".into());
     }
-    Ok(reply)
-}
-
-fn current_platform() -> &'static str {
-    if cfg!(target_os = "ios") {
-        "ios"
-    } else if cfg!(target_os = "android") {
-        "android"
-    } else {
-        "desktop"
-    }
+    let data = STANDARD.decode(body).map_err(|e| e.to_string())?;
+    // The filter gives Android the file type, so a second copy is "name (1).docx".
+    let picker = app.dialog().file().set_file_name(name).add_filter(&format, &[&format]);
+    let Some(path) = picker.blocking_save_file() else { return Ok(false) };
+    let mut options = OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    let mut file = app.fs().open(path, options).map_err(|e| format!("The file could not be saved: {e}"))?;
+    file.write_all(&data).and_then(|_| file.flush()).map_err(|e| format!("The file could not be saved: {e}"))?;
+    Ok(true)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let env_mode = env::var("SIMPLE_OFFICE_RUNTIME_MODE").ok();
-    let mode = resolve_runtime_mode(cfg!(mobile), env_mode.as_deref());
-    let platform = current_platform().to_string();
-    let engine = EmbeddedMobileEngine::new(&platform, 390, 844);
-    let fallback_json = serde_json::to_string(&engine.render_envelope()).unwrap_or_default();
-
-    let (bridge, initial_json) = if mode == ShellRuntimeMode::Subprocess {
-        if let Ok(bin_path) = env::var("SIMPLE_OFFICE_BINARY") {
-            let ff = env::var("SIMPLE_OFFICE_FORM_FACTOR").unwrap_or_else(|_| "phone".to_string());
-            match OfficeProcessBridge::spawn(&bin_path, &platform, &ff) {
-                Ok((b, first)) => (Some(b), first),
-                Err(_) => (None, fallback_json),
-            }
-        } else {
-            (None, fallback_json)
-        }
-    } else {
-        (None, fallback_json)
-    };
-
-    let state = Mutex::new(ShellState {
-        mode,
-        platform,
-        last_render_json: initial_json,
-        bridge,
-        engine,
-    });
-
     tauri::Builder::default()
-        .manage(state)
-        .invoke_handler(tauri::generate_handler![
-            get_runtime_info,
-            invoke_roundtrip_ping,
-            get_last_render,
-            send_office_event
-        ])
-        .on_window_event(|window, event| match event {
-            WindowEvent::Focused(focused) => {
-                let was_bg = APP_BACKGROUNDED.load(Ordering::SeqCst);
-                if let Some(ev_json) = lifecycle_focus_action(was_bg, *focused) {
-                    APP_BACKGROUNDED.store(!focused, Ordering::SeqCst);
-                    let state = window.state::<Mutex<ShellState>>();
-                    if let Ok(mut guard) = state.lock() {
-                        let reply_res = if let Some(ref mut bridge) = guard.bridge {
-                            bridge.send_event(ev_json)
-                        } else {
-                            guard.engine.handle_event(ev_json)
-                        };
-                        if let Ok(reply) = reply_res {
-                            if let Ok(env) = OfficeRenderEnvelope::parse_json(&reply) {
-                                guard.last_render_json =
-                                    serde_json::to_string(&env).unwrap_or_else(|_| reply.clone());
-                            }
-                            let _ = window.emit("office-render", reply);
-                        }
-                    };
-                }
-            }
-            WindowEvent::Resized(size) => {
-                let resize_json = format!(
-                    "{{\"type\":\"resize\",\"width\":{},\"height\":{}}}",
-                    size.width, size.height
-                );
-                let state = window.state::<Mutex<ShellState>>();
-                if let Ok(mut guard) = state.lock() {
-                    let reply_res = if let Some(ref mut bridge) = guard.bridge {
-                        bridge.send_event(&resize_json)
-                    } else {
-                        guard.engine.handle_event(&resize_json)
-                    };
-                    if let Ok(reply) = reply_res {
-                        if let Ok(env) = OfficeRenderEnvelope::parse_json(&reply) {
-                            guard.last_render_json =
-                                serde_json::to_string(&env).unwrap_or_else(|_| reply.clone());
-                        }
-                        let _ = window.emit("office-render", reply);
-                    }
-                };
-            }
-            _ => {}
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_fs::init())
+        .setup(|app| {
+            let folder = app.path().app_data_dir()?.join("documents");
+            std::fs::create_dir_all(&folder)?;
+            app.manage(engine::Engine::start(folder.to_string_lossy().into_owned())?);
+            Ok(())
         })
+        .invoke_handler(tauri::generate_handler![office_event, office_import, office_export])
         .run(tauri::generate_context!())
-        .expect("error while running Simple Office Mobile Tauri 2.0 shell");
+        .expect("Simple Office could not start");
 }
