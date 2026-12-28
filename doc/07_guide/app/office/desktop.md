@@ -108,6 +108,14 @@ Insert > Comment... comments on the selection. With the cursor inside a comment
 it changes that comment, and an empty answer removes it. Comments are listed
 under the outline; a click goes to the place. DOCX and Markdown keep them.
 
+## Nested lists
+
+In a list, Tab moves the item one level down and Shift+Tab one level up; Enter
+on an empty item goes back out. Lists nest up to nine levels, each with its own
+numbers, and DOCX, ODT and Markdown keep them. Markdown is written with four
+spaces a level and read by the CommonMark rule: an item is nested when it starts
+at or after the text of the item above it.
+
 ## Tracked changes
 
 A document with tracked changes shows new text green and underlined, and deleted

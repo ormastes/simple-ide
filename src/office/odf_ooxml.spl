@@ -13,6 +13,7 @@
 
 use std.nogc_sync_mut.archive.zip.{zip_extract, zip_write_stored, ZipFile}
 use app.office.zip_text.{zip_extract_text, zip_text_file}
+use app.office.list_levels.{MAX_LIST_LEVEL, list_marks, list_numbers}
 use app.office.word.table_blocks.{is_row, is_rule, table_end, row_cells, row_block, rule_block}
 use app.office.xlsx_layout.{chart_parts, chart_overrides, cols_xml}
 use app.office.sheets.chart.{ChartView}
@@ -87,16 +88,19 @@ pub fn odt_bytes_to_document(zip_bytes: [u8], title: text) -> RichDocument:
 # DOCX import
 # =========================================================================
 
-fn _docx_para_kind(para_xml: text) -> BlockKind:
+fn _docx_para_kind(para_xml: text, bullets: [text]) -> BlockKind:
     """Map a paragraph's w:pStyle (or w:numPr) back to its BlockKind. Every
     style this suite's writer emits (see `_docx_styles_xml`/`_docx_para`) is
     matched here; a w:pStyle carrying any OTHER value — including no
     w:pStyle at all — falls back to BlockKind.Paragraph rather than
     inventing a kind for a style it doesn't recognize (e.g. one authored by
     a different application)."""
-    if para_xml.contains("<w:numId w:val=\"bullet\"/>") or para_xml.contains("w:val=\"ListBullet"):
+    val num = _docx_num_value(para_xml, "w:numId")
+    val level = _docx_num_value(para_xml, "w:ilvl")
+    if bullets.contains(num + ":" + (if level == "": "0" else: level)) or para_xml.contains("w:val=\"ListBullet"):
         return BlockKind.BulletItem
-    if para_xml.contains("<w:numPr>") or para_xml.contains("<w:numPr ") or para_xml.contains("w:val=\"ListNumber"):
+    # Number 0 is how a paragraph opts out of its style's list.
+    if (num != "" and num != "0") or para_xml.contains("w:val=\"ListNumber"):
         return BlockKind.OrderedItem
     if para_xml.contains("<w:pStyle w:val=\"Title\"/>"):
         return BlockKind.Heading1
@@ -483,23 +487,42 @@ fn _docx_table_blocks(table_xml: text, rels: [_DocxRelEntry], start_id: i32) -> 
                 blocks.push(rule_block(cells.len()))
     _DocxTable(blocks: blocks, revisions: revisions, next_id: next_id)
 
-fn _docx_mark_bullets(document_xml: text, numbering_xml: text) -> text:
-    """Rewrite the ids of bulleted lists to `bullet`, so a paragraph alone says
-    whether it is a bullet or a number."""
-    var bullets: [text] = []
+fn _docx_bullet_levels(numbering_xml: text) -> [text]:
+    """`numId:level` of every list level that shows bullets, not numbers."""
+    var formats: [text] = []    # abstractNumId:level
     for a in numbering_xml.split("<w:abstractNum "):
-        val fmt = _find_from(a, "<w:numFmt ", 0)
-        if fmt >= 0 and _xml_attr(a.slice(fmt, a.byte_len()).split(">")[0], "w:val") == "bullet":
-            bullets.push(_xml_attr(a.split(">")[0], "w:abstractNumId"))
-    var out = document_xml
+        val id = _xml_attr(a.split(">")[0], "w:abstractNumId")
+        for lvl in a.split("<w:lvl "):
+            val fmt = _find_from(lvl, "<w:numFmt ", 0)
+            if fmt >= 0 and _xml_attr(lvl.slice(fmt, lvl.byte_len()).split(">")[0], "w:val") == "bullet":
+                formats.push(id + ":" + _xml_attr(lvl.split(">")[0], "w:ilvl"))
+    var out: [text] = []
     for n in numbering_xml.split("<w:num "):
         val ref = _find_from(n, "<w:abstractNumId ", 0)
-        if ref >= 0 and bullets.contains(_xml_attr(n.slice(ref, n.byte_len()).split(">")[0], "w:val")):
-            val id = _xml_attr(n.split(">")[0], "w:numId")
-            out = out.replace("<w:numId w:val=\"" + id + "\"/>", "<w:numId w:val=\"bullet\"/>")
+        if ref >= 0:
+            val abstract_id = _xml_attr(n.slice(ref, n.byte_len()).split(">")[0], "w:val")
+            for f in formats:
+                if f.starts_with(abstract_id + ":"):
+                    out.push(_xml_attr(n.split(">")[0], "w:numId") + f.slice(abstract_id.byte_len(), f.byte_len()))
     out
 
-fn _docx_document_xml_to_document_with_rels(document_xml: text, rels: [_DocxRelEntry], zip_bytes: [u8], title: text) -> RichDocument:
+fn _docx_num_value(para_xml: text, tag: text) -> text:
+    val at = _find_from(para_xml, "<" + tag + " ", 0)
+    if at < 0: "" else: _xml_attr(para_xml.slice(at, para_xml.byte_len()).split(">")[0], "w:val")
+
+fn _docx_list_level(para_xml: text) -> i64:
+    var level = _docx_num_value(para_xml, "w:ilvl")
+    if level == "":
+        # Word's own styles for deeper lists: ListBullet2, ListNumber3, ...
+        for style in ["ListBullet", "ListNumber"]:
+            for n in 2..6:
+                if para_xml.contains("w:val=\"" + style + n.to_text() + "\""):
+                    return n - 1
+        return 0
+    val n = level.to_i64()
+    if n < 0: 0 elif n > MAX_LIST_LEVEL: MAX_LIST_LEVEL else: n
+
+fn _docx_document_xml_to_document_with_rels(document_xml: text, rels: [_DocxRelEntry], zip_bytes: [u8], title: text, bullets: [text]) -> RichDocument:
     var doc = RichDocument.new(title)
     var next_rev_id = 1
     var i = 0
@@ -536,7 +559,9 @@ fn _docx_document_xml_to_document_with_rels(document_xml: text, rels: [_DocxRelE
             doc.blocks.push(img_block)
         else:
             val pr = _docx_para_spans(para, rels, next_rev_id)
-            doc.blocks.push(DocBlock(kind: _docx_para_kind(para), spans: pr.spans))
+            val kind = _docx_para_kind(para, bullets)
+            val listed = kind == BlockKind.BulletItem or kind == BlockKind.OrderedItem
+            doc.blocks.push(DocBlock(kind: kind, spans: pr.spans, level: if listed: _docx_list_level(para) else: 0))
             for rd in pr.revisions:
                 doc.revisions.push(rd)
             next_rev_id = pr.next_id
@@ -549,7 +574,7 @@ fn docx_document_xml_to_document(document_xml: text, title: text) -> RichDocumen
     to a URL/media path here, so hyperlinks degrade to plain (non-linked)
     spans and drawings are skipped as ordinary (empty) paragraphs. Use
     `docx_bytes_to_document` for the full container, which resolves both."""
-    _docx_document_xml_to_document_with_rels(document_xml, [], [], title)
+    _docx_document_xml_to_document_with_rels(document_xml, [], [], title, [])
 
 fn _footnote_def_id(fn_def: DocBlock) -> text:
     if fn_def.spans.len() > 0:
@@ -629,7 +654,7 @@ pub fn docx_bytes_to_document(zip_bytes: [u8], title: text) -> RichDocument:
     w:date is read back verbatim as free text (RevisionDef.timestamp_text),
     no date-format validation or parsing."""
     val rels = _parse_docx_rels(zip_extract_text(zip_bytes, "word/_rels/document.xml.rels"))
-    var doc = _docx_document_xml_to_document_with_rels(_docx_mark_bullets(zip_extract_text(zip_bytes, "word/document.xml"), zip_extract_text(zip_bytes, "word/numbering.xml")), rels, zip_bytes, title)
+    var doc = _docx_document_xml_to_document_with_rels(zip_extract_text(zip_bytes, "word/document.xml"), rels, zip_bytes, title, _docx_bullet_levels(zip_extract_text(zip_bytes, "word/numbering.xml")))
     val footnotes_xml = zip_extract_text(zip_bytes, "word/footnotes.xml")
     if footnotes_xml != "":
         for fd in _parse_footnotes_xml(footnotes_xml):
@@ -1817,7 +1842,7 @@ fn _docx_table(blocks: [DocBlock], rels: _DocxRels, revisions: [RevisionDef]) ->
     # The empty paragraph keeps two tables apart and ends the body legally.
     _DocxBuildResult(xml: "<w:tbl><w:tblPr><w:tblW w:w=\"9360\" w:type=\"dxa\"/><w:tblBorders>" + borders + "</w:tblBorders><w:tblLook w:val=\"0420\"/></w:tblPr><w:tblGrid>" + grid + "</w:tblGrid>" + rows + "</w:tbl><w:p/>", rels: cur_rels)
 
-fn _docx_para(block: DocBlock, rels: _DocxRels, revisions: [RevisionDef], num_id: i32) -> _DocxBuildResult:
+fn _docx_para(block: DocBlock, rels: _DocxRels, revisions: [RevisionDef], num_id: i64) -> _DocxBuildResult:
     """One <w:p>. A block whose whole plain text is `![alt](src)` (the same
     whole-block image convention html_render.spl uses) renders as an inline
     picture (or its alt-text fallback) instead of ordinary runs. `revisions`
@@ -1832,8 +1857,8 @@ fn _docx_para(block: DocBlock, rels: _DocxRels, revisions: [RevisionDef], num_id
         case Heading1: style = "<w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr>"
         case Heading2: style = "<w:pPr><w:pStyle w:val=\"Heading2\"/></w:pPr>"
         case Heading3: style = "<w:pPr><w:pStyle w:val=\"Heading3\"/></w:pPr>"
-        case BulletItem: style = "<w:pPr><w:pStyle w:val=\"ListParagraph\"/><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"2\"/></w:numPr></w:pPr>"
-        case OrderedItem: style = "<w:pPr><w:pStyle w:val=\"ListParagraph\"/><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"{num_id}\"/></w:numPr></w:pPr>"
+        case BulletItem: style = "<w:pPr><w:pStyle w:val=\"ListParagraph\"/><w:numPr><w:ilvl w:val=\"{block.level}\"/><w:numId w:val=\"2\"/></w:numPr></w:pPr>"
+        case OrderedItem: style = "<w:pPr><w:pStyle w:val=\"ListParagraph\"/><w:numPr><w:ilvl w:val=\"{block.level}\"/><w:numId w:val=\"{num_id}\"/></w:numPr></w:pPr>"
         case Quote: style = "<w:pPr><w:pStyle w:val=\"Quote\"/></w:pPr>"
         case CodeBlock: style = "<w:pPr><w:pStyle w:val=\"Code\"/></w:pPr>"
         _: style = ""
@@ -1890,16 +1915,23 @@ fn _comments_xml(comments: [CommentDef]) -> text:
         body = "{body}<w:comment w:id=\"{cid}\" w:author=\"{author}\" w:date=\"2026-01-01T00:00:00Z\"><w:p><w:r><w:t xml:space=\"preserve\">{text_}</w:t></w:r></w:p></w:comment>"
     "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:comments xmlns:w=\"{_DOCX_NS_W}\">{body}</w:comments>"
 
-fn _docx_numbering_xml(ordered_lists: i32) -> text:
+fn _docx_numbering_xml(list_levels: [i64]) -> text:
     """word/numbering.xml: numId 1 is the first numbered list, 2 every
-    bulleted one, and 3 onward restart at 1 for each further numbered list."""
+    bulleted one, and 3 onward restart at 1 for each further numbered list.
+    `list_levels` holds the level of each numbered list in document order."""
     var nums = "<w:num w:numId=\"1\"><w:abstractNumId w:val=\"0\"/></w:num><w:num w:numId=\"2\"><w:abstractNumId w:val=\"1\"/></w:num>"
     var n = 2
-    while n <= ordered_lists:
-        nums = "{nums}<w:num w:numId=\"{n + 1}\"><w:abstractNumId w:val=\"0\"/><w:lvlOverride w:ilvl=\"0\"><w:startOverride w:val=\"1\"/></w:lvlOverride></w:num>"
+    while n <= list_levels.len():
+        nums = "{nums}<w:num w:numId=\"{n + 1}\"><w:abstractNumId w:val=\"0\"/><w:lvlOverride w:ilvl=\"{list_levels[n - 1]}\"><w:startOverride w:val=\"1\"/></w:lvlOverride></w:num>"
         n = n + 1
-    val ind = "<w:lvlJc w:val=\"left\"/><w:pPr><w:ind w:left=\"720\" w:hanging=\"360\"/></w:pPr></w:lvl></w:abstractNum>"
-    "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:numbering xmlns:w=\"{_DOCX_NS_W}\"><w:abstractNum w:abstractNumId=\"0\"><w:lvl w:ilvl=\"0\"><w:start w:val=\"1\"/><w:numFmt w:val=\"decimal\"/><w:lvlText w:val=\"%1.\"/>{ind}<w:abstractNum w:abstractNumId=\"1\"><w:lvl w:ilvl=\"0\"><w:start w:val=\"1\"/><w:numFmt w:val=\"bullet\"/><w:lvlText w:val=\"•\"/>{ind}{nums}</w:numbering>"
+    var decimals = ""
+    var bullets = ""
+    for l in 0..MAX_LIST_LEVEL + 1:
+        val head = "<w:lvl w:ilvl=\"{l}\"><w:start w:val=\"1\"/><w:numFmt w:val="
+        val ind = "<w:lvlJc w:val=\"left\"/><w:pPr><w:ind w:left=\"{720 * (l + 1)}\" w:hanging=\"360\"/></w:pPr></w:lvl>"
+        decimals = "{decimals}{head}\"decimal\"/><w:lvlText w:val=\"%{l + 1}.\"/>{ind}"
+        bullets = "{bullets}{head}\"bullet\"/><w:lvlText w:val=\"•\"/>{ind}"
+    "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:numbering xmlns:w=\"{_DOCX_NS_W}\"><w:abstractNum w:abstractNumId=\"0\">{decimals}</w:abstractNum><w:abstractNum w:abstractNumId=\"1\">{bullets}</w:abstractNum>{nums}</w:numbering>"
 
 fn _docx_style(kind: text, id: text, name: text, base: text, ppr: text, rpr: text) -> text:
     val based = if base == "": "" else: "<w:basedOn w:val=\"" + base + "\"/>"
@@ -1956,8 +1988,9 @@ fn _document_to_docx_bytes_core(doc: RichDocument, header_text: text, footer_tex
     val has_ordered = _doc_has_list(doc)
     val has_comments = doc.comments.len() > 0
     var paras = ""
-    var ordered_lists = 0
-    var in_ordered = false
+    val numbers = list_numbers(list_marks(doc.blocks))
+    var list_levels: [i64] = []        # one entry for every numbered list
+    var open_ids: [i64] = [1, 1, 1, 1, 1, 1, 1, 1, 1]    # numId of the current list, by level
     var at: i64 = 0
     while at < doc.blocks.len():
         val block = doc.blocks[at]
@@ -1966,17 +1999,15 @@ fn _document_to_docx_bytes_core(doc: RichDocument, header_text: text, footer_tex
             val table = _docx_table(doc.blocks[at:table_to], rels, doc.revisions)
             paras = paras + table.xml
             rels = table.rels
-            in_ordered = false
             at = table_to
             continue
         at = at + 1
         if block.kind == BlockKind.FootnoteDef:
             continue
-        val ordered = block.kind == BlockKind.OrderedItem
-        if ordered and not in_ordered:
-            ordered_lists = ordered_lists + 1
-        in_ordered = ordered
-        val result = _docx_para(block, rels, doc.revisions, if ordered_lists < 2: 1 else: ordered_lists + 1)
+        if numbers[at - 1] == 1:
+            list_levels.push(block.level)
+            open_ids[block.level] = if list_levels.len() < 2: 1 else: list_levels.len() + 1
+        val result = _docx_para(block, rels, doc.revisions, open_ids[block.level])
         paras = "{paras}{result.xml}"
         rels = result.rels
     if has_footnotes:
@@ -2038,7 +2069,7 @@ fn _document_to_docx_bytes_core(doc: RichDocument, header_text: text, footer_tex
     if has_footnotes:
         files.push(zip_text_file("word/footnotes.xml", _footnotes_xml(footnote_defs)))
     if has_ordered:
-        files.push(zip_text_file("word/numbering.xml", _docx_numbering_xml(ordered_lists)))
+        files.push(zip_text_file("word/numbering.xml", _docx_numbering_xml(list_levels)))
     if has_comments:
         files.push(zip_text_file("word/comments.xml", _comments_xml(doc.comments)))
     for m in rels.media:

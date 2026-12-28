@@ -7,7 +7,7 @@ use app.office.sheets.sheet_links.{rename_links}
 use app.office.sheets.chart.{ChartView}
 use app.office.sheets.pivot.{pivot_build, pivot_to_sheet}
 use app.office.desktop.state.{OfficeNativeState, active_text, app_slot, caret_to, caret_to_end, commit_cell, doc_dirty, doc_name, doc_path, field_get, field_set, insert_text, office_native_selected_text, office_canonical, push_undo, sel_range, set_dirty, sheet_raw, sheet_clone, slide_with, splice, sync_sheet, undo_step, with_pending, selected_task, break_typing, field_is_document, field_is_secret, typing_styles}
-use app.office.desktop.word_model.{toggled, word_set_style, word_set_link, word_set_comment, word_comment_at, word_change_at, word_settle_changes, word_set_kind, word_to_document}
+use app.office.desktop.word_model.{toggled, word_set_style, word_set_link, word_set_comment, word_comment_at, word_change_at, word_indent, word_settle_changes, word_set_kind, word_to_document}
 use app.office.desktop.sheet_ops.{sort_area, dedupe_area, is_total_row, Area, a1, ref_col, ref_row, area_of, area_text, used_area, shift_lines, clear_area, area_to_tsv, paste_tsv, copy_area, fill_area, format_area, align_area, cell_number}
 use app.office.desktop.files.{load_account, save_account, mail_account,
     file_ext, save_type, base_name, parent_dir, app_formats, open_path, new_document, save_losses, save_path, save_settings, browse, parse_addrs, status_of, priority_of
@@ -512,6 +512,10 @@ fn word_cmd(state: OfficeNativeState, head: text, arg: text) -> OfficeNativeStat
         "kind":
             s = push_undo(s, "paragraph")
             s.word = word_set_kind(s.word_text, s.word, r.0, r.1, arg.to_i64())
+            s = set_dirty(s, true)
+        "indent", "outdent":
+            s = push_undo(s, "paragraph")
+            s.word = word_indent(s.word_text, s.word, r.0, r.1, if head == "indent": 1 else: -1)
             s = set_dirty(s, true)
         "zoom-in": s.word_zoom = stb_clamp(s.word_zoom + 10, 50, 200)
         "zoom-out": s.word_zoom = stb_clamp(s.word_zoom - 10, 50, 200)

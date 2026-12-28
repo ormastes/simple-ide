@@ -12,6 +12,7 @@
 
 use common.rich_text.attributed_text.{span_styles, span_restyled, RichDocument, DocBlock, BlockKind, TextSpan, InlineStyle, CommentDef, RevisionDef, spans_to_plain_text, comment_def_for, revision_def_for}
 use app.office.word.table_blocks.{is_row}
+use app.office.list_levels.{MAX_LIST_LEVEL, list_marks, list_numbers}
 use app.office.sheets.spreadsheet.{Sheet}
 use app.office.sheets.cell.{Cell, CellStyle, CellValue, CellRef, cell_display_text, col_to_letter, cell_ref_to_string, parse_cell_ref, default_style}
 use app.office.sheets.formula.{evaluate_formula, evaluate_formula_array, set_formula_origin, reset_let_bindings, add_parked_formula, clear_parked_formulas}
@@ -358,6 +359,17 @@ fn _line_core(line: text) -> text:
     val t = line.trim()
     if t != "" and line.ends_with(" ") and not line.ends_with("  "): t + " " else: t
 
+fn _indent_columns(line: text) -> i64:
+    var n: i64 = 0
+    var i: i64 = 0
+    while i < line.byte_len() and (line.byte_at(i) == 32 or line.byte_at(i) == 9):
+        n = if line.byte_at(i) == 32: n + 1 else: n + 4 - n % 4
+        i = i + 1
+    n
+
+fn _is_list(b: DocBlock) -> bool:
+    b.kind == BlockKind.BulletItem or b.kind == BlockKind.OrderedItem
+
 fn _md_block(line: text, comment_start: i32) -> MdBlockResult:
     """Classify a single non-fence, non-blank markdown line into a DocBlock.
     `comment_start` is the next free number, see `parse_inline_spans`."""
@@ -415,7 +427,7 @@ fn _joined_notes(doc: RichDocument) -> RichDocument:
                     kept.push(c)
             last_from = sp.comment_id
             spans.push(if sp.comment_id == "": sp else: _with(sp, sp.link_url, last.id, sp.revision_id))
-        blocks.push(DocBlock(kind: block.kind, spans: spans))
+        blocks.push(DocBlock(kind: block.kind, spans: spans, level: block.level))
     var revs: [RevisionDef] = []
     for r in doc.revisions:
         if revision_def_for(revs, r.id).id == "":
@@ -430,6 +442,9 @@ pub fn parse_markdown_document(content: text, title: text) -> RichDocument:
     var styled = false
     var code: [text] = []
     var next_id = 1
+    # Text columns of the list items around the current line. An item starting
+    # at or after one of them is nested in that item.
+    var columns: [i64] = []
     val lines = content.replace("\r\n", "\n").split("\n")
     var n = 0
     while n <= lines.len():
@@ -445,6 +460,7 @@ pub fn parse_markdown_document(content: text, title: text) -> RichDocument:
             next_id = next_id + r.comments.len() + r.revisions.len()
             doc = _pushed(doc, MdBlockResult(block: DocBlock(kind: BlockKind.CodeBlock, spans: r.spans), comments: r.comments, revisions: r.revisions))
             fence = 0
+            columns = []
         elif ticks >= 3 and not trimmed.slice(ticks, trimmed.byte_len()).contains("`"):
             fence = ticks
             styled = trimmed.slice(ticks, trimmed.byte_len()) == "styled"
@@ -452,7 +468,16 @@ pub fn parse_markdown_document(content: text, title: text) -> RichDocument:
         elif trimmed != "":
             val r = _md_block(_line_core(line), next_id)
             next_id = next_id + r.comments.len() + r.revisions.len()
-            doc = _pushed(doc, r)
+            if not _is_list(r.block):
+                columns = []
+                doc = _pushed(doc, r)
+                continue
+            val at = _indent_columns(line)
+            while columns.len() > 0 and (at < columns[columns.len() - 1] or columns.len() > MAX_LIST_LEVEL):
+                columns = columns[0:columns.len() - 1]
+            val item = DocBlock(kind: r.block.kind, spans: r.block.spans, level: columns.len())
+            columns.push(at + (if item.kind == BlockKind.BulletItem: 2 else: _ordered_marker_len(_line_core(line))))
+            doc = _pushed(doc, MdBlockResult(block: item, comments: r.comments, revisions: r.revisions))
     _joined_notes(doc)
 
 fn _pushed(doc: RichDocument, r: MdBlockResult) -> RichDocument:
@@ -606,9 +631,8 @@ fn _line_text(block: DocBlock, doc: RichDocument, prefix: text, escape: bool) ->
     prefix + (if s == "": "<br>" else: s)
 
 fn _block_to_markdown(block: DocBlock, doc: RichDocument, ordinal: i64) -> text:
-    """Serialize one block. `ordinal` is the 1-based position of this block
-    inside the current run of consecutive OrderedItem blocks (0 for every
-    other kind), so `1. / 2. / 3.` numbering survives a round trip.
+    """Serialize one block. `ordinal` is the number the item shows in its list
+    (0 for every other kind), so `1. / 2. / 3.` numbering survives a round trip.
     Marks typed as text are escaped only when the plain line would read back
     differently, so ordinary prose and pictures stay clean."""
     val fid = if block.spans.len() > 0: block.spans[0].footnote_id else: ""
@@ -646,20 +670,33 @@ fn document_to_markdown(doc: RichDocument) -> text:
     items, which markdown keeps on adjacent lines. Word keeps one block per
     line of code; they share a fence."""
     var parts: [text] = []
-    var ordinal = 0
+    val numbers = list_numbers(list_marks(doc.blocks))
+    var columns: [i64] = []    # text columns of the open list items
     var prev_tag = ""
     var i = 0
     while i < doc.blocks.len():
         val block = doc.blocks[i]
         i = i + 1
         val tag = _tight_run_tag(block)
-        ordinal = if tag == "ordered": ordinal + 1 else: 0
+        val ordinal = numbers[i - 1]
         if parts.len() > 0:
             parts.push(if tag != "" and tag == prev_tag: "\n" else: "\n\n")
         prev_tag = tag
         if block.kind != BlockKind.CodeBlock:
+            if _is_list(block):
+                # Four spaces a level, more when a long number pushes the text on.
+                val level = if block.level < columns.len(): block.level else: columns.len()
+                columns = columns[0:level]
+                var at = level * 4
+                if level > 0 and columns[level - 1] > at:
+                    at = columns[level - 1]
+                columns.push(at + (if ordinal > 0: "{ordinal}. ".byte_len() else: 2))
+                parts.push(" ".repeat(at))
+            else:
+                columns = []
             parts.push(_block_to_markdown(block, doc, ordinal))
             continue
+        columns = []
         var spans = block.spans
         while i < doc.blocks.len() and doc.blocks[i].kind == BlockKind.CodeBlock:
             spans.push(_span("\n"))

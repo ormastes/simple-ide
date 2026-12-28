@@ -9,6 +9,7 @@
 # UI widget tree and a stale DocBlock API.
 
 use app.office.word.table_blocks.{is_row, is_rule, row_cells}
+use app.office.list_levels.{list_marks, list_numbers}
 use common.rich_text.attributed_text.{span_styles, DocBlock, BlockKind, RichDocument, TextSpan, InlineStyle, CommentDef, spans_to_plain_text, comment_def_for}
 use std.common.render_scene.office_style_resolver.{resolve_style, style_to_css_text}
 
@@ -161,8 +162,11 @@ fn _find_in(s: text, needle: text) -> i32:
         i = i + 1
     -1
 
-fn _render_ordered_list_html(items: [text]) -> text:
-    var out = "<ol>"
+fn _at_level(html: text, level: i64) -> text:
+    if level == 0: html else: "<div style=\"margin-left: {level * 28}px\">{html}</div>"
+
+fn _render_ordered_list_html(items: [text], start: i64) -> text:
+    var out = if start == 1: "<ol>" else: "<ol start=\"{start}\">"
     for item in items:
         out = "{out}<li>{item}</li>"
     "{out}</ol>"
@@ -180,7 +184,12 @@ pub fn render_document_html(doc: RichDocument) -> text:
     var table_rows: [DocBlock] = []
     var ordered_items: [text] = []
     var footnote_defs: [text] = []
+    var ordered_start: i64 = 1
+    var ordered_level: i64 = 0
+    val numbers = list_numbers(list_marks(doc.blocks))
+    var at: i64 = -1
     for block in doc.blocks:
+        at = at + 1
         if block.kind == BlockKind.FootnoteDef:
             footnote_defs.push(_footnote_def_li_html(block))
             continue
@@ -188,10 +197,16 @@ pub fn render_document_html(doc: RichDocument) -> text:
             if table_rows.len() > 0:
                 out = "{out}{_render_table_html(table_rows, doc.comments)}"
                 table_rows = []
+            if ordered_items.len() > 0 and block.level != ordered_level:
+                out = "{out}{_at_level(_render_ordered_list_html(ordered_items, ordered_start), ordered_level)}"
+                ordered_items = []
+            if ordered_items.len() == 0:
+                ordered_start = numbers[at]
+                ordered_level = block.level
             ordered_items.push(render_spans_html_with_comments(block.spans, doc.comments))
             continue
         if ordered_items.len() > 0:
-            out = "{out}{_render_ordered_list_html(ordered_items)}"
+            out = "{out}{_at_level(_render_ordered_list_html(ordered_items, ordered_start), ordered_level)}"
             ordered_items = []
         if is_row(block):
             table_rows.push(block)
@@ -203,11 +218,11 @@ pub fn render_document_html(doc: RichDocument) -> text:
         if img != "":
             out = "{out}{img}"
         else:
-            out = "{out}{_render_block_html_with_comments(block, doc.comments)}"
+            out = "{out}{_at_level(_render_block_html_with_comments(block, doc.comments), block.level)}"
     if table_rows.len() > 0:
         out = "{out}{_render_table_html(table_rows, doc.comments)}"
     if ordered_items.len() > 0:
-        out = "{out}{_render_ordered_list_html(ordered_items)}"
+        out = "{out}{_at_level(_render_ordered_list_html(ordered_items, ordered_start), ordered_level)}"
     if footnote_defs.len() > 0:
         out = "{out}<div class=\"footnotes\"><ol>"
         for fd in footnote_defs:

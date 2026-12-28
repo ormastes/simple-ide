@@ -455,6 +455,29 @@ describe "Tracked changes":
         expect(run_command(s, "reject").0.word_text).to_equal("Pay 100 200 now")
         expect(run_command(start("word"), "accept-all").0.status).to_contain("no tracked changes")
 
+describe "Nested lists":
+    it "Tab and Shift Tab move items, Enter on an empty item goes back out":
+        var s = run_command(start("word"), "new!").0
+        s = run_command(office_native_type(s, "a"), "kind:5").0
+        # The first item has nothing to go under.
+        s = press_key(s, 9, 0)
+        expect(s.word.kinds[0]).to_equal(5)
+        s = office_native_type(press_key(s, 13, 0), "b")
+        s = press_key(s, 9, 0)
+        expect(s.word.kinds[1]).to_equal(105)
+        expect(s.word_text).to_equal("a\nb")
+        expect(press_key(s, 90, CMD).word.kinds[1]).to_equal(5)
+        s = press_key(s, 13, 0)
+        expect(s.word.kinds[2]).to_equal(105)
+        s = press_key(s, 13, 0)
+        expect(s.word.kinds[2]).to_equal(5)
+        s = press_key(s, 13, 0)
+        expect(s.word.kinds[2]).to_equal(0)
+        expect(s.word_text).to_equal("a\nb\n")
+        expect(run_command(run_command(s, "select-all").0, "outdent").0.word.kinds[1]).to_equal(5)
+        expect(save_and_open(s, "nested.docx").word.kinds[1]).to_equal(105)
+        expect(save_and_open(s, "nested.md").word.kinds[1]).to_equal(105)
+
 describe "Pivot table":
     it "summarizes the data in a new sheet, formula results included":
         var s = run_command(start("sheets"), "sheet-new").0
