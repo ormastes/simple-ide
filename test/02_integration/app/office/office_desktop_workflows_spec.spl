@@ -3,6 +3,7 @@
 # painted controls and window key events. Each app edits, undoes, saves to disk
 # and reads the file back.
 use std.spec.{describe, it, expect}
+use std.common.rich_text.attributed_text.{TextSpan, InlineStyle, RevisionDef}
 use std.io_runtime.{dir_create_all, file_exists, env_set}
 use std.nogc_sync_mut.sffi.host_heap.{heap_registry_count}
 use app.office.gui_native_host.{office_native_state_new, office_native_click, office_native_mouse_down, office_native_mouse_move, office_native_mouse_up, office_native_type, office_native_set_ime_preedit, office_native_flush_ime_preedit, office_native_handle_key_with_mods}
@@ -428,6 +429,31 @@ describe "Word comments":
         expect(t.word.comments.len()).to_equal(0)
         expect(t.word_text).to_equal("Check this number")
         expect(press_key(t, 90, CMD).word.comments.len()).to_equal(1)
+
+describe "Tracked changes":
+    it "accepts and rejects one change or all, and saves the rest":
+        var s = run_command(start("word"), "new!").0
+        s = office_native_type(s, "Pay 100 200 now")
+        val ins = TextSpan(text: "", style: InlineStyle.Normal, link_url: "", footnote_id: "", comment_id: "", revision_id: "2")
+        val del = TextSpan(text: "", style: InlineStyle.Normal, link_url: "", footnote_id: "", comment_id: "", revision_id: "1")
+        var w = s.word
+        w.styles = [w.styles[0], del, ins]
+        w.marks = [0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 0, 0, 0, 0]
+        w.revisions = [RevisionDef(id: "1", author: "Bo", kind: "delete", timestamp_text: ""), RevisionDef(id: "2", author: "Bo", kind: "insert", timestamp_text: "")]
+        s.word = w
+        s = save_and_open(s, "tracked.docx")
+        expect(s.word.revisions.len()).to_equal(2)
+        expect(run_command(s, "accept-all").0.word_text).to_equal("Pay 200 now")
+        expect(run_command(s, "reject-all").0.word_text).to_equal("Pay 100  now")
+        s.text_cursor_cp = 5
+        s.text_sel_anchor_cp = 5
+        val one = run_command(s, "accept").0
+        expect(one.word_text).to_equal("Pay 200 now")
+        expect(one.word.revisions.len()).to_equal(1)
+        expect(press_key(one, 90, CMD).word_text).to_equal("Pay 100 200 now")
+        s.word.revisions = []
+        expect(run_command(s, "reject").0.word_text).to_equal("Pay 100 200 now")
+        expect(run_command(start("word"), "accept-all").0.status).to_contain("no tracked changes")
 
 describe "Pivot table":
     it "summarizes the data in a new sheet, formula results included":
