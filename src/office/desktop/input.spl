@@ -11,6 +11,7 @@ use app.office.desktop.flow.{flow, flow_cp_at, flow_vertical, flow_line_of, Flow
 use app.office.desktop.geometry.{BODY_Y, PAGE_M, GRID_Y, ROWH_W, ROW_H, MAX_COL, MAX_ROW, body_bottom, caret_box, col_at, row_at, col_x, grid_bottom, field_lines, field_offset, field_origin, hit_box, word_flow, word_origin, word_scroll_max, slide_canvas, slide_scale, slide_el_at, el_flow, el_line_x, sheet_top, sheet_left, scroll_sheet_to}
 use app.office.desktop.sheet_ops.{a1, ref_col, ref_row, used_area}
 use app.office.desktop.menus.{shortcut_command}
+use app.office.desktop.word_model.{base_kind, is_list_kind, kind_level}
 use app.office.desktop.view_home.{preview_max_scroll}
 use app.office.desktop.view_shell.{command_enabled}
 use app.office.desktop.files.{ACCOUNT_FIELDS}
@@ -431,6 +432,15 @@ fn next_field(s: OfficeNativeState, back: bool) -> text:
         i = i + 1
     ring[(i + (if back: ring.len() - 1 else: 1)) % ring.len()]
 
+# The list item code at the caret, or -1 outside lists.
+fn caret_list(s: OfficeNativeState) -> i64:
+    val p = StudioTextBuffer.create(s.word_text).line_col_for_cp(sel_range(s).0).0
+    if p < s.word.kinds.len() and is_list_kind(s.word.kinds[p]): s.word.kinds[p] else: -1
+
+# One level up, or out of the list from its first level.
+fn leave_item(s: OfficeNativeState, code: i64) -> OfficeNativeState:
+    run_command(s, if kind_level(code) > 0: "outdent" else: "kind:0").0
+
 pub fn enter_key(state: OfficeNativeState, shift: bool, had_ime: bool) -> OfficeNativeState:
     var s = state
     if s.focus == "" and s.dlg != "" and s.dlg != "find":
@@ -461,7 +471,15 @@ pub fn enter_key(state: OfficeNativeState, shift: bool, had_ime: bool) -> Office
             val was_editing = s.sheet_session.pending_input != ""
             s = commit_cell(s)
             return move_cell(s, 0, if shift: -1 else: 1, false)
-        "word", "slides": insert_text(s, "\n")
+        "word":
+            val stb = StudioTextBuffer.create(s.word_text)
+            val r = sel_range(s)
+            val code = caret_list(s)
+            # Enter on an empty item ends that level.
+            if code >= 0 and r.0 == r.1 and stb.line_text(stb.line_col_for_cp(r.0).0) == "":
+                return leave_item(s, code)
+            insert_text(s, "\n")
+        "slides": insert_text(s, "\n")
         "planner":
             if s.task_selected != "": focus_field(s, "task_title") else: s
         _: s
@@ -473,7 +491,10 @@ pub fn tab_key(state: OfficeNativeState, shift: bool) -> OfficeNativeState:
         return if to == s.focus: s else: select_all_of(focus_field(s, to))
     match s.active_app:
         "sheets": move_cell(s, if shift: -1 else: 1, 0, false)
-        "word": insert_text(s, "    ")
+        "word":
+            if caret_list(s) >= 0:
+                return run_command(s, if shift: "outdent" else: "indent").0
+            insert_text(s, "    ")
         "slides":
             val n = s.deck[s.slide_index].elements.len()
             if n > 0:
@@ -612,8 +633,8 @@ pub fn erase_key(state: OfficeNativeState, forward: bool) -> OfficeNativeState:
         val r = sel_range(s)
         if not forward and s.active_app == "word" and s.focus == "" and r.0 == r.1:
             val at = StudioTextBuffer.create(s.word_text).line_col_for_cp(r.0)
-            if at.1 == 0 and at.0 < s.word.kinds.len() and s.word.kinds[at.0] >= 4 and s.word.kinds[at.0] <= 7:
-                return run_command(s, "kind:0").0
+            if at.1 == 0 and at.0 < s.word.kinds.len() and base_kind(s.word.kinds[at.0]) >= 4 and base_kind(s.word.kinds[at.0]) <= 7:
+                return leave_item(s, s.word.kinds[at.0])
         return delete_text(s, forward)
     if s.focus != "" or s.dlg != "":
         return s

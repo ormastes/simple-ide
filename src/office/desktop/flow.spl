@@ -6,6 +6,7 @@
 # the painted glyphs come from one layout.
 
 use app.office.desktop.ui.{Ui, ui_fonts}
+use app.office.list_levels.{list_numbers}
 use nogc_sync_mut.ui.studio_font_kit.{StudioMultiScriptFonts, studio_prefix_advances_px}
 use nogc_sync_mut.ui.studio_text_buffer.{StudioTextBuffer, stb_clamp}
 
@@ -111,18 +112,22 @@ pub fn flow(content: text, kinds: [i64], width: i64, base: i64, k: i64, page_h: 
     var out: [FlowLine] = []
     var y: i64 = 0
     var page: i64 = 0
-    var number: i64 = 0
+    var marks: [i64] = []
+    for code in kinds:
+        val depth = code / 100 + 1
+        marks.push(if code % 100 == PK_NUMBER: depth elif code % 100 == PK_BULLET: 0 - depth else: 0)
+    val numbers = list_numbers(marks)
     var p: i64 = 0
     while p < paras:
         val line = stb.line_text(p)
         val at = stb.line_start_cp(p)
         val n = stb.line_end_cp(p) - at
         val raw_kind = if p < kinds.len(): kinds[p] else: PK_TEXT
-        val kind = effective_kind(raw_kind, line)
-        number = if kind == PK_NUMBER: number + 1 else: 0
+        val kind = effective_kind(raw_kind % 100, line)
+        val number = if p < numbers.len(): numbers[p] else: 0
         val size = pk_size(kind, base)
         val lead = if kind == PK_H1: size * 13 / 10 elif kind == PK_ROW: size * 18 / 10 elif kind == PK_RULE: 0 else: size * 3 / 2
-        val indent = pk_indent(kind)
+        val indent = pk_indent(kind) * (raw_kind / 100 + 1)
         if out.len() > 0 and page_h > 0 and kind >= PK_H1 and kind <= PK_H3:
             y = y + size / 2
         elif out.len() > 0 and page_h > 0 and boxed(kind) != boxed(out[out.len() - 1].kind):

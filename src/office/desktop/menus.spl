@@ -122,7 +122,7 @@ fn format_menu(app: text) -> [text]:
     [
         "Bold|bold|Cmd B", "Italic|italic|Cmd I", "Underline|underline|Cmd U", "Strikethrough|strike|", "Code|code|Cmd E", "-",
         "Body text|kind:0|", "Heading 1|kind:1|Shift Cmd 1", "Heading 2|kind:2|Shift Cmd 2", "Heading 3|kind:3|Shift Cmd 3", "-",
-        "Bulleted list|kind:4|Shift Cmd 8", "Numbered list|kind:5|Shift Cmd 7", "Quote|kind:7|", "Code block|kind:6|"
+        "Bulleted list|kind:4|Shift Cmd 8", "Numbered list|kind:5|Shift Cmd 7", "Increase list level|indent|Tab", "Decrease list level|outdent|Shift Tab", "Quote|kind:7|", "Code block|kind:6|"
     ]
 
 pub fn shortcut_command(app: text, canon: i64, shift: bool) -> text:

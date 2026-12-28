@@ -28,8 +28,13 @@ fn para_style(name: text, para: text, props: text) -> text:
 
 fn styles_xml(run_styles: text) -> text:
     val mono = "fo:font-family=\"Courier New\""
-    val level = "<style:list-level-properties text:space-before=\"0.25in\" text:min-label-width=\"0.25in\"/>"
-    "<office:automatic-styles>" + run_styles + "<style:style style:name=\"Link\" style:family=\"text\"><style:text-properties fo:color=\"#0563c1\"/></style:style>" + para_style("P1", "fo:margin-bottom=\"0.1in\" fo:line-height=\"115%\"", "fo:font-size=\"11pt\"") + para_style("PH1", "fo:margin-top=\"0.08in\" fo:margin-bottom=\"0.07in\" fo:keep-with-next=\"always\"", "fo:font-size=\"16pt\" fo:font-weight=\"bold\" fo:color=\"#1f3864\"") + para_style("PH2", "fo:margin-top=\"0.17in\" fo:margin-bottom=\"0.07in\" fo:keep-with-next=\"always\"", "fo:font-size=\"13pt\" fo:font-weight=\"bold\" fo:color=\"#1f3864\"") + para_style("PH3", "fo:margin-top=\"0.17in\" fo:margin-bottom=\"0.07in\" fo:keep-with-next=\"always\"", "fo:font-size=\"12pt\" fo:font-weight=\"bold\" fo:color=\"#1f3864\"") + para_style("PQuote", "fo:margin-left=\"0.4in\" fo:margin-bottom=\"0.1in\" fo:border-left=\"2pt solid #bfc5ce\" fo:padding-left=\"0.12in\"", "fo:font-style=\"italic\" fo:color=\"#404040\"") + para_style("PCode", "fo:background-color=\"#f5f5f5\"", mono + " fo:font-size=\"10pt\"") + para_style("PCell", "fo:margin-bottom=\"0in\"", "fo:font-size=\"11pt\"") + para_style("PHead", "fo:margin-bottom=\"0in\"", "fo:font-size=\"11pt\" fo:font-weight=\"bold\"") + "<text:list-style style:name=\"LBullet\"><text:list-level-style-bullet text:level=\"1\" text:bullet-char=\"•\">" + level + "</text:list-level-style-bullet></text:list-style><text:list-style style:name=\"LNumber\"><text:list-level-style-number text:level=\"1\" style:num-suffix=\".\" style:num-format=\"1\">" + level + "</text:list-level-style-number></text:list-style><style:style style:name=\"TCell\" style:family=\"table-cell\"><style:table-cell-properties fo:border=\"0.5pt solid #bfc5ce\" fo:padding=\"0.05in\"/></style:style><style:style style:name=\"THead\" style:family=\"table-cell\"><style:table-cell-properties fo:border=\"0.5pt solid #bfc5ce\" fo:padding=\"0.05in\" fo:background-color=\"#e8eef7\"/></style:style></office:automatic-styles>"
+    var bullets = ""
+    var numerals = ""
+    for n in 1..11:
+        val props = "<style:list-level-properties text:space-before=\"" + (n * 25 / 100).to_text() + "." + (if n * 25 % 100 == 0: "00" else: (n * 25 % 100).to_text()) + "in\" text:min-label-width=\"0.25in\"/>"
+        bullets = bullets + "<text:list-level-style-bullet text:level=\"" + n.to_text() + "\" text:bullet-char=\"•\">" + props + "</text:list-level-style-bullet>"
+        numerals = numerals + "<text:list-level-style-number text:level=\"" + n.to_text() + "\" style:num-suffix=\".\" style:num-format=\"1\">" + props + "</text:list-level-style-number>"
+    "<office:automatic-styles>" + run_styles + "<style:style style:name=\"Link\" style:family=\"text\"><style:text-properties fo:color=\"#0563c1\"/></style:style>" + para_style("P1", "fo:margin-bottom=\"0.1in\" fo:line-height=\"115%\"", "fo:font-size=\"11pt\"") + para_style("PH1", "fo:margin-top=\"0.08in\" fo:margin-bottom=\"0.07in\" fo:keep-with-next=\"always\"", "fo:font-size=\"16pt\" fo:font-weight=\"bold\" fo:color=\"#1f3864\"") + para_style("PH2", "fo:margin-top=\"0.17in\" fo:margin-bottom=\"0.07in\" fo:keep-with-next=\"always\"", "fo:font-size=\"13pt\" fo:font-weight=\"bold\" fo:color=\"#1f3864\"") + para_style("PH3", "fo:margin-top=\"0.17in\" fo:margin-bottom=\"0.07in\" fo:keep-with-next=\"always\"", "fo:font-size=\"12pt\" fo:font-weight=\"bold\" fo:color=\"#1f3864\"") + para_style("PQuote", "fo:margin-left=\"0.4in\" fo:margin-bottom=\"0.1in\" fo:border-left=\"2pt solid #bfc5ce\" fo:padding-left=\"0.12in\"", "fo:font-style=\"italic\" fo:color=\"#404040\"") + para_style("PCode", "fo:background-color=\"#f5f5f5\"", mono + " fo:font-size=\"10pt\"") + para_style("PCell", "fo:margin-bottom=\"0in\"", "fo:font-size=\"11pt\"") + para_style("PHead", "fo:margin-bottom=\"0in\"", "fo:font-size=\"11pt\" fo:font-weight=\"bold\"") + "<text:list-style style:name=\"LBullet\">" + bullets + "</text:list-style><text:list-style style:name=\"LNumber\">" + numerals + "</text:list-style><style:style style:name=\"TCell\" style:family=\"table-cell\"><style:table-cell-properties fo:border=\"0.5pt solid #bfc5ce\" fo:padding=\"0.05in\"/></style:style><style:style style:name=\"THead\" style:family=\"table-cell\"><style:table-cell-properties fo:border=\"0.5pt solid #bfc5ce\" fo:padding=\"0.05in\" fo:background-color=\"#e8eef7\"/></style:style></office:automatic-styles>"
 
 fn spaces(s: text) -> text:
     # ODF readers fold runs of blanks; <text:s/> and <text:tab/> are kept.
@@ -83,17 +88,22 @@ pub fn odf_text_document(doc: RichDocument) -> text:
                 seen.push(letters)
                 run_styles = run_styles + run_style_xml(letters)
     var body: [text] = []
-    var open_list = ""
+    var open_lists: [text] = []    # the lists around the current item, by style
     var i: i64 = 0
     while i < doc.blocks.len():
         val b = doc.blocks[i]
         val list = if b.kind == BlockKind.BulletItem: "LBullet" elif b.kind == BlockKind.OrderedItem: "LNumber" else: ""
-        if list != open_list:
-            if open_list != "":
-                body.push("</text:list>")
-            if list != "":
-                body.push("<text:list text:style-name=\"" + list + "\">")
-            open_list = list
+        # A deeper list sits inside the item above it, so an item closes only
+        # when the next one is not deeper.
+        val depth = if list == "": 0 else: b.level + 1
+        while open_lists.len() > depth or (depth > 0 and open_lists.len() == depth and open_lists[depth - 1] != list):
+            body.push("</text:list-item></text:list>")
+            open_lists = open_lists[0:open_lists.len() - 1]
+        if depth > 0 and open_lists.len() == depth:
+            body.push("</text:list-item><text:list-item>")
+        while open_lists.len() < depth:
+            body.push("<text:list text:style-name=\"" + list + "\"><text:list-item>")
+            open_lists.push(list)
         val to = table_end(doc.blocks, i)
         if to > i:
             body.push(table_xml(doc.blocks[i:to]))
@@ -104,15 +114,15 @@ pub fn odf_text_document(doc: RichDocument) -> text:
             BlockKind.Heading1: body.push("<text:h text:style-name=\"PH1\" text:outline-level=\"1\">" + inner + "</text:h>")
             BlockKind.Heading2: body.push("<text:h text:style-name=\"PH2\" text:outline-level=\"2\">" + inner + "</text:h>")
             BlockKind.Heading3: body.push("<text:h text:style-name=\"PH3\" text:outline-level=\"3\">" + inner + "</text:h>")
-            BlockKind.BulletItem: body.push("<text:list-item><text:p>" + inner + "</text:p></text:list-item>")
-            BlockKind.OrderedItem: body.push("<text:list-item><text:p>" + inner + "</text:p></text:list-item>")
+            BlockKind.BulletItem: body.push("<text:p>" + inner + "</text:p>")
+            BlockKind.OrderedItem: body.push("<text:p>" + inner + "</text:p>")
             BlockKind.Quote: body.push(p_xml("PQuote", inner))
             BlockKind.CodeBlock: body.push(p_xml("PCode", inner))
             BlockKind.FootnoteDef: pass_do_nothing
             _: body.push(p_xml("P1", inner))
         i = i + 1
-    if open_list != "":
-        body.push("</text:list>")
+    for _l in open_lists:
+        body.push("</text:list-item></text:list>")
     "<?xml version=\"1.0\" encoding=\"UTF-8\"?><office:document " + NS + " office:mimetype=\"application/vnd.oasis.opendocument.text\">" + styles_xml(run_styles) + "<office:body><office:text>" + body.join("") + "</office:text></office:body></office:document>"
 
 # ---------------------------------------------------------------- read
@@ -220,7 +230,7 @@ pub fn odt_content_to_document(content_xml: text, title: text) -> RichDocument:
                         elif lists.len() > 0:
                             kind = if lists[lists.len() - 1]: BlockKind.OrderedItem else: BlockKind.BulletItem
                         if empty and not in_table:
-                            doc.blocks.push(DocBlock(kind: kind, spans: []))
+                            doc.blocks.push(DocBlock(kind: kind, spans: [], level: if name != "text:h" and lists.len() > 0: lists.len() - 1 else: 0))
                     else:
                         in_block = false
                         chars = ""
@@ -230,7 +240,7 @@ pub fn odt_content_to_document(content_xml: text, title: text) -> RichDocument:
                             for sp in spans:
                                 cell.push(sp)
                         else:
-                            doc.blocks.push(DocBlock(kind: kind, spans: spans))
+                            doc.blocks.push(DocBlock(kind: kind, spans: spans, level: if name != "text:h" and lists.len() > 0: lists.len() - 1 else: 0))
             "text:span":
                 if ends:
                     stack = if stack.len() > 0: stack[0:stack.len() - 1] else: stack
