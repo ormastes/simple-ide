@@ -1,0 +1,223 @@
+#![allow(primitive_api)]
+# reason: these modules pass pixels, colours, text offsets and command ids to each other.
+# Word document model for live editing. The text is one flat string (paragraphs
+# joined by newlines) so caret, IME and selection code is shared with every
+# other surface. Formatting rides beside it: one kind per paragraph and one
+# style index per codepoint. A style is a whole `TextSpan` prototype, so links,
+# footnotes, comments and tracked changes survive edits and round trips.
+
+use std.common.rich_text.attributed_text.{span_styles, span_restyled, RichDocument, DocBlock, BlockKind, TextSpan, InlineStyle, CommentDef, RevisionDef}
+use nogc_sync_mut.ui.studio_text_buffer.{StudioTextBuffer, stb_cp_len}
+
+pub struct WordDoc:
+    marks: [i64]
+    kinds: [i64]
+    styles: [TextSpan]
+    comments: [CommentDef]
+    revisions: [RevisionDef]
+
+pub fn plain_span(s: text, style: InlineStyle) -> TextSpan:
+    TextSpan(text: s, style: style, link_url: "", footnote_id: "", comment_id: "", revision_id: "")
+
+pub fn empty_word_doc() -> WordDoc:
+    WordDoc(marks: [], kinds: [0], styles: [plain_span("", InlineStyle.Normal)], comments: [], revisions: [])
+
+fn kind_code(b: BlockKind) -> i64:
+    match b:
+        BlockKind.Heading1: 1
+        BlockKind.Heading2: 2
+        BlockKind.Heading3: 3
+        BlockKind.BulletItem: 4
+        BlockKind.OrderedItem: 5
+        BlockKind.CodeBlock: 6
+        BlockKind.Quote: 7
+        BlockKind.FootnoteDef: 8
+        _: 0
+
+fn code_kind(c: i64) -> BlockKind:
+    if c == 1: BlockKind.Heading1
+    elif c == 2: BlockKind.Heading2
+    elif c == 3: BlockKind.Heading3
+    elif c == 4: BlockKind.BulletItem
+    elif c == 5: BlockKind.OrderedItem
+    elif c == 6: BlockKind.CodeBlock
+    elif c == 7: BlockKind.Quote
+    elif c == 8: BlockKind.FootnoteDef
+    else: BlockKind.Paragraph
+
+fn span_key(s: TextSpan) -> text:
+    "{span_styles(s)}\t{s.link_url}\t{s.footnote_id}\t{s.comment_id}\t{s.revision_id}"
+
+# Index of `proto` in the style table, appended when new.
+fn intern_style(styles: [TextSpan], proto: TextSpan) -> (i64, [TextSpan]):
+    val key = span_key(proto)
+    var i: i64 = 0
+    while i < styles.len():
+        if span_key(styles[i]) == key:
+            return (i, styles)
+        i = i + 1
+    var out = styles
+    out.push(TextSpan(text: "", style: proto.style, link_url: proto.link_url, footnote_id: proto.footnote_id, comment_id: proto.comment_id, revision_id: proto.revision_id, also: proto.also))
+    (out.len() - 1, out)
+
+pub fn word_from_document(doc: RichDocument) -> (text, WordDoc):
+    var parts: [text] = []
+    var marks: [i64] = []
+    var kinds: [i64] = []
+    var styles: [TextSpan] = [plain_span("", InlineStyle.Normal)]
+    for block in doc.blocks:
+        if parts.len() > 0:
+            marks.push(0)
+        val k = kind_code(block.kind)
+        kinds.push(k)
+        var line = ""
+        for sp in block.spans:
+            val res = intern_style(styles, sp)
+            styles = res.1
+            line = line + sp.text
+            # A code block may hold several lines in one span.
+            var n = stb_cp_len(sp.text)
+            while n > 0:
+                marks.push(res.0)
+                n = n - 1
+        var extra = line.split("\n").len() - 1
+        while extra > 0:
+            kinds.push(k)
+            extra = extra - 1
+        parts.push(line)
+    if kinds.len() == 0:
+        kinds.push(0)
+    (parts.join("\n"), WordDoc(marks: marks, kinds: kinds, styles: styles, comments: doc.comments, revisions: doc.revisions))
+
+pub fn word_to_document(title: text, content: text, w: WordDoc) -> RichDocument:
+    var doc = RichDocument.new(title)
+    doc.comments = w.comments
+    doc.revisions = w.revisions
+    val stb = StudioTextBuffer.create(content)
+    var blocks: [DocBlock] = []
+    var p: i64 = 0
+    while p < stb.line_count():
+        val s0 = stb.line_start_cp(p)
+        val s1 = stb.line_end_cp(p)
+        var spans: [TextSpan] = []
+        var a = s0
+        while a < s1:
+            val m = if a < w.marks.len(): w.marks[a] else: 0
+            var b = a + 1
+            while b < s1 and b < w.marks.len() and w.marks[b] == m:
+                b = b + 1
+            val st = w.styles[m]
+            spans.push(TextSpan(text: stb.slice_cp(a, b), style: st.style, link_url: st.link_url, footnote_id: st.footnote_id, comment_id: st.comment_id, revision_id: st.revision_id, also: st.also))
+            a = b
+        if spans.len() == 0:
+            spans.push(plain_span("", InlineStyle.Normal))
+        blocks.push(DocBlock(kind: code_kind(if p < w.kinds.len(): w.kinds[p] else: 0), spans: spans))
+        p = p + 1
+    doc.blocks = blocks
+    doc
+
+pub fn word_splice(before: text, w: WordDoc, s0: i64, s1: i64, rep: text) -> WordDoc:
+    """Formatting after `before[s0:s1]` is replaced by `rep`. Inserted text
+    takes the style left of the caret; new paragraphs continue lists only."""
+    val stb = StudioTextBuffer.create(before)
+    val l0 = stb.line_col_for_cp(s0).0
+    val l1 = stb.line_col_for_cp(s1).0
+    var left: i64 = 0
+    if s0 > 0 and s0 - 1 < w.marks.len() and stb.codepoint_at(s0 - 1) != 10:
+        left = w.marks[s0 - 1]
+    elif s1 > s0 and s0 < w.marks.len():
+        left = w.marks[s0]
+    # Footnote and comment anchors mark one place; typing must not extend them.
+    if w.styles[left].footnote_id != "" or w.styles[left].comment_id != "":
+        left = 0
+    var marks: [i64] = []
+    var i: i64 = 0
+    while i < s0 and i < w.marks.len():
+        marks.push(w.marks[i])
+        i = i + 1
+    var n = stb_cp_len(rep)
+    while n > 0:
+        marks.push(left)
+        n = n - 1
+    i = s1
+    while i < w.marks.len():
+        marks.push(w.marks[i])
+        i = i + 1
+    var kinds: [i64] = []
+    i = 0
+    while i <= l0 and i < w.kinds.len():
+        kinds.push(w.kinds[i])
+        i = i + 1
+    val cur = if l0 < w.kinds.len(): w.kinds[l0] else: 0
+    val next = if cur == 4 or cur == 5 or cur == 6 or cur == 7: cur else: 0
+    var breaks = rep.split("\n").len() - 1
+    while breaks > 0:
+        kinds.push(next)
+        breaks = breaks - 1
+    i = l1 + 1
+    while i < w.kinds.len():
+        kinds.push(w.kinds[i])
+        i = i + 1
+    WordDoc(marks: marks, kinds: kinds, styles: w.styles, comments: w.comments, revisions: w.revisions)
+
+# The styles of the character before the caret, letters of "biusc".
+pub fn word_style_at(w: WordDoc, cp: i64) -> text:
+    val at = if cp > 0: cp - 1 else: 0
+    if at < w.marks.len(): span_styles(w.styles[w.marks[at]]) else: ""
+
+pub fn toggled(styles: text, letter: text) -> text:
+    if styles.contains(letter): styles.replace(letter, "") else: styles + letter
+
+pub fn word_set_style(w: WordDoc, s0: i64, s1: i64, letter: text) -> WordDoc:
+    """Add the style to [s0, s1); when the whole range has it already, take
+    it away instead. Other styles stay."""
+    var all = s1 > s0
+    var i = s0
+    while i < s1 and i < w.marks.len():
+        all = all and span_styles(w.styles[w.marks[i]]).contains(letter)
+        i = i + 1
+    restyle(w, s0, s1, \have: if all: have.replace(letter, "") else: have + letter)
+
+pub fn word_put_styles(w: WordDoc, s0: i64, s1: i64, styles: text) -> WordDoc:
+    """Give [s0, s1) exactly these styles."""
+    restyle(w, s0, s1, \have: styles)
+
+fn restyle(w: WordDoc, s0: i64, s1: i64, change: fn(text) -> text) -> WordDoc:
+    var marks = w.marks
+    var styles = w.styles
+    var i = s0
+    while i < s1 and i < marks.len():
+        val o = styles[marks[i]]
+        val res = intern_style(styles, span_restyled(o, change(span_styles(o))))
+        styles = res.1
+        marks[i] = res.0
+        i = i + 1
+    WordDoc(marks: marks, kinds: w.kinds, styles: styles, comments: w.comments, revisions: w.revisions)
+
+pub fn word_set_link(w: WordDoc, s0: i64, s1: i64, url: text) -> WordDoc:
+    var marks = w.marks
+    var styles = w.styles
+    var i = s0
+    while i < s1 and i < marks.len():
+        val o = styles[marks[i]]
+        val res = intern_style(styles, TextSpan(text: "", style: o.style, link_url: url, footnote_id: o.footnote_id, comment_id: o.comment_id, revision_id: o.revision_id, also: o.also))
+        styles = res.1
+        marks[i] = res.0
+        i = i + 1
+    WordDoc(marks: marks, kinds: w.kinds, styles: styles, comments: w.comments, revisions: w.revisions)
+
+pub fn word_set_kind(content: text, w: WordDoc, s0: i64, s1: i64, kind: i64) -> WordDoc:
+    """Set the paragraph kind for every paragraph the range touches; a second
+    use of the same list kind turns the list off."""
+    val stb = StudioTextBuffer.create(content)
+    val l0 = stb.line_col_for_cp(s0).0
+    val l1 = stb.line_col_for_cp(s1).0
+    var kinds = w.kinds
+    while kinds.len() < stb.line_count():
+        kinds.push(0)
+    val target = if kinds[l0] == kind and kind >= 4: 0 else: kind
+    var i = l0
+    while i <= l1:
+        kinds[i] = target
+        i = i + 1
+    WordDoc(marks: w.marks, kinds: kinds, styles: w.styles, comments: w.comments, revisions: w.revisions)

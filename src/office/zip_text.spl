@@ -1,0 +1,18 @@
+# Text members of zip packages (DOCX, XLSX, PPTX, ODF), encoded as UTF-8.
+#
+# std's zip_text_file / zip_extract_text map one character to one byte in
+# compiled code, which destroys every non-ASCII character. The byte-level zip
+# calls are sound, so only the text conversion lives here.
+# Fixed in ormastes/simple after 2026-12-28; drop this file once that is released.
+
+use std.nogc_sync_mut.archive.zip.{zip_extract, ZipFile}
+use std.common.text_bytes.{bytes_to_text}
+
+pub fn zip_text_file(name: text, content: text) -> ZipFile:
+    ZipFile(name: name, data: content.bytes())
+
+# reason: a zip package is raw bytes
+@allow(primitive_api)
+pub fn zip_extract_text(package: [u8], name: text) -> text:
+    """A member as text, "" when it is absent."""
+    bytes_to_text(zip_extract(package, name) ?? [])

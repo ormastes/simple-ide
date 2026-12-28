@@ -82,7 +82,7 @@ describe "table_insert_row: insert a row at given index":
         # Verify order: header, separator, X Y, A1 A2, B1 B2
         val lines = text.split("\n")
         expect(lines.len()).to_equal(5)
-        expect(lines.get(2)).to_contain("X")
+        expect(lines[2]).to_contain("X")
 
     it "inserts at end of table (row_index=2)":
         val table_md = "| H1 | H2 |\n|---|---|\n| A1 | A2 |\n| B1 | B2 |"
@@ -91,7 +91,7 @@ describe "table_insert_row: insert a row at given index":
         val text = _get_table_text(new_doc, 0)
         expect(text).to_contain("| Z1 | Z2 |")
         val lines = text.split("\n")
-        expect(lines.get(4)).to_contain("Z1")
+        expect(lines[4]).to_contain("Z1")
 
     it "returns unchanged doc for out-of-range block":
         val table_md = "| H1 | H2 |\n|---|---|\n| A1 | A2 |"

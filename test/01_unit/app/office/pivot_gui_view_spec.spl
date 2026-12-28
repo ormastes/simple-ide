@@ -137,10 +137,10 @@ describe "pivot session":
         expect(session.last_error).to_equal("")
         val view = pivot_session_view(session)
         val lines = view.text_dump.split("\n")
-        # East/A = (10+5)/2 = 7.5, East/B = 20/1 = 20, East row = (10+20+5)/3 = 11.666666666666666
-        expect(lines[2]).to_equal("East|7.5|20|11.666666666666666")
-        # West/A = 30/1 = 30, West/B = (40+15)/2 = 27.5, West row = (30+40+15)/3 = 28.333333333333332
-        expect(lines[3]).to_equal("West|30|27.5|28.333333333333332")
+        # East/A = (10+5)/2 = 7.5, East/B = 20/1 = 20, East row = (10+20+5)/3 = 11.6666666666667
+        expect(lines[2]).to_equal("East|7.5|20|11.6666666666667")
+        # West/A = 30/1 = 30, West/B = (40+15)/2 = 27.5, West row = (30+40+15)/3 = 28.3333333333333
+        expect(lines[3]).to_equal("West|30|27.5|28.3333333333333")
         # col A avg = (10+30+5)/3 = 15, col B avg = (20+40+15)/3 = 25, grand = 120/6 = 20
         expect(lines[4]).to_equal("Grand Total|15|25|20")
 

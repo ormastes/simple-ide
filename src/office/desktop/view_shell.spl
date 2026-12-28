@@ -1,0 +1,464 @@
+#![allow(primitive_api)]
+# reason: these modules pass pixels, colours, text offsets and command ids to each other.
+# Window chrome shared by every Office app: menu bar, toolbar, status bar,
+# text fields, menus and dialogs.
+
+use app.office.desktop.ui.{Ui, argb, with_alpha}
+use app.office.desktop.state.{OfficeNativeState, doc_name, doc_dirty, doc_path, app_slot, office_title, field_get, office_native_ime_allowed, typing_styles}
+use app.office.desktop.menus.{menu_names, menu_items, item_part}
+use app.office.desktop.flow.{flow_selection, flow_caret, flow_underline}
+use app.office.desktop.geometry.{MENU_H, TOOL_H, STAT_H, BODY_Y, field_shown, field_lines, field_offset, field_origin}
+use app.office.desktop.word_model.{word_style_at}
+use app.office.desktop.files.{app_formats, save_type, mail_account}
+use app.office.sheets.cell_format.{formats_get}
+use nogc_sync_mut.ui.studio_text_buffer.{StudioTextBuffer}
+
+pub fn draw_field(ui: Ui, s: OfficeNativeState, name: text, x: i64, y: i64, w: i64, h: i64, hint: text):
+    """Text field bound to the state field `name`."""
+    val on = s.focus == name
+    ui.round(x, y, w, h, 6, ui.pal.well)
+    ui.frame(x, y, w, h, 6, if on: ui.pal.accent else: ui.pal.line)
+    ui.hit("field:" + name, x, y, w, h)
+    val sh = field_shown(s, name)
+    val lines = field_lines(s, name, sh.content, w)
+    val off = field_offset(name, lines, sh.caret, w, h)
+    val o = field_origin(name, x, y, h)
+    ui.clip(x + 4, y + 2, w - 8, h - 4)
+    if sh.content == "":
+        ui.label(o.0, o.1, 19, hint, with_alpha(ui.pal.dim, 170), 13)
+    flow_selection(ui, lines, o.0 - off.0, o.1 - off.1, sh.a, sh.b, with_alpha(ui.pal.accent, 70))
+    val stb = StudioTextBuffer.create(sh.content)
+    for ln in lines:
+        val ly = o.1 + ln.y - off.1
+        if ly > y - 20 and ly < y + h:
+            ui.label(o.0 - off.0, ly, ln.h, stb.slice_cp(ln.s, ln.e), ui.pal.ink, 13)
+    if on and sh.caret >= 0:
+        flow_underline(ui, lines, o.0 - off.0, o.1 - off.1, sh.u0, sh.u1, ui.pal.accent)
+        flow_caret(ui, lines, o.0 - off.0, o.1 - off.1, sh.caret, ui.pal.ink)
+    ui.unclip()
+
+pub fn empty_note(ui: Ui, x: i64, y: i64, w: i64, title: text, note: text):
+    ui.centered(x, y, w, 24, title, ui.pal.ink, 15)
+    ui.centered(x, y + 26, w, 20, note, ui.pal.dim, 13)
+
+# ---------------------------------------------------------------- menu bar
+
+fn menu_x(ui: Ui, s: OfficeNativeState, idx: i64) -> i64:
+    var x: i64 = 48
+    var i: i64 = 0
+    val names = menu_names(s.active_app)
+    while i < idx and i < names.len():
+        x = x + ui.text_w(names[i], 13) + 22
+        i = i + 1
+    x
+
+pub fn draw_menu_bar(ui: Ui, s: OfficeNativeState):
+    val pal = ui.pal
+    ui.rect(0, 0, s.win_w, MENU_H, pal.chrome)
+    ui.app_icon(if s.active_app == "counter": "launcher" else: s.active_app, 12, 8, 24)
+    ui.hit("cmd:home", 8, 4, 32, 32)
+    val names = menu_names(s.active_app)
+    var i: i64 = 0
+    while i < names.len():
+        val x = menu_x(ui, s, i)
+        val w = ui.text_w(names[i], 13) + 22
+        if s.menu_open == i:
+            ui.round(x, 7, w, 26, 6, pal.soft)
+        elif ui.over(x, 7, w, 26):
+            ui.round(x, 7, w, 26, 6, pal.hover)
+        ui.centered(x, 7, w, 26, names[i], pal.ink, 13)
+        ui.hit("menu:" + i.to_text(), x, 4, w, 32)
+        i = i + 1
+    # The document name, centred when the menus leave room.
+    val name = if app_slot(s.active_app) < 0: "Simple Office" elif s.active_app == "mail" and doc_path(s) == "": "Mailbox" else: doc_name(s)
+    val shown = ui.fit(name + (if doc_dirty(s): " - Edited" else: ""), 360, 13)
+    val nw = ui.text_w(shown, 13)
+    val left = menu_x(ui, s, names.len()) + 20
+    val mid = (s.win_w - nw) / 2
+    ui.strong(if mid > left: mid else: left, 0, MENU_H, shown, pal.ink, 13)
+    val app = office_title(s.active_app)
+    if app != name:
+        ui.right(s.win_w - 260, 0, 246, MENU_H, app, pal.dim, 13)
+    ui.rect(0, MENU_H - 1, s.win_w, 1, pal.line)
+
+pub fn draw_open_menu(ui: Ui, s: OfficeNativeState):
+    if s.menu_open < 0:
+        return
+    val pal = ui.pal
+    val names = menu_names(s.active_app)
+    val items = menu_items(s.active_app, names[s.menu_open])
+    ui.hit("menu:close", 0, MENU_H, s.win_w, s.win_h - MENU_H)
+    var w: i64 = 200
+    var h: i64 = 12
+    for it in items:
+        val need = ui.text_w(item_part(it, 0), 13) + ui.text_w(item_part(it, 2), 12) + 76
+        w = if need > w: need else: w
+        h = h + (if it == "-": 9 else: 26)
+    val x = menu_x(ui, s, s.menu_open)
+    val y = MENU_H - 2
+    ui.card(x, y, w, h, 8, pal.card)
+    ui.hit("menu:body", x, y, w, h)
+    var iy = y + 6
+    for it in items:
+        if it == "-":
+            ui.rect(x + 10, iy + 4, w - 20, 1, pal.line)
+            iy = iy + 9
+        else:
+            val cmd = item_part(it, 1)
+            val can = command_enabled(s, cmd)
+            val hot = can and ui.over(x + 4, iy, w - 8, 26)
+            if hot:
+                ui.round(x + 5, iy, w - 10, 26, 5, pal.accent)
+            val c = if hot: argb(255, 255, 255, 255) elif can: pal.ink else: with_alpha(pal.dim, 130)
+            if command_on(s, cmd):
+                ui.line(x + 14, iy + 13, x + 17, iy + 17, c, 2)
+                ui.line(x + 17, iy + 17, x + 23, iy + 9, c, 2)
+            ui.label(x + 32, iy, 26, item_part(it, 0), c, 13)
+            ui.right(x, iy, w - 14, 26, item_part(it, 2), if hot: c else: with_alpha(pal.dim, if can: 255 else: 130), 12)
+            if can:
+                ui.hit("cmd:" + cmd, x + 4, iy, w - 8, 26)
+            iy = iy + 26
+
+fn has_history(s: OfficeNativeState, redo: bool) -> bool:
+    for u in (if redo: s.redo_stack else: s.undo_stack):
+        if u.app == s.active_app:
+            return true
+    false
+
+pub fn command_enabled(s: OfficeNativeState, cmd: text) -> bool:
+    if s.preview and s.active_app != "launcher":
+        return ["preview", "home", "quit", "save", "saveas", "about", "shortcuts", "open", "new"].contains(cmd) or cmd.starts_with("theme:")
+    match cmd:
+        "undo": has_history(s, false)
+        "redo": has_history(s, true)
+        "slide-del": s.deck.len() > 1
+        "slide-up": s.slide_index > 0
+        "slide-down": s.slide_index < s.deck.len() - 1
+        "delete": s.active_app != "slides" or s.slide_el >= 0
+        "task-del", "task-left", "task-right", "pri:Low", "pri:Medium", "pri:High", "pri:Urgent": s.task_selected != ""
+        "reply", "forward", "star", "unread", "mail-del", "mail-inbox": s.mail_selected != ""
+        "sheet-del": s.sheets.len() > 1
+        "filter-clear": s.sheet_session.sheet.hidden_rows.len() > 0
+        "link": s.text_sel_anchor_cp != s.text_cursor_cp
+        "cut", "copy": s.active_app == "sheets" or (office_native_ime_allowed(s) and s.text_sel_anchor_cp != s.text_cursor_cp)
+        "paste", "select-all": office_native_ime_allowed(s)
+        _: true
+
+# Commands that mark a current choice.
+pub fn command_on(s: OfficeNativeState, cmd: text) -> bool:
+    if cmd.starts_with("theme:"):
+        return cmd == "theme:" + s.theme_id
+    if cmd.starts_with("view:"):
+        return cmd == "view:" + s.plan_view
+    if cmd == "preview":
+        return s.preview
+    if s.active_app == "slides" and s.slide_index < s.deck.len():
+        if cmd.starts_with("tr:"):
+            return cmd == "tr:" + s.deck[s.slide_index].transition
+        if cmd.starts_with("bg:"):
+            return cmd == "bg:" + s.deck[s.slide_index].background.lower()
+        if cmd.starts_with("template:"):
+            return cmd == "template:" + s.deck[s.slide_index].template
+    if s.active_app == "word":
+        if cmd.starts_with("kind:"):
+            val p = StudioTextBuffer.create(s.word_text).line_col_for_cp(s.text_cursor_cp).0
+            return cmd == "kind:" + (if p < s.word.kinds.len(): s.word.kinds[p] else: 0).to_text()
+        val at = if s.text_sel_anchor_cp < s.text_cursor_cp: s.text_cursor_cp elif s.text_sel_anchor_cp > s.text_cursor_cp: s.text_cursor_cp + 1 else: s.text_cursor_cp
+        val st = if s.text_sel_anchor_cp == s.text_cursor_cp: typing_styles(s) else: word_style_at(s.word, at)
+        return (cmd == "bold" and st.contains("b")) or (cmd == "italic" and st.contains("i")) or (cmd == "underline" and st.contains("u")) or (cmd == "code" and st.contains("c")) or (cmd == "strike" and st.contains("s"))
+    if s.active_app == "sheets":
+        val spec = formats_get(s.formats[s.sheet_idx], s.sheet_session.selected_ref)
+        if cmd == "bold":
+            return spec.bold
+        if cmd.starts_with("num:"):
+            return cmd == "num:" + spec.num_fmt
+        if cmd.starts_with("al:"):
+            return cmd == "al:" + s.sheet_session.sheet.get_cell(s.sheet_session.selected_ref).style.align
+    false
+
+# ---------------------------------------------------------------- toolbar
+
+# "command icon" pairs; "-" separates groups.
+fn toolbar_items(app: text) -> [text]:
+    match app:
+        "word" => [
+            "save save", "undo undo", "redo redo", "-", "bold bold", "italic italic", "underline underline", "strike strike", "-",
+            "kind:4 bullets", "kind:5 numbers", "table table", "-", "find search", "preview globe"
+        ]
+        "sheets" => [
+            "save save", "undo undo", "redo redo", "-", "cut cut", "copy copy", "paste paste", "-", "bold bold",
+            "al:start align-left", "al:center align-center", "al:right align-right", "-",
+            "fn:SUM sum", "sort-asc sort-asc", "sort-desc sort-desc", "filter filter", "chart:bar chart", "-", "find search"
+        ]
+        "slides" => [
+            "save save", "undo undo", "redo redo", "-", "slide:title_content plus", "slide-dup copy", "slide-del trash", "-",
+            "textbox textbox", "slide-table table", "-", "present play"
+        ]
+        "mail" => ["save save", "undo undo", "redo redo", "-", "mail-get download", "reply reply", "forward forward-mail", "star star", "mail-del trash"]
+        "planner" => ["save save", "undo undo", "redo redo", "-", "view:board board", "view:list bullets", "view:calendar calendar", "-", "task-del trash"]
+        _ => []
+
+pub fn draw_toolbar(ui: Ui, s: OfficeNativeState):
+    val pal = ui.pal
+    ui.rect(0, MENU_H, s.win_w, TOOL_H, pal.bar)
+    ui.rect(0, BODY_Y - 1, s.win_w, 1, pal.line)
+    val y = MENU_H + 8
+    var x: i64 = 12
+    match s.active_app:
+        "mail":
+            ui.button("cmd:compose", "New message", x, y - 1, 118, 30, true)
+            x = x + 130
+        "planner":
+            ui.button("cmd:task-new", "New task", x, y - 1, 92, 30, true)
+            x = x + 104
+        _: pass_do_nothing
+    for it in toolbar_items(s.active_app):
+        if it == "-":
+            ui.rect(x + 5, y + 4, 1, 20, pal.line)
+            x = x + 11
+        else:
+            val f = it.split(" ")
+            ui.tool(f[0], f[1], x, y, command_on(s, f[0]), command_enabled(s, f[0]))
+            x = x + 32
+    if s.active_app == "word":
+        ui.label(x + 12, y, 28, paragraph_name(s), pal.dim, 13)
+    if s.active_app == "mail":
+        draw_field(ui, s, "search", s.win_w - 292, y - 1, 280, 30, "Search mail")
+
+fn paragraph_name(s: OfficeNativeState) -> text:
+    val p = StudioTextBuffer.create(s.word_text).line_col_for_cp(s.text_cursor_cp).0
+    match (if p < s.word.kinds.len(): s.word.kinds[p] else: 0):
+        1: "Heading 1"
+        2: "Heading 2"
+        3: "Heading 3"
+        4: "Bulleted list"
+        5: "Numbered list"
+        6: "Code block"
+        7: "Quote"
+        8: "Footnote"
+        _: "Body text"
+
+# Pointer hint for the control under the mouse.
+pub fn hint_for(s: OfficeNativeState, id: text) -> text:
+    if not id.starts_with("cmd:"):
+        return ""
+    val cmd = id.slice(4, id.byte_len())
+    for name in menu_names(s.active_app):
+        for it in menu_items(s.active_app, name):
+            if item_part(it, 1) == cmd:
+                val keys = item_part(it, 2)
+                return item_part(it, 0) + (if keys == "": "" else: "   " + keys)
+    ""
+
+# ---------------------------------------------------------------- status bar
+
+pub fn draw_status(ui: Ui, s: OfficeNativeState, detail: text):
+    val pal = ui.pal
+    val y = s.win_h - STAT_H
+    ui.rect(0, y, s.win_w, STAT_H, pal.chrome)
+    ui.rect(0, y, s.win_w, 1, pal.line)
+    ui.label(14, y, STAT_H, ui.fit(s.status, s.win_w / 2, 12), pal.dim, 12)
+    ui.right(s.win_w / 2, y, s.win_w / 2 - 14, STAT_H, detail, pal.dim, 12)
+
+# ---------------------------------------------------------------- dialogs
+
+pub fn wrap_words(ui: Ui, s: text, w: i64, size: i64) -> [text]:
+    var out: [text] = []
+    var line = ""
+    for word in s.split(" "):
+        val next = if line == "": word else: line + " " + word
+        if ui.text_w(next, size) > w and line != "":
+            out.push(line)
+            line = word
+        else:
+            line = next
+    out.push(line)
+    out
+
+fn draw_note(ui: Ui, s: text, x: i64, y: i64, w: i64) -> i64:
+    var ly = y
+    for line in wrap_words(ui, s, w, 13):
+        ui.label(x, ly, 20, ui.fit(line, w, 13), ui.pal.dim, 13)
+        ly = ly + 20
+    ly
+
+pub fn draw_dialog(ui: Ui, s: OfficeNativeState):
+    if s.dlg == "":
+        return
+    if s.dlg == "find":
+        draw_find(ui, s)
+        return
+    val pal = ui.pal
+    ui.rect(0, 0, s.win_w, s.win_h, argb(8, 12, 20, if pal.light: 70 else: 130))
+    ui.hit("modal", 0, 0, s.win_w, s.win_h)
+    if s.dlg == "open" or s.dlg == "save":
+        draw_file_dialog(ui, s)
+        return
+    if s.dlg == "shortcuts":
+        draw_shortcuts(ui, s)
+        return
+    if s.dlg == "account":
+        draw_account(ui, s)
+        return
+    val w: i64 = 440
+    val body = if s.dlg == "about": "Word, Sheets, Slides, Mail and Planner. Built in Simple on Engine2D and Simple Web. Drawing with " + s.last_frame.resolved_backend + "." else: s.dlg_note
+    val rows = wrap_words(ui, body, w - 48, 13).len()
+    val field = s.dlg == "prompt"
+    val h = 118 + rows * 20 + (if field: 44 else: 0)
+    val x = (s.win_w - w) / 2
+    val y = (s.win_h - h) / 3
+    ui.card(x, y, w, h, 12, pal.card)
+    ui.strong(x + 24, y + 18, 24, ui.fit(s.dlg_title, w - 48, 16), pal.ink, 16)
+    val ny = draw_note(ui, body, x + 24, y + 48, w - 48)
+    if field:
+        draw_field(ui, s, "prompt", x + 24, ny + 6, w - 48, 32, "")
+    val by = y + h - 50
+    match s.dlg:
+        "confirm":
+            ui.button("cmd:dlg:ok", "Save", x + w - 110, by, 86, 32, true)
+            ui.button("cmd:dlg:cancel", "Cancel", x + w - 206, by, 86, 32, false)
+            ui.button("cmd:dlg:discard", "Don't save", x + 24, by, 104, 32, false)
+        "replace":
+            ui.button("cmd:dlg:ok", "Replace", x + w - 110, by, 86, 32, true)
+            ui.button("cmd:dlg:cancel", "Cancel", x + w - 206, by, 86, 32, false)
+        "lossy":
+            ui.button("cmd:dlg:ok", "Save anyway", x + w - 142, by, 118, 32, true)
+            ui.button("cmd:dlg:cancel", "Cancel", x + w - 238, by, 86, 32, false)
+        "prompt":
+            ui.button("cmd:dlg:ok", "OK", x + w - 110, by, 86, 32, true)
+            ui.button("cmd:dlg:cancel", "Cancel", x + w - 206, by, 86, 32, false)
+        _: ui.button("cmd:dlg:ok", "OK", x + w - 110, by, 86, 32, true)
+
+fn draw_account(ui: Ui, s: OfficeNativeState):
+    val pal = ui.pal
+    val w: i64 = 520
+    val note = wrap_words(ui, s.dlg_note, w - 48, 13).len() * 20
+    val h = 376 + note
+    val x = (s.win_w - w) / 2
+    val y = (s.win_h - h) / 3
+    ui.card(x, y, w, h, 12, pal.card)
+    ui.strong(x + 24, y + 18, 24, s.dlg_title, pal.ink, 16)
+    val top = draw_note(ui, s.dlg_note, x + 24, y + 48, w - 48) + 10
+    val typed = mail_account(s)
+    val has = field_get(s, "acct_addr").contains("@")
+    val labels = ["Your name", "E-mail", "User name", "Password", "Outgoing (SMTP)", "Incoming (IMAP)"]
+    val names = ["acct_name", "acct_addr", "acct_user", "acct_pass", "acct_smtp", "acct_imap"]
+    val hints = ["Shown to people you write to", "name@example.com", if has: typed.address else: "Same as e-mail", "", if has: typed.smtp_host else: "smtp.example.com", if has: typed.imap_host else: "imap.example.com"]
+    var i: i64 = 0
+    while i < 6:
+        val fy = top + i * 40
+        ui.label(x + 24, fy, 32, labels[i], pal.dim, 13)
+        draw_field(ui, s, names[i], x + 152, fy, if i < 4: w - 176 else: w - 264, 32, hints[i])
+        if i >= 4:
+            draw_field(ui, s, if i == 4: "acct_sport" else: "acct_iport", x + w - 104, fy, 80, 32, if i == 4: "465" else: "993")
+        i = i + 1
+    val by = y + h - 50
+    ui.button("cmd:dlg:ok", "Connect", x + w - 118, by, 94, 32, true)
+    ui.button("cmd:dlg:cancel", "Cancel", x + w - 214, by, 86, 32, false)
+
+fn draw_file_dialog(ui: Ui, s: OfficeNativeState):
+    val pal = ui.pal
+    val w: i64 = 620
+    val h: i64 = 460
+    val x = (s.win_w - w) / 2
+    val y = (s.win_h - h) / 3
+    val saving = s.dlg == "save"
+    ui.card(x, y, w, h, 12, pal.card)
+    ui.strong(x + 24, y + 16, 24, s.dlg_title, pal.ink, 16)
+    ui.button("cmd:dlg:up", "Up", x + 24, y + 50, 56, 28, false)
+    val parts = s.dlg_dir.split("/")
+    ui.label(x + 92, y + 50, 28, tail_fit(ui, s.dlg_dir, w - 116), pal.dim, 13)
+    val ly = y + 88
+    val lh = h - 88 - (if saving: 138 else: 104)
+    ui.round(x + 24, ly, w - 48, lh, 6, pal.well)
+    ui.frame(x + 24, ly, w - 48, lh, 6, pal.line)
+    ui.hit("dlg:list", x + 24, ly, w - 48, lh)
+    ui.clip(x + 25, ly + 1, w - 50, lh - 2)
+    val picked = field_get(s, "path")
+    var i: i64 = 0
+    while i < s.dlg_items.len():
+        val iy = ly + 4 + i * 26 - s.dlg_scroll
+        if iy > ly - 26 and iy < ly + lh:
+            val name = s.dlg_items[i]
+            val folder = name.ends_with("/")
+            if name == picked:
+                ui.round(x + 28, iy, w - 56, 26, 5, pal.soft)
+            elif ui.over(x + 28, iy, w - 56, 26):
+                ui.round(x + 28, iy, w - 56, 26, 5, pal.hover)
+            ui.glyph(if folder: "folder" else: "file", x + 38, iy + 5, 16, if folder: pal.accent_ink else: pal.dim)
+            ui.label(x + 64, iy, 26, ui.fit(if folder: name.slice(0, name.byte_len() - 1) else: name, w - 110, 13), pal.ink, 13)
+            if iy >= ly - 4 and iy + 20 < ly + lh:
+                ui.hit("cmd:dlg:item=" + i.to_text(), x + 28, iy, w - 56, 26)
+        i = i + 1
+    ui.unclip()
+    if s.dlg_items.len() == 0:
+        empty_note(ui, x + 24, ly + lh / 2 - 24, w - 48, "Nothing to show here", if saving: "You can save in this folder." else: "This folder has no files this app can open.")
+    val fy = ly + lh + 12
+    ui.label(x + 24, fy, 30, "Name", pal.dim, 13)
+    draw_field(ui, s, "path", x + 76, fy, w - 100, 30, if saving: "File name" else: "Choose a file or type a path")
+    if saving:
+        ui.label(x + 24, fy + 38, 28, "Type", pal.dim, 13)
+        var tx = x + 76
+        val cur = save_type(picked)
+        for ext in app_formats(s.active_app):
+            val on = ext == cur
+            val tw = ui.text_w("." + ext, 13) + 22
+            ui.round(tx, fy + 39, tw, 26, 13, if on: pal.accent else: pal.well)
+            if not on:
+                ui.frame(tx, fy + 39, tw, 26, 13, pal.line)
+            ui.centered(tx, fy + 39, tw, 26, "." + ext, if on: argb(255, 255, 255, 255) else: pal.ink, 13)
+            ui.hit("cmd:dlg:type=" + ext, tx, fy + 39, tw, 26)
+            tx = tx + tw + 8
+    val by = y + h - 46
+    ui.label(x + 24, by, 32, ui.fit(s.dlg_note, w - 260, 13), argb(200, 60, 48, 255), 13)
+    ui.button("cmd:dlg:ok", if saving: "Save" else: "Open", x + w - 110, by, 86, 32, true)
+    ui.button("cmd:dlg:cancel", "Cancel", x + w - 206, by, 86, 32, false)
+
+# The end of a path says more than its start.
+pub fn tail_fit(ui: Ui, path: text, w: i64) -> text:
+    var out = path
+    var parts = path.split("/")
+    while ui.text_w(out, 13) > w and parts.len() > 2:
+        parts = parts[1:parts.len()]
+        out = ".../" + parts.join("/")
+    out
+
+fn draw_find(ui: Ui, s: OfficeNativeState):
+    val pal = ui.pal
+    val w: i64 = 372
+    val x = s.win_w - w - 24
+    val y = BODY_Y + 14
+    ui.card(x, y, w, 158, 10, pal.card)
+    ui.hit("dlg:find", x, y, w, 158)
+    ui.strong(x + 16, y + 8, 26, s.dlg_title, pal.ink, 13)
+    ui.tool("dlg:cancel", "close", x + w - 38, y + 6, false, true)
+    draw_field(ui, s, "find", x + 16, y + 38, w - 32, 30, "Find")
+    draw_field(ui, s, "replace", x + 16, y + 74, w - 32, 30, "Replace with")
+    ui.label(x + 16, y + 114, 30, ui.fit(s.dlg_note, 96, 12), pal.dim, 12)
+    if s.active_app == "word":
+        ui.button("cmd:dlg:one", "Replace", x + w - 252, y + 114, 76, 30, false)
+    ui.button("cmd:dlg:all", "Replace all", x + w - 170, y + 114, 92, 30, false)
+    ui.button("cmd:dlg:ok", "Next", x + w - 72, y + 114, 56, 30, true)
+
+fn draw_shortcuts(ui: Ui, s: OfficeNativeState):
+    val pal = ui.pal
+    var rows: [text] = []
+    for name in menu_names(s.active_app):
+        for it in menu_items(s.active_app, name):
+            if it != "-" and item_part(it, 2) != "":
+                rows.push(it)
+    val w: i64 = 560
+    val lines = (rows.len() + 1) / 2
+    val h = 116 + lines * 26
+    val x = (s.win_w - w) / 2
+    val y = (s.win_h - h) / 3
+    ui.card(x, y, w, h, 12, pal.card)
+    ui.strong(x + 24, y + 16, 24, s.dlg_title, pal.ink, 16)
+    var i: i64 = 0
+    while i < rows.len():
+        val cx = x + 24 + (i / lines) * 266
+        val cy = y + 50 + (i % lines) * 26
+        ui.label(cx, cy, 26, item_part(rows[i], 0).replace("...", ""), pal.ink, 13)
+        ui.right(cx, cy, 240, 26, item_part(rows[i], 2), pal.dim, 13)
+        i = i + 1
+    ui.button("cmd:dlg:ok", "Close", x + w - 110, y + h - 48, 86, 32, true)

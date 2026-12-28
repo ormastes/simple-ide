@@ -9,7 +9,7 @@ use common.office.number.{office_parse_signed_decimal_f64}
 # Sheet
 # =========================================================================
 
-class Sheet:
+pub class Sheet:
     name: text
     cells: Dict<text, Cell>   # Key: "A1", "B2" etc.
     col_count: i32
@@ -97,8 +97,8 @@ impl Sheet:
         Strings starting with '=' become formulas, numeric strings become numbers,
         'true'/'false' become bools, everything else becomes text."""
         val trimmed = value.trim()
-        if trimmed.len() == 0:
-            me.cells = me.cells.remove(ref_str.upper())
+        if trimmed.byte_len() == 0:
+            me.cells.remove(ref_str.upper())
             return
 
         # Formula
@@ -222,7 +222,7 @@ impl Sheet:
 # Workbook
 # =========================================================================
 
-class Workbook:
+pub class Workbook:
     title: text
     sheets: [Sheet]
     active_sheet: i32

@@ -15,9 +15,9 @@ describe "flat ODF: Writer .fodt":
         val xml = document_to_fodt(doc)
         expect(xml).to_start_with("<?xml version=\"1.0\"")
         expect(xml).to_contain("office:mimetype=\"application/vnd.oasis.opendocument.text\"")
-        expect(xml).to_contain("<text:h text:outline-level=\"1\">Title</text:h>")
-        expect(xml).to_contain("<text:p>Hello.</text:p>")
-        expect(xml).to_contain("<text:list><text:list-item>")
+        expect(xml).to_contain(" text:outline-level=\"1\">Title</text:h>")
+        expect(xml).to_contain(">Hello.</text:p>")
+        expect(xml).to_contain("<text:list text:style-name=\"LBullet\"><text:list-item>")
         expect(xml).to_end_with("</office:document>")
 
     it "XML-escapes document content":

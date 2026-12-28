@@ -97,7 +97,7 @@ impl NameStore:
         val key = name.trim().upper()
         if not me.entries.contains_key(key):
             return false
-        me.entries = me.entries.remove(key)
+        me.entries.remove(key)
         true
 
     me count() -> i64:

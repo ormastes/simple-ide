@@ -1,0 +1,413 @@
+# Sending over SMTP and fetching over IMAP for the Mail app.
+#
+# Encryption is not optional: 465 and 993 speak TLS from the first byte, every
+# other port must offer STARTTLS before the password is sent. Only a server on
+# this computer may be used without it. Certificates are checked against the
+# system's trust store. Nothing here stores or prints the password.
+#
+# ponytail: one blocking exchange per call, so the window waits (at most
+# READ_MS for each answer); move it to a worker when mailboxes get large.
+#![allow(primitive_api)]
+# reason: sockets, protocol text and message bytes
+
+use app.office.mail.message.{Email, EmailAddress}
+use std.common.base_encoding.base64.{base64_encode}
+use std.io_runtime.{time_now_monotonic_ms}
+use std.nogc_sync_mut.imap.{
+    ImapTag, imap_build_login, imap_build_select, imap_build_fetch, imap_build_uid_fetch, imap_build_logout,
+    imap_build_capability, imap_build_starttls, imap_response_complete, imap_parse_fetch_response, imap_status_is_ok,
+    imap_fetch_uid, imap_fetch_flags, imap_fetch_item_prefixed
+}
+use std.nogc_sync_mut.io.host_dns.{host_dns_lookup}
+use std.nogc_sync_mut.io.tcp.{TcpStream, tcp_fd_write_text, tcp_fd_read_line_or_empty, tcp_fd_close, tcp_fd_set_read_timeout}
+use std.nogc_sync_mut.io.tls_sffi.{TlsClientConnection, tls_connect, tls_upgrade_tcp, tls_write, tls_read_timeout, tls_close}
+use std.nogc_sync_mut.smtp.connect.{smtp_command_ehlo, smtp_command_mail_from, smtp_command_rcpt_to}
+use std.nogc_sync_mut.smtp.mime_decode.{mime_parse_message, mime_message_header, mime_message_text}
+
+val READ_MS: i64 = 15000
+val FETCH_LIMIT: i64 = 50
+# A message is read up to this size; the rest (attachments) stays behind.
+val BODY_LIMIT: i64 = 262144
+
+pub struct MailAccount:
+    name: text
+    address: text
+    user: text
+    smtp_host: text
+    smtp_port: i64
+    imap_host: text
+    imap_port: i64
+
+pub struct SendResult:
+    sent: [text]            # ids of the messages the server accepted
+    error: text             # why the first of the others was not sent
+
+pub struct FetchResult:
+    emails: [Email]
+    error: text
+
+# ---------------------------------------------------------------- account
+
+fn is_local(host: text) -> bool:
+    host == "localhost" or host == "127.0.0.1" or host == "::1"
+
+fn plain_word(s: text) -> bool:
+    s != "" and not s.contains(" ") and not s.contains("\r") and not s.contains("\n") and not s.contains("<") and not s.contains(">")
+
+pub fn address_ok(a: text) -> bool:
+    val parts = a.split("@")
+    plain_word(a) and parts.len() == 2 and parts[0] != "" and parts[1] != ""
+
+pub fn account_problem(a: MailAccount) -> text:
+    """What is wrong with the settings, "" when they can be used."""
+    if not address_ok(a.address): return "Type your full e-mail address, like name@example.com."
+    if not plain_word(a.user): return "The user name cannot contain spaces."
+    if not plain_word(a.smtp_host) or not plain_word(a.imap_host): return "Type the names of the outgoing and incoming mail servers."
+    if a.smtp_port < 1 or a.smtp_port > 65535 or a.imap_port < 1 or a.imap_port > 65535: return "Server ports are numbers from 1 to 65535."
+    ""
+
+# ---------------------------------------------------------------- message
+
+fn b64_lines(s: text) -> text:
+    val all = base64_encode(s)
+    var out: [text] = []
+    var i: i64 = 0
+    while i < all.byte_len():
+        val e = if i + 76 < all.byte_len(): i + 76 else: all.byte_len()
+        out.push(all.slice(i, e))
+        i = e
+    out.join("\r\n")
+
+fn is_ascii(s: text) -> bool:
+    s.len() == s.byte_len()
+
+# RFC 2047 words of at most 42 bytes, never splitting a character.
+fn header_word(value: text) -> text:
+    val s = value.replace("\r", " ").replace("\n", " ")
+    if is_ascii(s):
+        return s
+    var words: [text] = []
+    var cur = ""
+    for ch in s.chars():
+        if cur.byte_len() + ch.byte_len() > 42:
+            words.push("=?UTF-8?B?" + base64_encode(cur) + "?=")
+            cur = ""
+        cur = cur + ch
+    words.push("=?UTF-8?B?" + base64_encode(cur) + "?=")
+    words.join("\r\n ")
+
+fn header_addr(a: EmailAddress) -> text:
+    if a.name == "":
+        return a.address
+    (if is_ascii(a.name): "\"" + header_word(a.name).replace("\\", "").replace("\"", "") + "\"" else: header_word(a.name)) + " <" + a.address + ">"
+
+fn header_addrs(list: [EmailAddress]) -> text:
+    var out: [text] = []
+    for a in list:
+        out.push(header_addr(a))
+    out.join(",\r\n ")
+
+val MONTHS: [text] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+fn two(n: i64) -> text:
+    if n < 10: "0" + n.to_text() else: n.to_text()
+
+# `day` is the UTC date "YYYY-MM-DD" of `micros`.
+pub fn mail_date(day: text, micros: i64) -> text:
+    val secs = micros / 1000000
+    val d = day.split("-")
+    val names: [text] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"]
+    names[(secs / 86400) % 7] + ", " + d[2] + " " + MONTHS[d[1].to_i64() - 1] + " " + d[0] + " " + two(secs / 3600 % 24) + ":" + two(secs / 60 % 60) + ":" + two(secs % 60) + " +0000"
+
+pub fn message_text(m: Email, a: MailAccount, day: text, micros: i64) -> text:
+    """The message as sent, without the end-of-data mark. The body is base64,
+    so no line can be mistaken for one."""
+    val sender = EmailAddress(name: a.name, address: a.address)
+    var out = "Date: " + mail_date(day, micros) + "\r\nFrom: " + header_addr(sender) + "\r\nTo: " + header_addrs(m.to) + "\r\n"
+    if m.cc.len() > 0:
+        out = out + "Cc: " + header_addrs(m.cc) + "\r\n"
+    val id = m.id + "." + micros.to_text() + "@" + a.address.split("@")[1]
+    out + "Message-ID: <" + id + ">\r\nSubject: " + header_word(m.subject) + "\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n" + b64_lines(m.body.replace("\r\n", "\n").replace("\n", "\r\n"))
+
+# "Mon, 28 Dec 2026 10:20:30 +0900" -> "2026-12-28"; other forms unchanged.
+fn day_of(date: text) -> text:
+    val rest = if date.contains(","): date.split(",")[1].trim() else: date.trim()
+    val f = rest.split(" ")
+    if f.len() < 3 or not MONTHS.contains(f[1]):
+        return date
+    f[2] + "-" + two(MONTHS.index_of(f[1]) + 1) + "-" + two(f[0].to_i64())
+
+fn html_text(html: text) -> text:
+    var src = html.replace("\r", "").replace("\n", " ")
+    for t in ["style", "script", "head"]:
+        val parts = src.split("<" + t)
+        var kept = parts[0]
+        for p in parts[1:parts.len()]:
+            val e = p.index_of("</" + t + ">")
+            kept = kept + (if e < 0: "" else: p.slice(e + t.byte_len() + 3, p.byte_len()))
+        src = kept
+    for t in ["<br>", "<br/>", "<br />", "</p>", "</div>", "</tr>", "</li>", "</h1>", "</h2>", "</h3>"]:
+        src = src.replace(t, t + "\n")
+    var out = ""
+    for p in src.split("<"):
+        val e = p.index_of(">")
+        out = out + (if e < 0: p else: p.slice(e + 1, p.byte_len()))
+    out.replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&").trim()
+
+fn one_address(value: text) -> EmailAddress:
+    val at = value.last_index_of("<")
+    if at < 0:
+        return EmailAddress(name: "", address: value.trim())
+    EmailAddress(name: value.slice(0, at).replace("\"", "").trim(), address: value.slice(at + 1, value.byte_len()).replace(">", "").trim())
+
+# Commas inside a quoted name do not separate addresses.
+fn addresses(value: text) -> [EmailAddress]:
+    var out: [EmailAddress] = []
+    var cur = ""
+    for part in value.split(","):
+        cur = if cur == "": part else: cur + "," + part
+        if cur.split("\"").len() % 2 == 1:
+            if cur.trim() != "":
+                out.push(one_address(cur))
+            cur = ""
+    out
+
+pub fn message_from_wire(raw: text, id: text, read: bool, starred: bool) -> Email:
+    val msg = mime_parse_message(raw)
+    var body = mime_message_text(msg, "text/plain")
+    if body.trim() == "":
+        body = html_text(mime_message_text(msg, "text/html"))
+    body = body.replace("\r\n", "\n").trim_end()
+    for part in msg.parts:
+        if part.filename != "":
+            body = body + "\n\n[Attachment not downloaded: " + part.filename + "]"
+    Email(
+        id: id, from_addr: one_address(mime_message_header(msg, "From")), to: addresses(mime_message_header(msg, "To")), cc: addresses(mime_message_header(msg, "Cc")),
+        subject: mime_message_header(msg, "Subject"), body: body, date: day_of(mime_message_header(msg, "Date")),
+        read: read, starred: starred, thread_id: "", folder: "Inbox", attachments: []
+    )
+
+# ---------------------------------------------------------------- link
+
+struct Link:
+    fd: i64
+    tls: TlsClientConnection
+    secure: bool
+    error: text
+
+struct Reply:
+    raw: text
+    error: text
+
+fn no_tls() -> TlsClientConnection:
+    TlsClientConnection(handle: -1, host: "", port: 0, is_valid: false)
+
+fn dial(host: text, port: i64) -> Link:
+    if port == 465 or port == 993:
+        return match tls_connect(host, port):
+            Ok(c): Link(fd: -1, tls: c, secure: true, error: "")
+            Err(_): Link(fd: -1, tls: no_tls(), secure: false, error: "Could not make a secure connection to " + host + ".")
+    # Plain sockets take addresses, not names.
+    var fd: i64 = -1
+    for ip in (if host == "localhost": "127.0.0.1" else: host_dns_lookup(host)).split(","):
+        if fd < 0 and ip != "":
+            fd = TcpStream.connect_fd_timeout((if ip.contains(":"): "[" + ip + "]" else: ip) + ":" + port.to_text(), READ_MS)
+    Link(fd: fd, tls: no_tls(), secure: false, error: if fd < 0: "Could not connect to " + host + " on port " + port.to_text() + "." else: "")
+
+fn upgrade(link: Link, host: text) -> Link:
+    match tls_upgrade_tcp(link.fd, host):
+        Ok(c): Link(fd: -1, tls: c, secure: true, error: "")
+        Err(_): Link(fd: link.fd, tls: link.tls, secure: false, error: host + " could not prove its identity, so nothing was sent.")
+
+fn put(link: Link, data: text) -> bool:
+    if not link.secure:
+        return tcp_fd_write_text(link.fd, data)
+    match tls_write(link.tls, data):
+        Ok(n): n > 0
+        Err(_): false
+
+fn hang_up(link: Link):
+    if link.secure:
+        val _ = tls_close(link.tls)
+    elif link.fd >= 0:
+        val _ = tcp_fd_close(link.fd)
+
+fn smtp_done(buf: text) -> bool:
+    if not buf.ends_with("\n"):
+        return false
+    val lines = buf.trim_end().split("\n")
+    val last = lines[lines.len() - 1].trim()
+    last.byte_len() == 3 or (last.byte_len() > 3 and last.slice(3, 4) == " ")
+
+# One whole answer: `tag` "" for SMTP, "*" for the IMAP greeting.
+fn answer(link: Link, tag: text) -> Reply:
+    val deadline = time_now_monotonic_ms() + READ_MS
+    var chunks: [text] = []
+    var last = ""
+    while true:
+        val left = deadline - time_now_monotonic_ms()
+        if left <= 0:
+            return Reply(raw: "", error: "The mail server did not answer in time.")
+        if not link.secure:
+            val _ = tcp_fd_set_read_timeout(link.fd, left)
+        val chunk = if link.secure: tls_read_timeout(link.tls, 65536, left) else: tcp_fd_read_line_or_empty(link.fd)
+        if chunk == "":
+            return Reply(raw: "", error: if time_now_monotonic_ms() + 100 >= deadline: "The mail server did not answer in time." else: "The mail server closed the connection.")
+        chunks.push(chunk)
+        # Joining and parsing a long answer after every line is quadratic:
+        # look only once the closing tag may have arrived.
+        if tag == "" or tag == "*" or (last + chunk).contains(tag + " "):
+            val buf = chunks.join("")
+            if tag == "":
+                if smtp_done(buf):
+                    return Reply(raw: buf, error: "")
+            elif imap_response_complete(buf, tag) >= 0:
+                return Reply(raw: buf, error: "")
+        last = chunk
+    Reply(raw: "", error: "")
+
+# ---------------------------------------------------------------- SMTP
+
+# "" when the server answers `line` with `want`.
+fn smtp(link: Link, line: text, want: text, what: text) -> text:
+    if line == "":
+        return what + ": the address is not valid."
+    if not put(link, line):
+        return "The connection to the mail server was lost."
+    val r = answer(link, "")
+    if r.error != "":
+        return r.error
+    if r.raw.starts_with(want): "" else: what + ": " + r.raw.trim().replace("\r\n", " ")
+
+fn stop(l: Link, why: text) -> Link:
+    hang_up(l)
+    Link(fd: -1, tls: no_tls(), secure: false, error: why)
+
+fn smtp_open(a: MailAccount, password: text) -> Link:
+    var link = dial(a.smtp_host, a.smtp_port)
+    if link.error != "":
+        return link
+    val hello = answer(link, "")
+    if not hello.raw.starts_with("220"):
+        return stop(link, if hello.error != "": hello.error else: "The outgoing server is not accepting mail: " + hello.raw.trim())
+    val ehlo = smtp_command_ehlo("localhost")
+    if not link.secure and not is_local(a.smtp_host):
+        if not put(link, ehlo):
+            return stop(link, "The connection to the mail server was lost.")
+        val caps = answer(link, "")
+        if not caps.raw.to_upper().contains("STARTTLS"):
+            return stop(link, "The outgoing server does not offer encryption on this port, so the password was not sent. Try port 465 or 587.")
+        val started = smtp(link, "STARTTLS\r\n", "220", "The outgoing server refused encryption")
+        if started != "":
+            return stop(link, started)
+        link = upgrade(link, a.smtp_host)
+        if link.error != "":
+            return stop(link, link.error)
+    var err = smtp(link, ehlo, "250", "The outgoing server refused the connection")
+    if err == "" and password != "":
+        err = smtp(link, "AUTH PLAIN " + base64_encode("\0" + a.user + "\0" + password) + "\r\n", "235", "The outgoing server did not accept the user name or password")
+    if err == "": link else: stop(link, err)
+
+pub fn send_mail(a: MailAccount, password: text, mails: [Email], day: text, micros: i64) -> SendResult:
+    """Send each message on one connection. A message counts as sent only when
+    the server took it for every recipient."""
+    val link = smtp_open(a, password)
+    if link.error != "":
+        return SendResult(sent: [], error: link.error)
+    var sent: [text] = []
+    var error = ""
+    for m in mails:
+        var err = smtp(link, smtp_command_mail_from(a.address), "250", "The server refused the sender")
+        for to in m.to + m.cc:
+            if err == "":
+                err = if address_ok(to.address): smtp(link, smtp_command_rcpt_to(to.address), "25", "The server refused " + to.address) else: to.address + " is not a full e-mail address."
+        if err == "":
+            err = smtp(link, "DATA\r\n", "354", "The server refused the message")
+        if err == "":
+            err = smtp(link, message_text(m, a, day, micros) + "\r\n.\r\n", "250", "The server refused the message")
+            if err.starts_with("The mail server"):
+                err = err + " The message may have been delivered; check before sending it again."
+        if err == "":
+            sent.push(m.id)
+        else:
+            error = if error == "": err else: error
+            if smtp(link, "RSET\r\n", "250", "") != "":
+                break
+    val _ = put(link, "QUIT\r\n")
+    hang_up(link)
+    SendResult(sent: sent, error: error)
+
+# ---------------------------------------------------------------- IMAP
+
+fn imap(link: Link, tag: text, line: text) -> Reply:
+    if line == "":
+        return Reply(raw: "", error: "The user name or password contains characters the server cannot take.")
+    if not put(link, line):
+        return Reply(raw: "", error: "The connection to the mail server was lost.")
+    val r = answer(link, tag)
+    if r.error != "" or ("\n" + r.raw).contains("\n" + tag + " OK"):
+        return r
+    Reply(raw: r.raw, error: "The incoming server refused the request.")
+
+fn fail(l: Link, why: text) -> FetchResult:
+    hang_up(l)
+    FetchResult(emails: [], error: why)
+
+pub fn fetch_mail(a: MailAccount, password: text, known: [text]) -> FetchResult:
+    """The newest inbox messages that are not in `known`. Nothing changes on
+    the server: messages stay unread there."""
+    var link = dial(a.imap_host, a.imap_port)
+    if link.error != "":
+        return FetchResult(emails: [], error: link.error)
+    val hello = answer(link, "*")
+    if hello.error != "":
+        return fail(link, hello.error)
+    if not link.secure and not is_local(a.imap_host):
+        val caps = imap(link, "A1", imap_build_capability(ImapTag(seq: 1)))
+        if not caps.raw.to_upper().contains("STARTTLS"):
+            return fail(link, "The incoming server does not offer encryption on this port, so the password was not sent. Try port 993.")
+        val started = imap(link, "A2", imap_build_starttls(ImapTag(seq: 2)))
+        if started.error != "":
+            return fail(link, started.error)
+        link = upgrade(link, a.imap_host)
+        if link.error != "":
+            return fail(link, link.error)
+    val login = imap(link, "A3", imap_build_login(ImapTag(seq: 3), a.user, password))
+    if login.error != "":
+        return fail(link, if login.raw == "": login.error else: "The incoming server did not accept the user name or password.")
+    val box = imap(link, "A4", imap_build_select(ImapTag(seq: 4), "INBOX"))
+    if box.error != "":
+        return fail(link, box.error)
+    var exists: i64 = 0
+    var validity = ""
+    for line in box.raw.split("\n"):
+        val f = line.trim().split(" ")
+        if f.len() == 3 and f[2] == "EXISTS":
+            exists = f[1].to_i64()
+        if line.contains("[UIDVALIDITY "):
+            validity = line.split("[UIDVALIDITY ")[1].split("]")[0]
+    var out: [Email] = []
+    if exists > 0:
+        val low = if exists > FETCH_LIMIT: exists - FETCH_LIMIT + 1 else: 1
+        val list = imap(link, "A5", imap_build_fetch(ImapTag(seq: 5), low.to_text() + ":" + exists.to_text(), "(UID FLAGS)"))
+        if list.error != "":
+            return fail(link, list.error)
+        var seq: i64 = 6
+        for head in imap_parse_fetch_response(list.raw, "A5").messages:
+            val uid = imap_fetch_uid(head)
+            val id = "imap_" + a.imap_host + "_" + a.user.replace("@", "_") + "_" + validity + "_" + uid
+            if uid != "" and not known.contains(id):
+                val tag = "A" + seq.to_text()
+                val got = imap(link, tag, imap_build_uid_fetch(ImapTag(seq: seq), uid, "(BODY.PEEK[]<0." + BODY_LIMIT.to_text() + ">)"))
+                if got.error != "":
+                    hang_up(link)
+                    return FetchResult(emails: out, error: got.error)
+                val flags = imap_fetch_flags(head)
+                val msgs = imap_parse_fetch_response(got.raw, tag).messages
+                if msgs.len() > 0:
+                    # Newest first.
+                    out = [message_from_wire(imap_fetch_item_prefixed(msgs[0], "BODY["), id, flags.contains("\\Seen"), flags.contains("\\Flagged"))] + out
+                seq = seq + 1
+        val _ = put(link, imap_build_logout(ImapTag(seq: seq)))
+    hang_up(link)
+    FetchResult(emails: out, error: "")

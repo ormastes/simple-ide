@@ -108,7 +108,7 @@ fn _lane_html(project: Project, col: BoardColumn) -> text:
 # Board
 # =========================================================================
 
-fn render_board_html(app: PlannerApp) -> text:
+pub fn render_board_html(app: PlannerApp) -> text:
     """Render the Planner's kanban board as a Trello-like flex row of status
     lanes, each holding its task cards. Pure model -> HTML transform; call
     with `PlannerApp.new()` (plus any tasks added/moved) for demo data."""

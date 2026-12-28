@@ -112,8 +112,8 @@ describe "merge_all: one document per data row":
         val doc = _template_doc()
         val sheet = _data_sheet()
         val docs = merge_all(doc, sheet)
-        val md0 = document_to_markdown(docs.get(0))
-        val md1 = document_to_markdown(docs.get(1))
+        val md0 = document_to_markdown(docs[0])
+        val md1 = document_to_markdown(docs[1])
         expect(md0).to_equal(_row1_expected)
         expect(md1).to_equal(_row2_expected)
 

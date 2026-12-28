@@ -1,0 +1,59 @@
+# @cover src/office/sheets/formula.spl
+# The formulas everyone types: text references, IF, comparisons, absolute
+# references, percent, and text functions on Korean text.
+use std.spec.{describe, it, expect}
+use app.office.sheets.spreadsheet.{Sheet}
+use app.office.sheets.cell.{cell_display_text, number_cell}
+use app.office.desktop.view_docs.{short_number}
+use app.office.file_formats.{recalculate_formula_cells}
+
+fn shown(formula: text) -> text:
+    var s = Sheet.new("t")
+    s.set_value("A1", "사과 apple")
+    s.set_value("A2", "8")
+    s.set_value("A3", "pear")
+    s.set_value("B1", formula)
+    cell_display_text(recalculate_formula_cells(s).get_cell("B1"))
+
+describe "Everyday formulas":
+    it "give the values other spreadsheets give":
+        val cases = [
+            ("=A1", "사과 apple"),
+            ("=A2&A1", "8사과 apple"),
+            ("=LEN(A1)", "8"),
+            ("=LEFT(A1,2)", "사과"),
+            ("=MID(A1,2,4)", "과 ap"),
+            ("=FIND(\"a\",A1)", "4"),
+            ("=IF(A1=\"사과 apple\",\"yes\",\"no\")", "yes"),
+            ("=IF(A3=\"plum\",\"yes\",\"no\")", "no"),
+            ("=IF(A2>5,A3,A1)", "pear"),
+            ("=IF(A2>5,\"big\")", "big"),
+            ("=IF(A9=\"\",\"empty\",\"full\")", "empty"),
+            ("=IF(A2=8,IF(A3=\"PEAR\",\"both\",\"one\"),\"none\")", "both"),
+            ("=IF(AND(A2>1,A2<9),SUM(A2,1),0)", "9"),
+            ("=\"b\">\"a\"", "TRUE"),
+            ("=50%", "0.5"),
+            ("=A2*10%", "0.8"),
+            ("=--A2", "8"),
+            ("=1/0+1", "#ERR: Division by zero"),
+            ("=IFERROR(1/0,\"none\")", "none"),
+            ("=\"say \"\"hi\"\"\"", "say \"hi\""),
+            ("=$A$2/A$2", "1"),
+            ("=SUM($A$2:$A$2,1)", "9"),
+            ("=2E3+1", "2001"),
+            ("=5e-1", "0.5"),
+            ("=A9", "0")
+        ]
+        for c in cases:
+            expect(c.0 + " -> " + shown(c.0)).to_equal(c.0 + " -> " + c.1)
+
+    it "show without binary rounding noise":
+        expect(short_number(shown("=0.1+0.2"))).to_equal("0.3")
+        expect(short_number(shown("=-1/3"))).to_equal("-0.3333333333")
+        expect(short_number("1,234.50")).to_equal("1,234.50")
+
+describe "Fixed decimals":
+    it "keep the sign of a negative number":
+        var c = number_cell(-5.25)
+        c.style.format = "number:2"
+        expect(cell_display_text(c)).to_equal("-5.25")

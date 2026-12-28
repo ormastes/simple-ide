@@ -10,7 +10,8 @@
 # and word surfaces already speak, but produce the BlockKind model (not the
 # stale word_app DocBlock variant), so parsed docs feed render_document_html.
 
-use common.rich_text.attributed_text.{RichDocument, DocBlock, BlockKind, TextSpan, InlineStyle, CommentDef, spans_to_plain_text, comment_def_for}
+use common.rich_text.attributed_text.{span_styles, span_restyled, RichDocument, DocBlock, BlockKind, TextSpan, InlineStyle, CommentDef, RevisionDef, spans_to_plain_text, comment_def_for, revision_def_for}
+use app.office.word.table_blocks.{is_row}
 use app.office.sheets.spreadsheet.{Sheet}
 use app.office.sheets.cell.{Cell, CellStyle, CellValue, CellRef, cell_display_text, col_to_letter, cell_ref_to_string, parse_cell_ref, default_style}
 use app.office.sheets.formula.{evaluate_formula, evaluate_formula_array, set_formula_origin, reset_let_bindings, add_parked_formula, clear_parked_formulas}
@@ -20,6 +21,13 @@ use common.office.number.{office_parse_signed_decimal_f64}
 # =========================================================================
 # Markdown <-> RichDocument (Writer)
 # =========================================================================
+
+# Beyond the usual marks a Word document needs: `~~strike~~`,
+# `<u>underline</u>`, comments `text[>>author: note<<]` (`{==text==}` marks the
+# range when it is not one run) and tracked changes in CriticMarkup,
+# `{++added++}{>>id | time | author<<}` and `{--removed--}{>>...<<}`.
+# `<br>` alone is an empty paragraph, "```styled" a code block with marks in it,
+# and `\` before a mark keeps it as text.
 
 fn _span(s: text) -> TextSpan:
     TextSpan(text: s, style: InlineStyle.Normal, link_url: "", footnote_id: "", comment_id: "", revision_id: "")
@@ -34,149 +42,286 @@ fn _inline_marker_at(s: text, pos: i32, marker: text) -> bool:
         j = j + 1
     true
 
+fn _escape_at(s: text, i: i32) -> bool:
+    """A backslash that takes the next mark literally. `\\|` stays as it is:
+    a bare pipe would split a table cell."""
+    if i + 1 >= s.byte_len() or s.byte_at(i) != 92 or s.byte_at(i + 1) > 126:
+        return false
+    "\\`*_[]~\{}<>()#+-.:!&".contains(s.slice(i + 1, i + 2))
+
+fn _unescape(s: text) -> text:
+    var out = ""
+    var from = 0
+    var i = 0
+    while i < s.byte_len():
+        if _escape_at(s, i):
+            out = out + s.slice(from, i)
+            from = i + 1
+            i = i + 1
+        i = i + 1
+    out + s.slice(from, s.byte_len())
+
+fn _past_literal(s: text, i: i32) -> i32:
+    """Past the escaped mark or the code run at `i`; `i` when neither."""
+    if _escape_at(s, i):
+        return i + 2
+    if s.byte_at(i) != 96:
+        return i
+    val end = _code_close(s, i)
+    (if end > 0: end else: i) + _tick_run(s, i)
+
 fn _find_marker(s: text, marker: text, from: i32) -> i32:
-    """Index of the next occurrence of marker at or after `from`, or -1."""
+    """Index of the next marker at or after `from` that is not literal, or -1."""
     var i = from
-    val mlen = marker.byte_len()
-    while i + mlen <= s.byte_len():
+    while i + marker.byte_len() <= s.byte_len():
+        val past = _past_literal(s, i)
+        if past > i:
+            i = past
+            continue
         if _inline_marker_at(s, i, marker):
             return i
         i = i + 1
     -1
 
-fn _replace_last_span(spans: [TextSpan], updated: TextSpan) -> [TextSpan]:
-    """Copy `spans` with its last element replaced by `updated`. Rebuilds via
-    push rather than index-assigning a local array element (the established
-    copy-return idiom elsewhere in this codebase — see `recalculate_formula_cells`
-    in this same file — used here for reliability under this interpreter)."""
-    var out: [TextSpan] = []
-    var j = 0
-    while j < spans.len() - 1:
-        out.push(spans[j])
-        j = j + 1
-    out.push(updated)
-    out
+fn _tick_run(s: text, at: i32) -> i32:
+    var i = at
+    while i < s.byte_len() and s.byte_at(i) == 96:
+        i = i + 1
+    i - at
+
+fn _code_close(s: text, at: i32) -> i32:
+    """Where the backtick run that closes the one at `at` starts, or -1."""
+    val n = _tick_run(s, at)
+    var i = at + n
+    while i < s.byte_len():
+        val m = _tick_run(s, i)
+        if m == n:
+            return i
+        i = i + (if m > 0: m else: 1)
+    -1
+
+fn _find_close(s: text, marker: text, from: i32) -> i32:
+    """End of the run `marker` opened. `**a *b***` and `*a **b***` nest, so
+    the other marker's pairs in between are stepped over, as is code."""
+    var i = from
+    var inside = false   # a run of the other marker is open
+    while i < s.byte_len():
+        val past = _past_literal(s, i)
+        if past > i:
+            i = past
+            continue
+        val two = _inline_marker_at(s, i, "**")
+        val three = _inline_marker_at(s, i, "***")
+        val here = if marker == "***": three elif marker == "**": two and not (three and inside) else: _inline_marker_at(s, i, "*") and (not two or (three and not inside))
+        if here:
+            return i
+        if marker != "***" and s.byte_at(i) == 42:
+            inside = not inside
+            i = i + (if marker == "*": 2 else: 1)
+        else:
+            i = i + 1
+    -1
+
+fn _star_marker(s: text, at: i32) -> text:
+    """What the stars at `at` open. Of `***`, the next stars close the inner
+    part: `***a* b**` is italic in bold, `***a** b*` bold in italic."""
+    if not _inline_marker_at(s, at, "***"):
+        return if _inline_marker_at(s, at, "**"): "**" else: "*"
+    var i = at + 3
+    while i < s.byte_len():
+        val past = _past_literal(s, i)
+        if past > i:
+            i = past
+            continue
+        if _inline_marker_at(s, i, "***"): return "***"
+        if _inline_marker_at(s, i, "**"): return "*"
+        if _inline_marker_at(s, i, "*"): return "**"
+        i = i + 1
+    "***"
 
 struct InlineSpanParseResult:
     spans: [TextSpan]
     comments: [CommentDef]
+    revisions: [RevisionDef]
+
+struct InlineToken:
+    end: i32           # first byte after the token, -1 when there is none
+    group: bool        # `{==...==}`: a comment that follows covers all of it
+    content: InlineSpanParseResult
 
 struct MdBlockResult:
     block: DocBlock
     comments: [CommentDef]
+    revisions: [RevisionDef]
+
+fn _with(sp: TextSpan, link: text, comment: text, revision: text) -> TextSpan:
+    TextSpan(text: sp.text, style: sp.style, link_url: link, footnote_id: sp.footnote_id, comment_id: comment, revision_id: revision, also: sp.also)
+
+fn _with_note(sp: TextSpan, s: text, note: text) -> TextSpan:
+    TextSpan(text: s, style: sp.style, link_url: sp.link_url, footnote_id: note, comment_id: sp.comment_id, revision_id: sp.revision_id, also: sp.also)
+
+fn _no_token() -> InlineToken:
+    InlineToken(end: -1, group: false, content: InlineSpanParseResult(spans: [], comments: [], revisions: []))
+
+fn _styled_token(inner: text, letters: text, end: i32, next_id: i32) -> InlineToken:
+    """`inner` parsed, with `letters` added to every run."""
+    val r = parse_inline_spans(inner, next_id)
+    var spans: [TextSpan] = []
+    for sp in r.spans:
+        spans.push(span_restyled(sp, letters + span_styles(sp)))
+    InlineToken(end: end, group: false, content: InlineSpanParseResult(spans: spans, comments: r.comments, revisions: r.revisions))
+
+fn _revision_token(s: text, i: i32, next_id: i32) -> InlineToken:
+    val added = _inline_marker_at(s, i, "\{++")
+    val close = _find_marker(s, if added: "++}" else: "--}", i + 3)
+    if close < i + 4:
+        return _no_token()
+    var rev = RevisionDef(id: "md{next_id}", author: "", kind: if added: "insert" else: "delete", timestamp_text: "")
+    var end = close + 3
+    if _inline_marker_at(s, end, "\{>>"):
+        val stop = _find_marker(s, "<<}", end + 3)
+        if stop > 0:
+            val f = s.slice(end + 3, stop).split(" | ")
+            if f.len() >= 3:
+                rev = RevisionDef(id: _unescape(f[0]), author: _unescape(f[2:f.len()].join(" | ")), kind: rev.kind, timestamp_text: _unescape(f[1]))
+                end = stop + 3
+    val r = parse_inline_spans(s.slice(i + 3, close), next_id + 1)
+    var spans: [TextSpan] = []
+    for sp in r.spans:
+        spans.push(_with(sp, sp.link_url, sp.comment_id, rev.id))
+    var revs = r.revisions
+    revs.push(rev)
+    InlineToken(end: end, group: false, content: InlineSpanParseResult(spans: spans, comments: r.comments, revisions: revs))
+
+fn _inline_token(s: text, i: i32, next_id: i32) -> InlineToken:
+    """The styled run, link, note or tracked change that starts at `i`."""
+    val b = s.byte_at(i)
+    if b == 96:
+        val n = _tick_run(s, i)
+        val close = _code_close(s, i)
+        if close < 0:
+            return _no_token()
+        var code = s.slice(i + n, close)
+        # Backticks at an edge are set off with one space.
+        if code.contains("`") and code.starts_with(" ") and code.ends_with(" "):
+            code = code.slice(1, code.byte_len() - 1)
+        return InlineToken(end: close + n, group: false, content: InlineSpanParseResult(spans: [span_restyled(_span(code), "c")], comments: [], revisions: []))
+    if b == 42:
+        val m = _star_marker(s, i)
+        val n = m.byte_len()
+        val close = _find_close(s, m, i + n)
+        val letters = if n == 3: "bi" elif n == 2: "b" else: "i"
+        return if close > i + n: _styled_token(s.slice(i + n, close), letters, close + n, next_id) else: _no_token()
+    if _inline_marker_at(s, i, "~~"):
+        val close = _find_marker(s, "~~", i + 2)
+        if close > i + 2:
+            return _styled_token(s.slice(i + 2, close), "s", close + 2, next_id)
+    if _inline_marker_at(s, i, "<u>"):
+        val close = _find_marker(s, "</u>", i + 3)
+        if close > i + 3:
+            return _styled_token(s.slice(i + 3, close), "u", close + 4, next_id)
+    if _inline_marker_at(s, i, "\{=="):
+        val close = _find_marker(s, "==}", i + 3)
+        if close > i + 3:
+            val t = _styled_token(s.slice(i + 3, close), "", close + 3, next_id)
+            return InlineToken(end: t.end, group: true, content: t.content)
+    if _inline_marker_at(s, i, "\{++") or _inline_marker_at(s, i, "\{--"):
+        return _revision_token(s, i, next_id)
+    if _inline_marker_at(s, i, "[^"):
+        val close = _find_marker(s, "]", i + 2)
+        if close > i + 2:
+            return InlineToken(end: close + 1, group: false, content: InlineSpanParseResult(spans: [_with_note(_span(""), "", s.slice(i + 2, close))], comments: [], revisions: []))
+    # `![alt](src)` is a picture: a whole-block convention, literal here.
+    val picture = i > 0 and s.byte_at(i - 1) == 33 and not (i > 1 and s.byte_at(i - 2) == 92)
+    if b == 91 and not picture:
+        val close = _find_marker(s, "]", i + 1)
+        if close > i and _inline_marker_at(s, close + 1, "("):
+            val stop = _find_marker(s, ")", close + 2)
+            if stop > close + 2:
+                val t = _styled_token(s.slice(i + 1, close), "", stop + 1, next_id)
+                val url = _unescape(s.slice(close + 2, stop))
+                var spans: [TextSpan] = []
+                for sp in t.content.spans:
+                    spans.push(_with(sp, url, sp.comment_id, sp.revision_id))
+                return InlineToken(end: t.end, group: false, content: InlineSpanParseResult(spans: spans, comments: t.content.comments, revisions: t.content.revisions))
+    _no_token()
 
 fn parse_inline_spans(s: text, comment_start: i32) -> InlineSpanParseResult:
-    """Parse markdown inline styling — **bold**, *italic*, `code`,
-    [text](url) links, `[^id]` footnote references, and `[>>author: text<<]`
-    word comments — into styled spans. A link span carries style=Normal plus
-    a non-empty link_url; a footnote reference span carries an empty visible
-    text plus a non-empty footnote_id (there is no inline text to preserve —
-    the marker is replaced by an auto-numbered superscript on render, same
-    idea as a link carrying its url separately from its visible text).
+    """Parse the inline marks listed at the top of this section into spans.
 
-    A `[>>author: text<<]` comment token ATTACHES to the immediately
-    preceding span (mutating a copy of it to carry a fresh numeric
-    comment_id, via `_replace_last_span`) rather than becoming its own
-    marker span — unlike a footnote, a comment's author/text live inline at
-    the point of use, with no separate `[^id]:`-style definition line
-    elsewhere in the document, so there is no "reference" to point at
-    anything but the commented span itself. `comment_start` is the next free
-    numeric comment id: unlike `[^id]` (user-chosen, so never collides), a
-    comment token carries no id at all in the source, so the CALLER
-    (`_md_block` / `parse_markdown_document`) must hand out document-wide
-    unique ids across every line — the returned `comments` list holds one
-    CommentDef per token found here, in order, numbered
-    `comment_start, comment_start + 1, ...`. A comment token with no
-    preceding span/text to attach to, or a malformed body (no ": " author
-    separator), is left as literal text, same as any other unterminated
-    marker here.
-
-    A leading `!` before `[` (image markdown, `![alt](src)`) is left as
-    literal text here — images stay a whole-block convention handled by the
-    html renderer / docx writer, not an inline span kind. Unterminated
-    markers/links/references stay literal text."""
+    A link run carries its url, a footnote reference an empty text and its id.
+    A `[>>author: text<<]` comment ATTACHES to the run before it (or to the
+    whole `{==...==}` before it), so it has no span of its own; one with
+    nothing before it, or no ": ", stays literal, as does every mark that is
+    never closed. Comments and unnamed revisions are numbered from
+    `comment_start`: the caller keeps those numbers unique over the document
+    by adding `comments.len() + revisions.len()` after each call."""
     var spans: [TextSpan] = []
     var comments: [CommentDef] = []
-    # Slice complete plain runs only at ASCII delimiters or end of input.
+    var revisions: [RevisionDef] = []
+    var held = ""        # plain text before `plain_start` not yet in a span
     var plain_start = 0
+    var group_from = 0   # first span a comment token here would cover
     var i = 0
     while i < s.byte_len():
         val b = s.byte_at(i)
-        if b != 91 and b != 42 and b != 96:  # [, * or backtick
+        if _escape_at(s, i):
+            held = held + s.slice(plain_start, i)
+            plain_start = i + 1
+            i = i + 2
+            continue
+        # A space the block's edge would lose.
+        if b == 38 and (_inline_marker_at(s, i, "&#32;") or _inline_marker_at(s, i, "&#9;")):
+            val tab = _inline_marker_at(s, i, "&#9;")
+            held = held + s.slice(plain_start, i) + (if tab: "\t" else: " ")
+            i = i + (if tab: 4 else: 5)
+            plain_start = i
+            continue
+        if b != 91 and b != 42 and b != 96 and b != 126 and b != 60 and b != 123:
             i = i + 1
             continue
-        if _inline_marker_at(s, i, "[^"):
-            val close_bracket = _find_marker(s, "]", i + 2)
-            if close_bracket > i + 1:
-                if i > plain_start:
-                    spans.push(_span(s.slice(plain_start, i)))
-
-                val fn_id = s.slice(i + 2, close_bracket)
-                spans.push(TextSpan(text: "", style: InlineStyle.Normal, link_url: "", footnote_id: fn_id, comment_id: "", revision_id: ""))
-                i = close_bracket + 1
+        val before = held + s.slice(plain_start, i)
+        val next_id = comment_start + comments.len() + revisions.len()
+        if _inline_marker_at(s, i, "[>>") and (before != "" or spans.len() > 0):
+            val close = _find_marker(s, "<<]", i + 3)
+            val inner = if close > 0: s.slice(i + 3, close) else: ""
+            val colon = _find_marker(inner, ": ", 0)
+            if colon >= 0:
+                if before != "":
+                    group_from = spans.len()
+                    spans.push(_span(before))
+                val cid = "{next_id}"
+                var marked: [TextSpan] = []
+                var k = 0
+                for sp in spans:
+                    marked.push(if k >= group_from: _with(sp, sp.link_url, cid, sp.revision_id) else: sp)
+                    k = k + 1
+                spans = marked
+                comments.push(CommentDef(id: cid, author: _unescape(inner.slice(0, colon)), text: _unescape(inner.slice(colon + 2, inner.byte_len()).replace("<br>", "\n"))))
+                i = close + 3
+                held = ""
                 plain_start = i
                 continue
-        if _inline_marker_at(s, i, "[>>"):
-            val close_marker = _find_marker(s, "<<]", i + 3)
-            if close_marker > i + 2:
-                val inner = s.slice(i + 3, close_marker)
-                val colon = _find_marker(inner, ": ", 0)
-                if colon > 0:
-                    if i > plain_start:
-                        spans.push(_span(s.slice(plain_start, i)))
-
-                    if spans.len() > 0:
-                        val author = inner.slice(0, colon)
-                        val ctext = inner.slice(colon + 2, inner.byte_len())
-                        val cid = "{comment_start + comments.len()}"
-                        val target = spans[spans.len() - 1]
-                        spans = _replace_last_span(spans, TextSpan(text: target.text, style: target.style, link_url: target.link_url, footnote_id: target.footnote_id, comment_id: cid, revision_id: target.revision_id))
-                        comments.push(CommentDef(id: cid, author: author, text: ctext))
-                        i = close_marker + 3
-                        plain_start = i
-                        continue
-        if _inline_marker_at(s, i, "[") and not (i > 0 and _inline_marker_at(s, i - 1, "!")):
-            val close_bracket = _find_marker(s, "]", i + 1)
-            if close_bracket > i and close_bracket + 1 < s.byte_len() and _inline_marker_at(s, close_bracket + 1, "("):
-                val close_paren = _find_marker(s, ")", close_bracket + 2)
-                if close_paren > close_bracket + 1:
-                    if i > plain_start:
-                        spans.push(_span(s.slice(plain_start, i)))
-
-                    val link_text = s.slice(i + 1, close_bracket)
-                    val url = s.slice(close_bracket + 2, close_paren)
-                    spans.push(TextSpan(text: link_text, style: InlineStyle.Normal, link_url: url, footnote_id: "", comment_id: "", revision_id: ""))
-                    i = close_paren + 1
-                    plain_start = i
-                    continue
-        var marker = ""
-        var style = InlineStyle.Normal
-        if i + 2 <= s.byte_len() and _inline_marker_at(s, i, "**"):
-            marker = "**"
-            style = InlineStyle.Bold
-        elif _inline_marker_at(s, i, "*"):
-            marker = "*"
-            style = InlineStyle.Italic
-        elif _inline_marker_at(s, i, "`"):
-            marker = "`"
-            style = InlineStyle.Code
-        if marker != "":
-            val close = _find_marker(s, marker, i + marker.byte_len())
-            if close > i + marker.byte_len() - 1:
-                if i > plain_start:
-                    spans.push(_span(s.slice(plain_start, i)))
-
-                spans.push(TextSpan(text: s.slice(i + marker.byte_len(), close), style: style, link_url: "", footnote_id: "", comment_id: "", revision_id: ""))
-                i = close + marker.byte_len()
-                plain_start = i
-                continue
-
-        i = i + 1
-    if i > plain_start:
-        spans.push(_span(s.slice(plain_start, i)))
-    if spans.len() == 0:
-        spans.push(_span(""))
-    InlineSpanParseResult(spans: spans, comments: comments)
+        val token = _inline_token(s, i, next_id)
+        if token.end < 0:
+            i = i + 1
+            continue
+        if before != "":
+            spans.push(_span(before))
+        group_from = if token.group: spans.len() else: spans.len() + token.content.spans.len() - 1
+        for sp in token.content.spans:
+            spans.push(sp)
+        for c in token.content.comments:
+            comments.push(c)
+        for r in token.content.revisions:
+            revisions.push(r)
+        i = token.end
+        held = ""
+        plain_start = i
+    val rest = held + s.slice(plain_start, s.byte_len())
+    if rest != "" or spans.len() == 0:
+        spans.push(_span(rest))
+    InlineSpanParseResult(spans: spans, comments: comments, revisions: revisions)
 
 fn _ff_is_digit(c: text) -> bool:
     (c == "0" or c == "1" or c == "2" or c == "3" or c == "4" or
@@ -186,13 +331,9 @@ fn _ordered_marker_len(line: text) -> i32:
     """Length of a leading `<digits>. ` ordered-list marker (e.g. "1. ",
     "10. "), or -1 if the line doesn't start with one."""
     var i = 0
-    while i < line.len() and _ff_is_digit(line.slice(i, i + 1)):
+    while i < line.byte_len() and line.byte_at(i) < 128 and _ff_is_digit(line.slice(i, i + 1)):
         i = i + 1
-    if i == 0:
-        return -1
-    if i + 1 < line.len() and line.slice(i, i + 1) == "." and line.slice(i + 1, i + 2) == " ":
-        return i + 2
-    -1
+    if i > 0 and _inline_marker_at(line, i, ". "): i + 2 else: -1
 
 fn _footnote_def_parts(line: text) -> (bool, text, text):
     """Match a `[^id]: note text` footnote definition line. The standard form
@@ -211,86 +352,226 @@ fn _footnote_def_parts(line: text) -> (bool, text, text):
         rest = rest.slice(1, rest.byte_len())
     (true, fn_id, rest)
 
+fn _line_core(line: text) -> text:
+    """The line without its outer white space, except one closing space: two
+    or more are layout in Markdown, one is what somebody typed."""
+    val t = line.trim()
+    if t != "" and line.ends_with(" ") and not line.ends_with("  "): t + " " else: t
+
 fn _md_block(line: text, comment_start: i32) -> MdBlockResult:
     """Classify a single non-fence, non-blank markdown line into a DocBlock.
-    `comment_start` is the next free numeric comment id, threaded document-
-    wide by `parse_markdown_document` (see `parse_inline_spans`)."""
+    `comment_start` is the next free number, see `parse_inline_spans`."""
+    var kind = BlockKind.Paragraph
+    var skip = 0
     val fd = _footnote_def_parts(line)
-    if fd.0:
-        return MdBlockResult(block: DocBlock(kind: BlockKind.FootnoteDef, spans: [TextSpan(text: fd.2, style: InlineStyle.Normal, link_url: "", footnote_id: fd.1, comment_id: "", revision_id: "")]), comments: [])
-    if line.starts_with("### "):
-        val r = parse_inline_spans(line.slice(4, line.byte_len()), comment_start)
-        return MdBlockResult(block: DocBlock(kind: BlockKind.Heading3, spans: r.spans), comments: r.comments)
-    if line.starts_with("## "):
-        val r = parse_inline_spans(line.slice(3, line.byte_len()), comment_start)
-        return MdBlockResult(block: DocBlock(kind: BlockKind.Heading2, spans: r.spans), comments: r.comments)
-    if line.starts_with("# "):
-        val r = parse_inline_spans(line.slice(2, line.byte_len()), comment_start)
-        return MdBlockResult(block: DocBlock(kind: BlockKind.Heading1, spans: r.spans), comments: r.comments)
     val ordered_len = _ordered_marker_len(line)
-    if ordered_len > 0:
-        val r = parse_inline_spans(line.slice(ordered_len, line.byte_len()), comment_start)
-        return MdBlockResult(block: DocBlock(kind: BlockKind.OrderedItem, spans: r.spans), comments: r.comments)
-    if line.starts_with("- ") or line.starts_with("* "):
-        val r = parse_inline_spans(line.slice(2, line.byte_len()), comment_start)
-        return MdBlockResult(block: DocBlock(kind: BlockKind.BulletItem, spans: r.spans), comments: r.comments)
-    if line.starts_with("> "):
-        val r = parse_inline_spans(line.slice(2, line.byte_len()), comment_start)
-        return MdBlockResult(block: DocBlock(kind: BlockKind.Quote, spans: r.spans), comments: r.comments)
-    val r = parse_inline_spans(line.trim(), comment_start)
-    MdBlockResult(block: DocBlock(kind: BlockKind.Paragraph, spans: r.spans), comments: r.comments)
+    if fd.0:
+        kind = BlockKind.FootnoteDef
+        skip = line.byte_len() - fd.2.byte_len()
+    elif line.starts_with("### "):
+        kind = BlockKind.Heading3
+        skip = 4
+    elif line.starts_with("## "):
+        kind = BlockKind.Heading2
+        skip = 3
+    elif line.starts_with("# "):
+        kind = BlockKind.Heading1
+        skip = 2
+    elif ordered_len > 0:
+        kind = BlockKind.OrderedItem
+        skip = ordered_len
+    elif line.starts_with("- ") or line.starts_with("* "):
+        kind = BlockKind.BulletItem
+        skip = 2
+    elif line.starts_with("> "):
+        kind = BlockKind.Quote
+        skip = 2
+    val body = line.slice(skip, line.byte_len())
+    val r = parse_inline_spans(if body.trim() == "<br>": "" else: body, comment_start)
+    var spans = r.spans
+    if fd.0:
+        spans = []
+        for sp in r.spans:
+            # A note inside a note has no place in the model; keep its text.
+            val own = if sp.footnote_id != "": "[^{sp.footnote_id}]" else: sp.text
+            spans.push(_with_note(sp, own, fd.1))
+    MdBlockResult(block: DocBlock(kind: kind, spans: spans), comments: r.comments, revisions: r.revisions)
 
-fn parse_markdown_document(content: text, title: text) -> RichDocument:
+fn _joined_notes(doc: RichDocument) -> RichDocument:
+    """A comment is written once per run and paragraph it covers: runs that
+    touch and carry the same author and text are one comment again. A tracked
+    change keeps its id, so its repeats only need dropping."""
+    var blocks: [DocBlock] = []
+    var kept: [CommentDef] = []
+    var last = CommentDef(id: "", author: "", text: "")
+    var last_from = ""
+    for block in doc.blocks:
+        var spans: [TextSpan] = []
+        for sp in block.spans:
+            if sp.comment_id != "" and sp.comment_id != last_from:
+                val c = comment_def_for(doc.comments, sp.comment_id)
+                if last_from == "" or c.author != last.author or c.text != last.text:
+                    last = c
+                    kept.push(c)
+            last_from = sp.comment_id
+            spans.push(if sp.comment_id == "": sp else: _with(sp, sp.link_url, last.id, sp.revision_id))
+        blocks.push(DocBlock(kind: block.kind, spans: spans))
+    var revs: [RevisionDef] = []
+    for r in doc.revisions:
+        if revision_def_for(revs, r.id).id == "":
+            revs.push(r)
+    RichDocument(title: doc.title, blocks: blocks, comments: kept, revisions: revs)
+
+pub fn parse_markdown_document(content: text, title: text) -> RichDocument:
     """Parse a markdown subset (#/##/### headings, -/* bullets, > quote, ``` code
     fences, paragraphs) into a RichDocument the HTML renderer can style."""
     var doc = RichDocument.new(title)
-    val lines = content.split("\n")
-    var in_code = false
-    var code_buf = ""
-    for line in lines:
+    var fence = 0        # backticks that opened the current code block
+    var styled = false
+    var code: [text] = []
+    var next_id = 1
+    val lines = content.replace("\r\n", "\n").split("\n")
+    var n = 0
+    while n <= lines.len():
+        val line = if n < lines.len(): lines[n] else: ""
         val trimmed = line.trim()
-        if trimmed.starts_with("```"):
-            if in_code:
-                doc.blocks.push(DocBlock(kind: BlockKind.CodeBlock, spans: [_span(code_buf)]))
-                code_buf = ""
-                in_code = false
-            else:
-                in_code = true
-            continue
-        if in_code:
-            code_buf = if code_buf == "": line else: "{code_buf}\n{line}"
-            continue
-        if trimmed == "":
-            continue
-        val r = _md_block(trimmed, doc.comments.len() + 1)
-        doc.blocks.push(r.block)
-        for c in r.comments:
-            doc.comments.push(c)
-    if in_code:
-        doc.blocks.push(DocBlock(kind: BlockKind.CodeBlock, spans: [_span(code_buf)]))
-    doc
+        val ticks = _tick_run(trimmed, 0)
+        n = n + 1
+        if fence > 0:
+            if n <= lines.len() and not (ticks >= fence and ticks == trimmed.byte_len()):
+                code.push(line)
+                continue
+            val r = if styled: parse_inline_spans(code.join("\n"), next_id) else: InlineSpanParseResult(spans: [_span(code.join("\n"))], comments: [], revisions: [])
+            next_id = next_id + r.comments.len() + r.revisions.len()
+            doc = _pushed(doc, MdBlockResult(block: DocBlock(kind: BlockKind.CodeBlock, spans: r.spans), comments: r.comments, revisions: r.revisions))
+            fence = 0
+        elif ticks >= 3 and not trimmed.slice(ticks, trimmed.byte_len()).contains("`"):
+            fence = ticks
+            styled = trimmed.slice(ticks, trimmed.byte_len()) == "styled"
+            code = []
+        elif trimmed != "":
+            val r = _md_block(_line_core(line), next_id)
+            next_id = next_id + r.comments.len() + r.revisions.len()
+            doc = _pushed(doc, r)
+    _joined_notes(doc)
 
-fn _span_to_markdown(span: TextSpan, comments: [CommentDef]) -> text:
-    var out = ""
-    if span.footnote_id != "":
-        out = "[^{span.footnote_id}]"
-    elif span.link_url != "":
-        out = "[{span.text}]({span.link_url})"
-    else:
-        match span.style:
-            case Bold: out = "**{span.text}**"
-            case Italic: out = "*{span.text}*"
-            case Code: out = "`{span.text}`"
-            _: out = span.text
-    if span.comment_id != "":
-        val cd = comment_def_for(comments, span.comment_id)
-        out = "{out}[>>{cd.author}: {cd.text}<<]"
+fn _pushed(doc: RichDocument, r: MdBlockResult) -> RichDocument:
+    var d = doc
+    d.blocks.push(r.block)
+    for c in r.comments:
+        d.comments.push(c)
+    for v in r.revisions:
+        d.revisions.push(v)
+    d
+
+fn _run_key(sp: TextSpan) -> text:
+    "{span_styles(sp)}\t{sp.link_url}\t{sp.footnote_id}\t{sp.comment_id}\t{sp.revision_id}"
+
+fn _clean_runs(spans: [TextSpan]) -> [TextSpan]:
+    """Runs that differ only by where they were cut are one; empty ones go."""
+    var out: [TextSpan] = []
+    for sp in spans:
+        if sp.text == "" and sp.footnote_id == "":
+            continue
+        val last = if out.len() > 0: out[out.len() - 1] else: _span("")
+        if out.len() > 0 and sp.text != "" and last.text != "" and _run_key(last) == _run_key(sp):
+            out = out[0:out.len() - 1]
+            out.push(_with_note(last, last.text + sp.text, last.footnote_id))
+        else:
+            out.push(sp)
     out
 
-fn _spans_to_markdown(spans: [TextSpan], comments: [CommentDef]) -> text:
+fn _escaped(s: text) -> text:
+    var out = s
+    for c in ["\\", "`", "*", "[", "]", "~", "\{", "}", "<", "!"]:
+        out = out.replace(c, "\\" + c)
+    out.replace("&#", "\\&#")
+
+fn _note_text(s: text) -> text:
+    s.replace("\\", "\\\\").replace("`", "\\`").replace("]", "\\]").replace("}", "\\}").replace("\n", "<br>")
+
+fn _code_text(s: text) -> text:
+    if not s.contains("`"):
+        return "`{s}`"
+    var ticks = "``"
+    while s.contains(ticks):
+        ticks = ticks + "`"
+    "{ticks} {s} {ticks}"
+
+fn _span_to_markdown(span: TextSpan, escape: bool) -> text:
+    val styles = span_styles(span)
+    var out = if span.text == "": "" elif styles.contains("c"): _code_text(span.text) elif escape: _escaped(span.text) else: span.text
+    if span.footnote_id != "": out = "{out}[^{span.footnote_id}]"
+    if span.link_url != "":
+        val url = if escape: span.link_url.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)") else: span.link_url
+        out = "[{out}]({url})"
+    out
+
+fn _shared_style(runs: [TextSpan], at: i32) -> (text, i32):
+    """The style of `runs[at]` that reaches furthest, and where it ends."""
+    var best = ""
+    var end = at
+    for letter in ["u", "s", "b", "i"]:
+        var j = at
+        while j < runs.len() and span_styles(runs[j]).contains(letter) and runs[j].comment_id == runs[at].comment_id and runs[j].revision_id == runs[at].revision_id:
+            j = j + 1
+        if j > end:
+            best = letter
+            end = j
+    (best, end)
+
+fn _spans_to_markdown(spans: [TextSpan], doc: RichDocument, escape: bool) -> text:
+    """Runs of one tracked change are wrapped together, inside that the runs
+    of one comment, and inside that the runs that share a style."""
+    val runs = _clean_runs(spans)
     var out = ""
-    for span in spans:
-        out = "{out}{_span_to_markdown(span, comments)}"
+    var i = 0
+    while i < runs.len():
+        val rev = revision_def_for(doc.revisions, runs[i].revision_id)
+        val note = comment_def_for(doc.comments, runs[i].comment_id)
+        var j = i + 1
+        if runs[i].revision_id != "" and rev.id != "":
+            var inner = [_with(runs[i], runs[i].link_url, runs[i].comment_id, "")]
+            while j < runs.len() and runs[j].revision_id == rev.id:
+                inner.push(_with(runs[j], runs[j].link_url, runs[j].comment_id, ""))
+                j = j + 1
+            val m = if rev.kind == "delete": "--" else: "++"
+            out = out + "\{" + m + _spans_to_markdown(inner, doc, escape) + m + "}\{>>" + _note_text(rev.id) + " | " + _note_text(rev.timestamp_text) + " | " + _note_text(rev.author) + "<<}"
+        elif runs[i].comment_id != "" and note.id != "":
+            var inner = [_with(runs[i], runs[i].link_url, "", runs[i].revision_id)]
+            while j < runs.len() and runs[j].comment_id == note.id and runs[j].revision_id == runs[i].revision_id:
+                inner.push(_with(runs[j], runs[j].link_url, "", runs[j].revision_id))
+                j = j + 1
+            # Bare text after bare text would not show where the comment starts.
+            val bare = i > 0 and _run_key(inner[0]) == _run_key(_span("")) and _run_key(runs[i - 1]) == _run_key(_span(""))
+            val body = _spans_to_markdown(inner, doc, escape)
+            out = out + (if bare or inner.len() > 1: "\{==" + body + "==}" else: body) + "[>>" + _note_text(note.author).replace(":", "\\:") + ": " + _note_text(note.text) + "<<]"
+        else:
+            # Neighbours share their marks: `**a *b***`, not `**a *****b***`.
+            val shared = _shared_style(runs, i)
+            if shared.0 == "":
+                out = out + _span_to_markdown(runs[i], escape)
+            else:
+                j = shared.1
+                var inner: [TextSpan] = []
+                for sp in runs[i:j]:
+                    inner.push(span_restyled(sp, span_styles(sp).replace(shared.0, "")))
+                val body = _spans_to_markdown(inner, doc, escape)
+                out = out + (match shared.0:
+                    "u": "<u>" + body + "</u>"
+                    "s": "~~" + body + "~~"
+                    "b": "**" + body + "**"
+                    _: "*" + body + "*")
+        i = j
+    out
+
+fn _shape(spans: [TextSpan], comments: [CommentDef], revisions: [RevisionDef]) -> text:
+    """Everything a reader gets from the runs, whatever ids they were given."""
+    var out = ""
+    for sp in _clean_runs(spans):
+        val c = comment_def_for(comments, sp.comment_id)
+        val r = revision_def_for(revisions, sp.revision_id)
+        out = out + "{sp.text}\t{_run_key(_with(sp, sp.link_url, "", ""))}\t{c.author}\t{c.text}\t{r.id}\t{r.author}\t{r.kind}\t{r.timestamp_text}\n"
     out
 
 fn _tight_run_tag(block: DocBlock) -> text:
@@ -300,45 +581,93 @@ fn _tight_run_tag(block: DocBlock) -> text:
     match block.kind:
         case OrderedItem: return "ordered"
         case FootnoteDef: return "footnote"
+        # A blank line between rows ends a markdown table.
+        case Paragraph: return if is_row(block): "table" else: ""
         _: return ""
 
-fn _block_to_markdown(block: DocBlock, comments: [CommentDef], ordinal: i64) -> text:
+fn _line_text(block: DocBlock, doc: RichDocument, prefix: text, escape: bool) -> text:
+    var spans = block.spans
+    if block.kind == BlockKind.FootnoteDef:
+        # The definition's own text, not a reference to it.
+        spans = []
+        for sp in block.spans:
+            spans.push(_with_note(sp, sp.text, ""))
+    var s = _spans_to_markdown(spans, doc, escape)
+    if escape and block.kind == BlockKind.Paragraph:
+        val n = _ordered_marker_len(s)
+        if n > 0:
+            s = s.slice(0, n - 2) + "\\" + s.slice(n - 2, s.byte_len())
+        elif s.starts_with("#") or s.starts_with("-") or s.starts_with(">"):
+            s = "\\" + s
+    if s.starts_with(" "): s = "&#32;" + s.slice(1, s.byte_len())
+    if s.starts_with("\t"): s = "&#9;" + s.slice(1, s.byte_len())
+    if s.ends_with("  "): s = s.slice(0, s.byte_len() - 1) + "&#32;"
+    if s.ends_with("\t"): s = s.slice(0, s.byte_len() - 1) + "&#9;"
+    prefix + (if s == "": "<br>" else: s)
+
+fn _block_to_markdown(block: DocBlock, doc: RichDocument, ordinal: i64) -> text:
     """Serialize one block. `ordinal` is the 1-based position of this block
     inside the current run of consecutive OrderedItem blocks (0 for every
-    other kind), so `1. / 2. / 3.` numbering survives a round trip."""
-    val content = _spans_to_markdown(block.spans, comments)
-    match block.kind:
-        case Heading1: return "# {content}"
-        case Heading2: return "## {content}"
-        case Heading3: return "### {content}"
-        case BulletItem: return "- {content}"
-        case OrderedItem: return "{ordinal}. {content}"
-        case Quote: return "> {content}"
-        case CodeBlock: return "```\n{spans_to_plain_text(block.spans)}\n```"
-        case FootnoteDef:
-            # The definition's own text, not the `[^id]` reference marker that
-            # `_span_to_markdown` would emit for a span carrying a footnote id.
-            val fid = if block.spans.len() > 0: block.spans[0].footnote_id else: ""
-            return "[^{fid}]: {spans_to_plain_text(block.spans)}"
-        case Paragraph: return content
+    other kind), so `1. / 2. / 3.` numbering survives a round trip.
+    Marks typed as text are escaped only when the plain line would read back
+    differently, so ordinary prose and pictures stay clean."""
+    val fid = if block.spans.len() > 0: block.spans[0].footnote_id else: ""
+    val prefix = match block.kind:
+        BlockKind.Heading1: "# "
+        BlockKind.Heading2: "## "
+        BlockKind.Heading3: "### "
+        BlockKind.BulletItem: "- "
+        BlockKind.OrderedItem: "{ordinal}. "
+        BlockKind.Quote: "> "
+        BlockKind.FootnoteDef: "[^{fid}]: "
+        _: ""
+    val line = _line_text(block, doc, prefix, false)
+    val back = _md_block(_line_core(line), 1)
+    if back.block.kind == block.kind and not line.starts_with("```") and _shape(back.block.spans, back.comments, back.revisions) == _shape(block.spans, doc.comments, doc.revisions):
+        return line
+    _line_text(block, doc, prefix, true)
+
+fn _code_to_markdown(spans: [TextSpan], doc: RichDocument) -> text:
+    var body = spans_to_plain_text(spans)
+    var info = ""
+    for sp in spans:
+        if _run_key(_with_note(sp, "", "")) != _run_key(_span("")):
+            info = "styled"
+    if info != "":
+        body = _spans_to_markdown(spans, doc, true)
+    var fence = "```"
+    while body.contains(fence):
+        fence = fence + "`"
+    "{fence}{info}\n{body}\n{fence}"
 
 fn document_to_markdown(doc: RichDocument) -> text:
     """Serialize a RichDocument back to markdown text for saving.
     Blocks are separated by a blank line, except consecutive ordered-list
-    items, which markdown keeps on adjacent lines."""
-    var out = ""
-    var first = true
+    items, which markdown keeps on adjacent lines. Word keeps one block per
+    line of code; they share a fence."""
+    var parts: [text] = []
     var ordinal = 0
     var prev_tag = ""
-    for block in doc.blocks:
+    var i = 0
+    while i < doc.blocks.len():
+        val block = doc.blocks[i]
+        i = i + 1
         val tag = _tight_run_tag(block)
         ordinal = if tag == "ordered": ordinal + 1 else: 0
-        val line = _block_to_markdown(block, doc.comments, ordinal)
-        val sep = if tag != "" and tag == prev_tag: "\n" else: "\n\n"
-        out = if first: line else: "{out}{sep}{line}"
-        first = false
+        if parts.len() > 0:
+            parts.push(if tag != "" and tag == prev_tag: "\n" else: "\n\n")
         prev_tag = tag
-    out
+        if block.kind != BlockKind.CodeBlock:
+            parts.push(_block_to_markdown(block, doc, ordinal))
+            continue
+        var spans = block.spans
+        while i < doc.blocks.len() and doc.blocks[i].kind == BlockKind.CodeBlock:
+            spans.push(_span("\n"))
+            for sp in doc.blocks[i].spans:
+                spans.push(sp)
+            i = i + 1
+        parts.push(_code_to_markdown(spans, doc))
+    parts.join("")
 
 fn document_to_txt(doc: RichDocument) -> text:
     """Serialize a RichDocument as plain text: each block's visible text,
@@ -366,7 +695,7 @@ fn _csv_store_field(sheet: Sheet, col: i32, row: i32, field: text, quoted: bool)
         s.set_value("{col_to_letter(col)}{row + 1}", value)
     s
 
-fn parse_csv_sheet(content: text, name: text) -> Sheet:
+pub fn parse_csv_sheet(content: text, name: text) -> Sheet:
     """Parse RFC 4180 CSV text into a Sheet, records top-to-bottom, fields
     left-to-right from A1. A field that STARTS with a double quote is quoted:
     it may hold commas, line breaks and `""` (one literal quote). A quote
@@ -544,7 +873,7 @@ fn _ff_strip_dollars(s: text) -> text:
     """Drop `$` absolute-reference markers so `$A$1` scans as `A1`."""
     var out = ""
     var i = 0
-    while i < s.len():
+    while i < s.byte_len():
         val c = s.slice(i, i + 1)
         if c != "$":
             out = out + c
@@ -561,7 +890,7 @@ fn _ff_formula_ref_tokens(expr: text) -> [text]:
     for the only caller — `_ff_dep_plan` keeps an edge only when the
     named cell actually exists AND holds a formula."""
     val src = _ff_strip_dollars(expr)
-    val n = src.len()
+    val n = src.byte_len()
     var out: [text] = []
     var in_str = false
     var i = 0
@@ -619,11 +948,11 @@ fn _ff_is_numeric_display(s: text) -> bool:
     """Whether a cached display is a plain number, so it can stand in for the
     formula during this pass. Error strings (`#CIRC!`, `#SPILL!`, `#DIV/0!`) and
     text results deliberately fail this test and are left as formulas."""
-    if s.len() == 0:
+    if s.byte_len() == 0:
         return false
     var i = 0
     var digits = 0
-    while i < s.len():
+    while i < s.byte_len():
         val c = s.slice(i, i + 1)
         if _ff_is_digit_ch(c):
             digits = digits + 1
@@ -704,7 +1033,7 @@ fn _ff_dep_plan(sheet: Sheet, keys: [text]) -> FfDepPlan:
         b = b + 1
     FfDepPlan(order: order, circular: bad)
 
-fn recalculate_formula_cells(sheet: Sheet) -> Sheet:
+pub fn recalculate_formula_cells(sheet: Sheet) -> Sheet:
     """Recalculate every formula cell, caching its display value, so `=A1+B1`
     shows its computed result instead of the raw formula text. Returns the
     recalculated sheet — callers must use the return value, because the
@@ -851,7 +1180,7 @@ fn _csv_field(value: text) -> text:
     val escaped = value.replace(q, "{q}{q}")
     "{q}{escaped}{q}"
 
-fn sheet_to_csv(sheet: Sheet) -> text:
+pub fn sheet_to_csv(sheet: Sheet) -> text:
     """Serialize a Sheet to CSV text from A1 through the used range's
     bottom-right corner, so leading empty rows/columns keep cell positions
     on reload. Fields are quoted per RFC 4180."""

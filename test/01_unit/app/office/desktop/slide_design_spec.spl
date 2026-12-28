@@ -1,0 +1,149 @@
+# Deck templates and slide backgrounds: readable, followed by new slides,
+# undoable, and kept in PPTX files.
+use std.io_runtime.{env_set}
+use std.spec
+use std.nogc_sync_mut.archive.zip.{zip_write_stored}
+use app.office.zip_text.{zip_extract_text, zip_text_file}
+use app.office.gui_native_host.{office_native_state_new}
+use app.office.desktop.commands.{run_command}
+use app.office.desktop.state.{OfficeNativeState}
+use app.office.desktop.ui.{hex_color}
+use app.office.desktop.render.{render}
+use app.office.desktop.geometry.{slide_canvas}
+use app.office.desktop.pptx_deck.{deck_file_bytes, deck_from_file}
+use app.office.desktop.slide_fill.{slide_look}
+use app.office.desktop.view_home.{slide_page_html}
+use app.office.slides.deck_templates.{TemplateSide, deck_templates, gradient_stops, slide_fill, with_look}
+use app.office.slides.slide.{Slide, title_slide, content_slide}
+
+fn light(color: text) -> f64:
+    val c = hex_color(color, 0u32)
+    var total = 0.0
+    for part in [(16u32, 0.2126), (8u32, 0.7152), (0u32, 0.0722)]:
+        val v = ((c >> part.0) & 255u32).to_i64().to_f64() / 255.0
+        total = total + part.1 * (if v <= 0.03928: v / 12.92 else: ((v + 0.055) / 1.055).pow(2.4))
+    total
+
+# Lowest WCAG contrast of `color` over every stop of the fill, times 100.
+fn contrast(color: text, fill: text) -> i64:
+    var grounds: [text] = []
+    for s in gradient_stops(fill):
+        grounds.push(s.color)
+    if grounds.len() == 0:
+        grounds.push(fill)
+    var least = 100000
+    for g in grounds:
+        val a = light(color) + 0.05
+        val b = light(g) + 0.05
+        val ratio = ((if a > b: a / b else: b / a) * 100.0).to_i64()
+        least = if ratio < least: ratio else: least
+    least
+
+fn cmd(s: OfficeNativeState, c: text) -> OfficeNativeState:
+    run_command(s, c).0
+
+fn fills(s: OfficeNativeState) -> [text]:
+    var out: [text] = []
+    for one in s.deck:
+        out.push(one.template + " " + slide_fill(one))
+    out
+
+fn foreign(slide_bg: text, layout_bg: text, master_bg: text, clr_map: text, extra: text) -> [u8]:
+    val rels = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/"
+    val rel = \kind, target: "<Relationships><Relationship Id=\"rId1\" Type=\"" + rels + kind + "\" Target=\"" + target + "\"/></Relationships>"
+    zip_write_stored([
+        zip_text_file("ppt/presentation.xml", "<p:presentation><p:sldIdLst><p:sldId id=\"256\" r:id=\"rId1\"/></p:sldIdLst><p:sldSz cx=\"12192000\" cy=\"6858000\"/></p:presentation>"),
+        zip_text_file("ppt/_rels/presentation.xml.rels", rel("slide", "slides/slide1.xml")),
+        zip_text_file("ppt/slides/slide1.xml", "<p:sld><p:cSld>" + slide_bg + "<p:spTree></p:spTree></p:cSld></p:sld>"),
+        zip_text_file("ppt/slides/_rels/slide1.xml.rels", rel("slideLayout", "../slideLayouts/slideLayout1.xml")),
+        zip_text_file("ppt/slideLayouts/slideLayout1.xml", "<p:sldLayout><p:cSld>" + layout_bg + "</p:cSld></p:sldLayout>"),
+        zip_text_file("ppt/slideLayouts/_rels/slideLayout1.xml.rels", rel("slideMaster", "../slideMasters/slideMaster1.xml")),
+        zip_text_file("ppt/slideMasters/slideMaster1.xml", "<p:sldMaster><p:cSld>" + master_bg + extra + "</p:cSld><p:clrMap " + clr_map + "/></p:sldMaster>"),
+        zip_text_file("ppt/slideMasters/_rels/slideMaster1.xml.rels", rel("theme", "../theme/theme2.xml")),
+        zip_text_file("ppt/theme/theme2.xml", "<a:theme><a:dk1><a:srgbClr val=\"101820\"/></a:dk1><a:lt1><a:srgbClr val=\"FFFFFF\"/></a:lt1><a:accent1><a:srgbClr val=\"204080\"/></a:accent1><a:bgFillStyleLst><a:solidFill><a:schemeClr val=\"phClr\"/></a:solidFill><a:gradFill><a:gsLst><a:gs pos=\"100000\"><a:schemeClr val=\"phClr\"><a:lumMod val=\"50000\"/></a:schemeClr></a:gs><a:gs pos=\"0\"><a:schemeClr val=\"phClr\"/></a:gs></a:gsLst><a:lin ang=\"5400000\"/></a:gradFill></a:bgFillStyleLst></a:theme>")
+    ])
+
+# Never touch the settings and pictures of the person running this.
+env_set("SIMPLE_OFFICE_HOME", "build/test_office_home")
+
+describe "Deck templates":
+    it "are readable on every part of their backgrounds":
+        expect(deck_templates().len()).to_equal(6)
+        for t in deck_templates():
+            for side in [t.front, t.page]:
+                expect(contrast(side.ink, side.fill)).to_be_greater_than(699)
+                expect(contrast(side.dim, side.fill)).to_be_greater_than(449)
+                expect(contrast(side.accent, side.fill)).to_be_greater_than(299)
+
+    it "restyle the whole deck, keep its text, reach new slides and undo":
+        var s = cmd(office_native_state_new("slides", "software"), "bg:#14213d")
+        val before = fills(s)
+        val words = slide_page_html(s.deck[1], 960).contains("What customers told us")
+        s = cmd(s, "template:midnight")
+        expect(words).to_equal(true)
+        expect(s.deck[1].elements.len()).to_equal(2)
+        expect(slide_page_html(s.deck[1], 960)).to_contain("What customers told us")
+        expect(slide_look(s.deck[1]).ink).to_equal("#f5f7fa")
+        s = cmd(s, "slide:title_content")
+        expect(s.deck[1].template).to_equal("midnight")
+        expect(s.deck[1].background).to_equal("")
+        s = cmd(s, "bg:#ffffff")
+        expect(slide_look(s.deck[1]).dark).to_equal(false)
+        s = cmd(cmd(cmd(s, "undo"), "undo"), "undo")
+        expect(fills(s)).to_equal(before)
+
+    it "use one background on all slides, and on the next one":
+        var s = cmd(cmd(office_native_state_new("slides", "software"), "bg:#263238"), "bg-all")
+        s = cmd(s, "slide:title_content")
+        for one in s.deck:
+            expect(one.background).to_equal("#263238")
+
+describe "Backgrounds on the canvas":
+    it "cover the slide to every edge at any window size and scale":
+        var uncovered: [text] = []
+        for size in [(1001, 701, 1000), (1366, 768, 1250), (1283, 811, 2000), (960, 1100, 1500)]:
+            for name in ["", "midnight", "forest"]:
+                var s = cmd(cmd(office_native_state_new("slides", "software"), "template:" + name), "goto-slide:1")
+                s.win_w = size.0
+                s.win_h = size.1
+                s.scale = size.2
+                s = cmd(s, "present")
+                val shown = render(s)
+                val c = slide_canvas(s)
+                val w = s.win_w * s.scale / 1000
+                # One device pixel inside each corner is slide, never desk.
+                val x0 = c.0 * s.scale / 1000 + 1
+                val y0 = c.1 * s.scale / 1000 + 1
+                val x1 = (c.0 + c.2) * s.scale / 1000 - 2
+                val y1 = (c.1 + c.2 * 9 / 16) * s.scale / 1000 - 2
+                for at in [(x0, y0), (x1, y0), (x0, y1), (x1, y1)]:
+                    if (shown.last_frame.pixels[at.1 * w + at.0] & 0xffffffu32) == 0u32:
+                        uncovered.push(name + size.0.to_text() + "@" + at.0.to_text() + "," + at.1.to_text())
+        expect(uncovered).to_equal([])
+
+describe "Backgrounds in PPTX files":
+    it "keep the template in the layouts and a slide's own background on it":
+        val deck = [with_look(title_slide("a", "One", "Two"), "horizon", ""), with_look(content_slide("b", "Three", "Four"), "horizon", ""), with_look(content_slide("c", "Five", "Six"), "horizon", "linear-gradient(90deg,#102030 0%,#405060 100%)")]
+        val zip = deck_file_bytes(deck)
+        expect(zip_extract_text(zip, "ppt/slideLayouts/slideLayout2.xml")).to_contain("<a:lin ang=\"2700000\"")
+        expect(zip_extract_text(zip, "ppt/slides/slide1.xml").contains("<p:bg>")).to_equal(false)
+        expect(zip_extract_text(zip, "ppt/slides/_rels/slide2.xml.rels")).to_contain("slideLayout3.xml")
+        val got = deck_from_file(zip)
+        expect(got.lost.len()).to_equal(0)
+        expect(got.slides[0].template + got.slides[0].background).to_equal("horizon")
+        expect(slide_fill(got.slides[2])).to_equal("linear-gradient(90deg,#102030 0%,#405060 100%)")
+
+    it "come from the slide, else its layout, else its master":
+        val red = "<p:bg><p:bgPr><a:solidFill><a:srgbClr val=\"AA0000\"/></a:solidFill></p:bgPr></p:bg>"
+        val themed = "<p:bg><p:bgRef idx=\"1001\"><a:schemeClr val=\"bg1\"/></p:bgRef></p:bg>"
+        val graded = "<p:bg><p:bgRef idx=\"1002\"><a:schemeClr val=\"accent1\"/></p:bgRef></p:bg>"
+        val dark = "bg1=\"dk1\" tx1=\"lt1\""
+        expect(deck_from_file(foreign(red, themed, graded, dark, "")).slides[0].background).to_equal("#AA0000")
+        expect(deck_from_file(foreign("", themed, red, dark, "")).slides[0].background).to_equal("#101820")
+        expect(deck_from_file(foreign("", "", graded, dark, "")).slides[0].background).to_equal("linear-gradient(180deg,#204080 0%,#102040 100%)")
+
+    it "name what cannot be kept":
+        val round = "<p:bg><p:bgPr><a:gradFill><a:gsLst><a:gs pos=\"0\"><a:srgbClr val=\"FFFFFF\"/></a:gs><a:gs pos=\"100000\"><a:srgbClr val=\"000000\"/></a:gs></a:gsLst><a:path path=\"circle\"/></a:gradFill></p:bgPr></p:bg>"
+        val lost = deck_from_file(foreign(round, "", "", "bg1=\"lt1\"", "<p:pic></p:pic>")).lost
+        expect(lost).to_contain("the shape of a round background gradient")
+        expect(lost).to_contain("artwork of the template")

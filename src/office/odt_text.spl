@@ -1,0 +1,254 @@
+# ODF text documents: styled runs, lists, quotes, code, links and tables.
+#
+# The writer names its automatic styles; the reader resolves any program's
+# styles by what they say (bold, italic, ...), not by what they are called.
+#![allow(primitive_api)]
+# reason: XML text and block positions
+
+use common.rich_text.attributed_text.{span_styles, span_restyled, RichDocument, DocBlock, BlockKind, TextSpan, InlineStyle}
+use app.office.word.table_blocks.{is_rule, table_end, row_cells, row_block, rule_block}
+
+val NS: text = "xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\" xmlns:table=\"urn:oasis:names:tc:opendocument:xmlns:table:1.0\" xmlns:style=\"urn:oasis:names:tc:opendocument:xmlns:style:1.0\" xmlns:fo=\"urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" office:version=\"1.2\""
+
+fn esc(s: text) -> text:
+    s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&apos;")
+
+fn unesc(s: text) -> text:
+    s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
+
+# ---------------------------------------------------------------- write
+
+# "bi" -> style Tbi: one automatic style for each combination in use.
+fn run_style_xml(styles: text) -> text:
+    val props = (if styles.contains("b"): " fo:font-weight=\"bold\"" else: "") + (if styles.contains("i"): " fo:font-style=\"italic\"" else: "") + (if styles.contains("u"): " style:text-underline-style=\"solid\"" else: "") + (if styles.contains("s"): " style:text-line-through-style=\"solid\"" else: "") + (if styles.contains("c"): " fo:font-family=\"Courier New\"" else: "")
+    "<style:style style:name=\"T" + styles + "\" style:family=\"text\"><style:text-properties" + props + "/></style:style>"
+
+fn para_style(name: text, para: text, props: text) -> text:
+    "<style:style style:name=\"" + name + "\" style:family=\"paragraph\"><style:paragraph-properties " + para + "/><style:text-properties " + props + "/></style:style>"
+
+fn styles_xml(run_styles: text) -> text:
+    val mono = "fo:font-family=\"Courier New\""
+    val level = "<style:list-level-properties text:space-before=\"0.25in\" text:min-label-width=\"0.25in\"/>"
+    "<office:automatic-styles>" + run_styles + "<style:style style:name=\"Link\" style:family=\"text\"><style:text-properties fo:color=\"#0563c1\"/></style:style>" + para_style("P1", "fo:margin-bottom=\"0.1in\" fo:line-height=\"115%\"", "fo:font-size=\"11pt\"") + para_style("PH1", "fo:margin-top=\"0.08in\" fo:margin-bottom=\"0.07in\" fo:keep-with-next=\"always\"", "fo:font-size=\"16pt\" fo:font-weight=\"bold\" fo:color=\"#1f3864\"") + para_style("PH2", "fo:margin-top=\"0.17in\" fo:margin-bottom=\"0.07in\" fo:keep-with-next=\"always\"", "fo:font-size=\"13pt\" fo:font-weight=\"bold\" fo:color=\"#1f3864\"") + para_style("PH3", "fo:margin-top=\"0.17in\" fo:margin-bottom=\"0.07in\" fo:keep-with-next=\"always\"", "fo:font-size=\"12pt\" fo:font-weight=\"bold\" fo:color=\"#1f3864\"") + para_style("PQuote", "fo:margin-left=\"0.4in\" fo:margin-bottom=\"0.1in\" fo:border-left=\"2pt solid #bfc5ce\" fo:padding-left=\"0.12in\"", "fo:font-style=\"italic\" fo:color=\"#404040\"") + para_style("PCode", "fo:background-color=\"#f5f5f5\"", mono + " fo:font-size=\"10pt\"") + para_style("PCell", "fo:margin-bottom=\"0in\"", "fo:font-size=\"11pt\"") + para_style("PHead", "fo:margin-bottom=\"0in\"", "fo:font-size=\"11pt\" fo:font-weight=\"bold\"") + "<text:list-style style:name=\"LBullet\"><text:list-level-style-bullet text:level=\"1\" text:bullet-char=\"•\">" + level + "</text:list-level-style-bullet></text:list-style><text:list-style style:name=\"LNumber\"><text:list-level-style-number text:level=\"1\" style:num-suffix=\".\" style:num-format=\"1\">" + level + "</text:list-level-style-number></text:list-style><style:style style:name=\"TCell\" style:family=\"table-cell\"><style:table-cell-properties fo:border=\"0.5pt solid #bfc5ce\" fo:padding=\"0.05in\"/></style:style><style:style style:name=\"THead\" style:family=\"table-cell\"><style:table-cell-properties fo:border=\"0.5pt solid #bfc5ce\" fo:padding=\"0.05in\" fo:background-color=\"#e8eef7\"/></style:style></office:automatic-styles>"
+
+fn spaces(s: text) -> text:
+    # ODF readers fold runs of blanks; <text:s/> and <text:tab/> are kept.
+    s.replace("\t", "<text:tab/>").replace("  ", " <text:s/>")
+
+fn runs_xml(spans: [TextSpan]) -> text:
+    var out: [text] = []
+    for sp in spans:
+        val body = spaces(esc(sp.text))
+        val letters = span_styles(sp)
+        val style = if letters != "": "T" + letters elif sp.link_url != "": "Link" else: ""
+        val run = if style == "": body else: "<text:span text:style-name=\"" + style + "\">" + body + "</text:span>"
+        out.push(if sp.link_url == "": run else: "<text:a xlink:type=\"simple\" xlink:href=\"" + esc(sp.link_url) + "\">" + run + "</text:a>")
+    out.join("")
+
+fn p_xml(style: text, inner: text) -> text:
+    "<text:p text:style-name=\"" + style + "\">" + inner + "</text:p>"
+
+fn table_xml(blocks: [DocBlock]) -> text:
+    var columns: i64 = 1
+    for b in blocks:
+        val n = row_cells(b).len()
+        columns = if n > columns: n else: columns
+    val has_header = blocks.len() > 1 and is_rule(blocks[1])
+    var rows = ""
+    var i: i64 = 0
+    while i < blocks.len():
+        if not is_rule(blocks[i]):
+            val header = has_header and i == 0
+            val cells = row_cells(blocks[i])
+            var row = ""
+            var c: i64 = 0
+            while c < columns:
+                val inner = if c < cells.len(): runs_xml(cells[c]) else: ""
+                row = row + "<table:table-cell table:style-name=\"" + (if header: "THead" else: "TCell") + "\" office:value-type=\"string\"><text:p text:style-name=\"" + (if header: "PHead" else: "PCell") + "\">" + inner + "</text:p></table:table-cell>"
+                c = c + 1
+            row = "<table:table-row>" + row + "</table:table-row>"
+            rows = rows + (if header: "<table:table-header-rows>" + row + "</table:table-header-rows>" else: row)
+        i = i + 1
+    "<table:table><table:table-column table:number-columns-repeated=\"" + columns.to_text() + "\"/>" + rows + "</table:table>"
+
+pub fn odf_text_document(doc: RichDocument) -> text:
+    """The document as flat ODF (.fodt); content.xml is the same without the
+    mimetype attribute."""
+    var seen: [text] = []
+    var run_styles = ""
+    for b in doc.blocks:
+        for sp in b.spans:
+            val letters = span_styles(sp)
+            if letters != "" and not seen.contains(letters):
+                seen.push(letters)
+                run_styles = run_styles + run_style_xml(letters)
+    var body: [text] = []
+    var open_list = ""
+    var i: i64 = 0
+    while i < doc.blocks.len():
+        val b = doc.blocks[i]
+        val list = if b.kind == BlockKind.BulletItem: "LBullet" elif b.kind == BlockKind.OrderedItem: "LNumber" else: ""
+        if list != open_list:
+            if open_list != "":
+                body.push("</text:list>")
+            if list != "":
+                body.push("<text:list text:style-name=\"" + list + "\">")
+            open_list = list
+        val to = table_end(doc.blocks, i)
+        if to > i:
+            body.push(table_xml(doc.blocks[i:to]))
+            i = to
+            continue
+        val inner = runs_xml(b.spans)
+        match b.kind:
+            BlockKind.Heading1: body.push("<text:h text:style-name=\"PH1\" text:outline-level=\"1\">" + inner + "</text:h>")
+            BlockKind.Heading2: body.push("<text:h text:style-name=\"PH2\" text:outline-level=\"2\">" + inner + "</text:h>")
+            BlockKind.Heading3: body.push("<text:h text:style-name=\"PH3\" text:outline-level=\"3\">" + inner + "</text:h>")
+            BlockKind.BulletItem: body.push("<text:list-item><text:p>" + inner + "</text:p></text:list-item>")
+            BlockKind.OrderedItem: body.push("<text:list-item><text:p>" + inner + "</text:p></text:list-item>")
+            BlockKind.Quote: body.push(p_xml("PQuote", inner))
+            BlockKind.CodeBlock: body.push(p_xml("PCode", inner))
+            BlockKind.FootnoteDef: pass_do_nothing
+            _: body.push(p_xml("P1", inner))
+        i = i + 1
+    if open_list != "":
+        body.push("</text:list>")
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?><office:document " + NS + " office:mimetype=\"application/vnd.oasis.opendocument.text\">" + styles_xml(run_styles) + "<office:body><office:text>" + body.join("") + "</office:text></office:body></office:document>"
+
+# ---------------------------------------------------------------- read
+
+fn attr(tag: text, name: text) -> text:
+    val at = tag.index_of(" " + name + "=\"")
+    if at < 0:
+        return ""
+    val rest = tag.slice(at + name.byte_len() + 3, tag.byte_len())
+    val e = rest.index_of("\"")
+    if e < 0: "" else: rest.slice(0, e)
+
+fn run_style(tag: text) -> text:
+    val line = attr(tag, "style:text-underline-style")
+    val strike = attr(tag, "style:text-line-through-style")
+    val font = (attr(tag, "fo:font-family") + attr(tag, "style:font-name")).lower()
+    (if attr(tag, "fo:font-weight") == "bold": "b" else: "") + (if attr(tag, "fo:font-style") == "italic": "i" else: "") + (if line != "" and line != "none": "u" else: "") + (if strike != "" and strike != "none": "s" else: "") + (if font.contains("courier") or font.contains("mono") or font.contains("consolas"): "c" else: "")
+
+fn kind_of(name: text) -> BlockKind:
+    val n = name.lower()
+    if n.contains("quot"): return BlockKind.Quote
+    if n.contains("code") or n.contains("preformatted"): return BlockKind.CodeBlock
+    if n == "title": return BlockKind.Heading1
+    BlockKind.Paragraph
+
+pub fn odt_content_to_document(content_xml: text, title: text) -> RichDocument:
+    """Parse ODF text content in one pass over its tags."""
+    var doc = RichDocument.new(title)
+    # What each style means.
+    var names: [text] = []
+    var styles: [text] = []
+    var kinds: [BlockKind] = []
+    var numbered: [text] = []
+    var defining = ""
+    # Where the scan is.
+    var spans: [TextSpan] = []
+    var stack: [text] = []
+    var link = ""
+    var lists: [bool] = []
+    var kind = BlockKind.Paragraph
+    var in_block = false
+    var skip = false
+    var cells: [[TextSpan]] = []
+    var cell: [TextSpan] = []
+    var in_table = false
+    var table_rows: i64 = 0
+    val parts = content_xml.split("<")
+    for part in parts[1:parts.len()]:
+        val close = part.index_of(">")
+        if close < 0:
+            continue
+        val tag = part.slice(0, close)
+        var chars = unesc(part.slice(close + 1, part.byte_len()))
+        val name = tag.split(" ")[0].replace("/", "")
+        val ends = tag.starts_with("/")
+        val empty = tag.ends_with("/")
+        match name:
+            "style:style":
+                if not ends:
+                    defining = attr(tag, "style:name")
+                    names.push(defining)
+                    styles.push("")
+                    kinds.push(kind_of(if attr(tag, "style:parent-style-name") != "": attr(tag, "style:parent-style-name") else: defining))
+            "style:text-properties":
+                if names.len() > 0 and defining == names[names.len() - 1]:
+                    styles[styles.len() - 1] = run_style(tag)
+            "text:list-style": defining = if ends: "" else: attr(tag, "style:name")
+            "text:list-level-style-number":
+                if not ends and attr(tag, "text:level") == "1":
+                    numbered.push(defining)
+            "text:list":
+                if ends:
+                    lists = if lists.len() > 0: lists[0:lists.len() - 1] else: lists
+                elif not empty:
+                    # A nested list without a style continues its parent's.
+                    val st = attr(tag, "text:style-name")
+                    lists.push(if st == "" and lists.len() > 0: lists[lists.len() - 1] else: numbered.contains(st))
+            "table:table":
+                in_table = not ends
+                table_rows = 0
+            "table:table-row":
+                if ends and cells.len() > 0:
+                    doc.blocks.push(row_block(cells))
+                    if table_rows == 0:
+                        doc.blocks.push(rule_block(cells.len()))
+                    table_rows = table_rows + 1
+                cells = []
+            "table:table-cell":
+                if ends or empty:
+                    cells.push(cell)
+                cell = []
+            "office:annotation", "text:note": skip = not ends
+            "text:h", "text:p":
+                if not skip:
+                    if not ends:
+                        spans = []
+                        stack = []
+                        in_block = not empty
+                        val at = names.index_of(attr(tag, "text:style-name"))
+                        val own = attr(tag, "text:style-name")
+                        kind = if at >= 0: kinds[at] else: kind_of(own)
+                        if name == "text:h":
+                            val level = attr(tag, "text:outline-level")
+                            kind = if level == "1": BlockKind.Heading1 elif level == "2": BlockKind.Heading2 else: BlockKind.Heading3
+                        elif lists.len() > 0:
+                            kind = if lists[lists.len() - 1]: BlockKind.OrderedItem else: BlockKind.BulletItem
+                        if empty and not in_table:
+                            doc.blocks.push(DocBlock(kind: kind, spans: []))
+                    else:
+                        in_block = false
+                        chars = ""
+                        if in_table:
+                            if cell.len() > 0 and spans.len() > 0:
+                                cell.push(TextSpan(text: " ", style: InlineStyle.Normal, link_url: "", footnote_id: "", comment_id: "", revision_id: ""))
+                            for sp in spans:
+                                cell.push(sp)
+                        else:
+                            doc.blocks.push(DocBlock(kind: kind, spans: spans))
+            "text:span":
+                if ends:
+                    stack = if stack.len() > 0: stack[0:stack.len() - 1] else: stack
+                elif not empty:
+                    val at = names.index_of(attr(tag, "text:style-name"))
+                    stack.push(if at >= 0: styles[at] else: "")
+            "text:a": link = if ends: "" else: unesc(attr(tag, "xlink:href"))
+            "text:tab": chars = "\t" + chars
+            "text:line-break": chars = " " + chars
+            "text:s":
+                val n = if attr(tag, "text:c") == "": 1 else: attr(tag, "text:c").to_i64()
+                chars = " ".repeat(n) + chars
+            _: pass_do_nothing
+        if in_block and not skip and chars != "":
+            val styled = span_restyled(TextSpan(text: chars, style: InlineStyle.Normal, link_url: link, footnote_id: "", comment_id: "", revision_id: ""), stack.join(""))
+            val last = spans.len() - 1
+            if last >= 0 and span_styles(spans[last]) == span_styles(styled) and spans[last].link_url == link:
+                spans[last] = span_restyled(TextSpan(text: spans[last].text + chars, style: InlineStyle.Normal, link_url: link, footnote_id: "", comment_id: "", revision_id: ""), stack.join(""))
+            else:
+                spans.push(styled)
+    doc

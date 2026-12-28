@@ -1,0 +1,86 @@
+#![allow(primitive_api)]
+# reason: these modules pass pixels, colours, text offsets and command ids to each other.
+# Starter content for a fresh Office window. Every value is ordinary document
+# data: it can be edited, saved and deleted like the user's own.
+
+use std.common.rich_text.attributed_text.{RichDocument}
+use app.office.file_formats.{parse_markdown_document, recalculate_formula_cells}
+use app.office.sheets.spreadsheet.{Sheet}
+use app.office.sheets.cell_format.{SheetFormats, FormatSpec, empty_sheet_formats, formats_set}
+use app.office.slides.slide.{Slide, title_slide, content_slide}
+use app.office.planner.board.{Project, empty_project, add_task_to_project}
+use app.office.planner.task.{Task, TaskStatus, TaskPriority}
+
+pub fn sample_document() -> RichDocument:
+    parse_markdown_document([
+        "# Quarterly report",
+        "Revenue grew in every region this quarter, led by **services**. This summary covers results, hiring and the plan for the next two quarters.",
+        "## Highlights",
+        "- Services revenue up 18% on the prior quarter",
+        "- Two new regional offices opened on schedule",
+        "- Support response time under *four hours*",
+        "## Results by region",
+        "| Region | Revenue | Growth |",
+        "| --- | --- | --- |",
+        "| North | 412,000 | 12% |",
+        "| South | 318,500 | 9% |",
+        "| West | 276,250 | 21% |",
+        "## Next steps",
+        "1. Review the budget with each team lead",
+        "2. Confirm the hiring plan",
+        "3. Publish the final report",
+        "> Figures are drafts until finance signs off."
+    ].join("\n"), "Quarterly report")
+
+pub fn sample_workbook_sheets() -> ([Sheet], [SheetFormats]):
+    var sheet = Sheet.new("Budget")
+    val rows = [
+        "Item,Price,Qty,Subtotal,Share",
+        "Alpha,10,2,=B2*C2,=D2/D$8",
+        "Beta,20,3,=B3*C3,=D3/D$8",
+        "Gamma,15,4,=B4*C4,=D4/D$8",
+        "Delta,32,1,=B5*C5,=D5/D$8",
+        "Epsilon,8,12,=B6*C6,=D6/D$8",
+        "Zeta,27,2,=B7*C7,=D7/D$8",
+        "Total,,=SUM(C2:C7),=SUM(D2:D7),=SUM(E2:E7)"
+    ]
+    var r: i64 = 1
+    for row in rows:
+        var c: i64 = 0
+        for v in row.split(","):
+            if v != "":
+                sheet.set_value("ABCDE".slice(c, c + 1) + r.to_text(), v)
+            c = c + 1
+        r = r + 1
+    sheet = recalculate_formula_cells(sheet)
+    var f = empty_sheet_formats()
+    val head = FormatSpec(num_fmt: "", bold: true, bg: "#e3efe8", fg: "#14532d")
+    for col in ["A", "B", "C", "D", "E"]:
+        f = formats_set(f, col + "1", head)
+        r = 2
+        while r <= 8:
+            val total = r == 8
+            val code = if col == "B" or col == "D": "#,##0.00" elif col == "E": "0.0%" else: ""
+            if code != "" or total:
+                f = formats_set(f, col + r.to_text(), FormatSpec(num_fmt: code, bold: total, bg: "", fg: ""))
+            r = r + 1
+    val notes = Sheet.new("Notes")
+    ([sheet, notes], [f, empty_sheet_formats()])
+
+pub fn sample_deck() -> [Slide]:
+    var agenda = content_slide("slide2", "What we will cover", "Results for the quarter\nWhat customers told us\nPlan for the next release")
+    [
+        title_slide("slide1", "Quarterly Architecture", "Platform review for the product team"),
+        agenda,
+        content_slide("slide3", "Next steps", "Close the open design reviews\nShip the release candidate\nCollect feedback from the pilot teams")
+    ]
+
+fn sample_task(id: text, title: text, desc: text, column: text, status: TaskStatus, pri: TaskPriority, who: text, due: text) -> Task:
+    Task(id: id, title: title, description: desc, status: status, priority: pri, labels: [], assignee: who, due_date: due, created_date: "", column: column)
+
+pub fn sample_project() -> Project:
+    var p = empty_project("Release plan")
+    p = add_task_to_project(p, sample_task("t1", "Draft the release notes", "Cover new features and known limits.", "Todo", TaskStatus.Todo, TaskPriority.Medium, "Jamie", "2027-01-08"))
+    p = add_task_to_project(p, sample_task("t2", "Review the budget sheet", "", "Todo", TaskStatus.Todo, TaskPriority.High, "Alex", "2027-01-05"))
+    p = add_task_to_project(p, sample_task("t3", "Test the installer", "Run on a clean machine.", "In Progress", TaskStatus.InProgress, TaskPriority.Urgent, "Priya", "2026-12-30"))
+    add_task_to_project(p, sample_task("t4", "Book the review room", "", "Done", TaskStatus.Done, TaskPriority.Low, "Alex", "2026-12-18"))

@@ -17,7 +17,7 @@ use app.office.planner.timeline.{build_timeline_view}
 # Application Class
 # =========================================================================
 
-class PlannerApp:
+pub class PlannerApp:
     project: Project
     active_view: text
     selected_task: text

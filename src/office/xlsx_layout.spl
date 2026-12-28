@@ -1,0 +1,217 @@
+# XLSX workbook layout: charts, column widths, and what Sheets cannot keep.
+#
+# Charts are written as DrawingML parts with cached values, so readers that do
+# not recalculate still draw them. The scans drop namespace prefixes first:
+# Excel writes `<c:barChart>`, other writers write `<barChart>`.
+#![allow(primitive_api)]
+# reason: XML text and pixel positions shared with the desktop's file commands
+
+use app.office.ooxml_text.{esc_xml, unesc_xml, after, before, between, attr_of, plain_tags, rels_of, rel_target}
+use app.office.zip_text.{zip_extract_text, zip_text_file}
+use std.nogc_sync_mut.archive.zip.{ZipFile}
+use app.office.sheets.chart.{ChartView, chart_series_from_ranges}
+use app.office.sheets.spreadsheet.{Sheet}
+
+val EMU_PER_PX: i64 = 9525
+pub val CHART_W: i64 = 440
+pub val CHART_H: i64 = 280
+val REL_NS: text = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+val PKG_REL_NS: text = "http://schemas.openxmlformats.org/package/2006/relationships"
+val HEAD: text = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
+
+pub struct WorkbookLayout:
+    col_widths: [i64]       # pixels per column of the first sheet, 0 = default
+    charts: [ChartView]     # x and y in pixels from the grid's top-left cell
+    lost: [text]            # content of the file that Sheets does not keep
+
+# ---------------------------------------------------------------- write
+
+pub fn cols_xml(widths: [i64]) -> text:
+    var out: [text] = []
+    var i: i64 = 0
+    while i < widths.len():
+        if widths[i] > 0:
+            val chars = (widths[i] - 5).to_f64() / 7.0
+            out.push("<col min=\"" + (i + 1).to_text() + "\" max=\"" + (i + 1).to_text() + "\" width=\"" + chars.to_text() + "\" customWidth=\"1\"/>")
+        i = i + 1
+    if out.len() == 0: "" else: "<cols>" + out.join("") + "</cols>"
+
+# A2:B5 -> 'Sheet 1'!$A$2:$B$5
+fn full_ref(sheet_name: text, area: text) -> text:
+    var out: [text] = []
+    for part in area.split(":"):
+        var letters = ""
+        var digits = ""
+        var i: i64 = 0
+        while i < part.len():
+            val ch = part.char_at(i)
+            if ch >= "0" and ch <= "9":
+                digits = digits + ch
+            else:
+                letters = letters + ch
+            i = i + 1
+        out.push("$" + letters + "$" + digits)
+    "'" + sheet_name.replace("'", "''") + "'!" + out.join(":")
+
+fn cache_xml(tag: text, items: [text], code: text) -> text:
+    var pts = ""
+    var i: i64 = 0
+    while i < items.len():
+        pts = pts + "<c:pt idx=\"" + i.to_text() + "\"><c:v>" + esc_xml(items[i]) + "</c:v></c:pt>"
+        i = i + 1
+    "<c:" + tag + ">" + code + "<c:ptCount val=\"" + items.len().to_text() + "\"/>" + pts + "</c:" + tag + ">"
+
+fn chart_xml(sheet: Sheet, ch: ChartView) -> text:
+    val ser = chart_series_from_ranges(sheet, ch.labels, ch.values)
+    var nums: [text] = []
+    for v in ser.values:
+        nums.push(v.to_text())
+    val cat = if ch.labels == "": "" else: "<c:cat><c:strRef><c:f>" + esc_xml(full_ref(sheet.name, ch.labels)) + "</c:f>" + cache_xml("strCache", ser.labels, "") + "</c:strRef></c:cat>"
+    val body = "<c:ser><c:idx val=\"0\"/><c:order val=\"0\"/><c:tx><c:v>" + esc_xml(ch.title) + "</c:v></c:tx>" + (if ch.kind == "bar": "<c:invertIfNegative val=\"0\"/>" else: "") + cat + "<c:val><c:numRef><c:f>" + esc_xml(full_ref(sheet.name, ch.values)) + "</c:f>" + cache_xml("numCache", nums, "<c:formatCode>General</c:formatCode>") + "</c:numRef></c:val>" + (if ch.kind == "line": "<c:smooth val=\"0\"/>" else: "") + "</c:ser>"
+    val ids = "<c:axId val=\"1001\"/><c:axId val=\"1002\"/>"
+    val axes = "<c:catAx><c:axId val=\"1001\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"b\"/><c:crossAx val=\"1002\"/></c:catAx><c:valAx><c:axId val=\"1002\"/><c:scaling><c:orientation val=\"minMax\"/></c:scaling><c:delete val=\"0\"/><c:axPos val=\"l\"/><c:majorGridlines/><c:crossAx val=\"1001\"/></c:valAx>"
+    val plot = match ch.kind:
+        "pie": "<c:pieChart><c:varyColors val=\"1\"/>" + body + "</c:pieChart>"
+        "line": "<c:lineChart><c:grouping val=\"standard\"/><c:varyColors val=\"0\"/>" + body + "<c:marker val=\"1\"/>" + ids + "</c:lineChart>" + axes
+        _: "<c:barChart><c:barDir val=\"col\"/><c:grouping val=\"clustered\"/><c:varyColors val=\"0\"/>" + body + "<c:gapWidth val=\"80\"/>" + ids + "</c:barChart>" + axes
+    val legend = if ch.kind == "pie": "<c:legend><c:legendPos val=\"r\"/></c:legend>" else: ""
+    HEAD + "<c:chartSpace xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"" + REL_NS + "\"><c:chart><c:title><c:tx><c:rich><a:bodyPr/><a:p><a:r><a:t>" + esc_xml(ch.title) + "</a:t></a:r></a:p></c:rich></c:tx><c:overlay val=\"0\"/></c:title><c:autoTitleDeleted val=\"0\"/><c:plotArea><c:layout/>" + plot + "</c:plotArea>" + legend + "<c:plotVisOnly val=\"1\"/></c:chart></c:chartSpace>"
+
+fn relationship(id: text, kind: text, target: text) -> text:
+    "<Relationship Id=\"" + id + "\" Type=\"" + REL_NS + "/" + kind + "\" Target=\"" + target + "\"/>"
+
+fn rels_xml(items: text) -> text:
+    HEAD + "<Relationships xmlns=\"" + PKG_REL_NS + "\">" + items + "</Relationships>"
+
+# Every part that puts the charts of sheet `n` (0-based) in the package. Chart
+# files are numbered from `first`. [] when the sheet has no chart.
+pub fn chart_parts(sheet: Sheet, n: i64, charts: [ChartView], first: i64) -> [ZipFile]:
+    var out: [ZipFile] = []
+    var anchors = ""
+    var rels = ""
+    var k: i64 = 0
+    for ch in charts:
+        if ch.sheet_idx == n:
+            k = k + 1
+            val id = k.to_text()
+            val file = (first + k - 1).to_text()
+            out.push(zip_text_file("xl/charts/chart" + file + ".xml", chart_xml(sheet, ch)))
+            rels = rels + relationship("rId" + id, "chart", "../charts/chart" + file + ".xml")
+            val px = if ch.x > 0: ch.x else: 0
+            val py = if ch.y > 0: ch.y else: 0
+            anchors = anchors + "<xdr:absoluteAnchor><xdr:pos x=\"" + (px * EMU_PER_PX).to_text() + "\" y=\"" + (py * EMU_PER_PX).to_text() + "\"/><xdr:ext cx=\"" + (CHART_W * EMU_PER_PX).to_text() + "\" cy=\"" + (CHART_H * EMU_PER_PX).to_text() + "\"/><xdr:graphicFrame macro=\"\"><xdr:nvGraphicFramePr><xdr:cNvPr id=\"" + (k + 1).to_text() + "\" name=\"Chart " + id + "\"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"0\" cy=\"0\"/></xdr:xfrm><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/chart\"><c:chart xmlns:c=\"http://schemas.openxmlformats.org/drawingml/2006/chart\" r:id=\"rId" + id + "\"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:absoluteAnchor>"
+    if k == 0:
+        return out
+    val sn = (n + 1).to_text()
+    out.push(zip_text_file("xl/drawings/drawing" + sn + ".xml", HEAD + "<xdr:wsDr xmlns:xdr=\"http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing\" xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\" xmlns:r=\"" + REL_NS + "\">" + anchors + "</xdr:wsDr>"))
+    out.push(zip_text_file("xl/drawings/_rels/drawing" + sn + ".xml.rels", rels_xml(rels)))
+    out.push(zip_text_file("xl/worksheets/_rels/sheet" + sn + ".xml.rels", rels_xml(relationship("rId1", "drawing", "../drawings/drawing" + sn + ".xml"))))
+    out
+
+pub fn chart_overrides(parts: [ZipFile]) -> text:
+    """Content types of the drawing and chart parts."""
+    var out = ""
+    for f in parts:
+        if f.name.starts_with("xl/charts/"):
+            out = out + "<Override PartName=\"/" + f.name + "\" ContentType=\"application/vnd.openxmlformats-officedocument.drawingml.chart+xml\"/>"
+        elif f.name.starts_with("xl/drawings/drawing"):
+            out = out + "<Override PartName=\"/" + f.name + "\" ContentType=\"application/vnd.openxmlformats-officedocument.drawing+xml\"/>"
+    out
+
+# ---------------------------------------------------------------- read
+
+fn sheet_paths(zip_bytes: [u8]) -> [text]:
+    val rels = zip_extract_text(zip_bytes, "xl/_rels/workbook.xml.rels")
+    var out: [text] = []
+    val parts = zip_extract_text(zip_bytes, "xl/workbook.xml").split("<sheet ")
+    for p in parts[1:parts.len()]:
+        out.push(rel_target(rels, "xl/workbook.xml", attr_of(" " + p, "r:id")))
+    out
+
+fn read_widths(xml: text) -> [i64]:
+    var out: [i64] = []
+    for c in between(xml, "<cols>", "</cols>").split("<col "):
+        val tag = " " + c
+        val width = attr_of(tag, "width")
+        if width != "":
+            val lo = attr_of(tag, "min").to_i64()
+            var hi = attr_of(tag, "max").to_i64()
+            # Excel pads the last entry to column 16384.
+            hi = if hi > lo + 255: lo else: hi
+            while out.len() < hi and out.len() < 1024:
+                out.push(0)
+            var i = lo
+            while i <= hi and i >= 1 and i <= out.len():
+                out[i - 1] = (width.to_f64() * 7.0 + 5.5).to_i64()
+                i = i + 1
+    out
+
+# 'My Sheet'!$A$2:$A$5 -> A2:A5
+fn local_ref(f: text) -> text:
+    val parts = unesc_xml(f).split("!")
+    parts[parts.len() - 1].replace("$", "")
+
+fn read_chart(xml: text, sheet_idx: i64, x: i64, y: i64) -> ChartView?:
+    var kind = ""
+    if xml.contains("<pieChart") or xml.contains("<pie3DChart") or xml.contains("<doughnutChart"):
+        kind = "pie"
+    elif xml.contains("<lineChart") or xml.contains("<areaChart"):
+        kind = "line"
+    elif xml.contains("<barChart") or xml.contains("<bar3DChart"):
+        kind = "bar"
+    val ser = between(xml, "<ser>", "</ser>")
+    val values = local_ref(between(between(ser, "<val>", "</val>"), "<f>", "</f>"))
+    if kind == "" or values == "":
+        return None
+    var title = ""
+    for t in between(xml, "<title>", "</title>").split("<t>"):
+        if t.contains("</t>"):
+            title = title + before(t, "</t>")
+    if title == "":
+        val tx = between(ser, "<tx>", "</tx>")
+        title = between(tx, "<v>", "</v>")
+    Some(ChartView(
+        kind: kind, title: if title == "": "Chart" else: unesc_xml(title),
+        labels: local_ref(between(between(ser, "<cat>", "</cat>"), "<f>", "</f>")), values: values, sheet_idx: sheet_idx, x: x, y: y
+    ))
+
+# Read the layout. `cell_w` and `cell_h` place charts that are anchored to a
+# cell rather than to a position.
+pub fn xlsx_layout(zip_bytes: [u8], cell_w: i64, cell_h: i64) -> WorkbookLayout:
+    var charts: [ChartView] = []
+    var lost: [text] = []
+    var widths: [i64] = []
+    var n: i64 = 0
+    for path in sheet_paths(zip_bytes):
+        val xml = zip_extract_text(zip_bytes, path)
+        if n == 0:
+            widths = read_widths(xml)
+        val marks = ["<mergeCell ", "merged cells", "<conditionalFormatting", "conditional formatting", "<dataValidation ", "data validation", "<hyperlink ", "links", "<legacyDrawing", "comments", "<pane ", "frozen panes", "<tablePart ", "tables"]
+        var m: i64 = 0
+        while m < marks.len():
+            if xml.contains(marks[m]) and not lost.contains(marks[m + 1]):
+                lost.push(marks[m + 1])
+            m = m + 2
+        val did = attr_of(" " + after(xml, "<drawing "), "r:id")
+        if did != "":
+            val dpath = rel_target(rels_of(zip_bytes, path), path, did)
+            val drawing = plain_tags(zip_extract_text(zip_bytes, dpath))
+            val drels = rels_of(zip_bytes, dpath)
+            if drawing.contains("<pic>") or drawing.contains("<sp>") or drawing.contains("<sp "):
+                if not lost.contains("pictures and shapes"):
+                    lost.push("pictures and shapes")
+            for anchor in drawing.replace("<oneCellAnchor", "<absoluteAnchor").replace("<twoCellAnchor", "<absoluteAnchor").split("<absoluteAnchor"):
+                val frame = after(anchor, "<chart ")
+                if frame != "":
+                    val from = between(anchor, "<from>", "</from>")
+                    val pos = " " + after(anchor, "<pos ")
+                    val x = if from != "": between(from, "<col>", "</col>").to_i64() * cell_w else: attr_of(pos, "x").to_i64() / EMU_PER_PX
+                    val y = if from != "": between(from, "<row>", "</row>").to_i64() * cell_h else: attr_of(pos, "y").to_i64() / EMU_PER_PX
+                    val chart = plain_tags(zip_extract_text(zip_bytes, rel_target(drels, dpath, attr_of(" " + frame, "r:id"))))
+                    val got = read_chart(chart, n, x, y)
+                    if got.is_some():
+                        charts.push(got.unwrap())
+                    if (got.is_none() or chart.split("<ser>").len() > 2) and not lost.contains("charts with several series"):
+                        lost.push("charts with several series")
+        n = n + 1
+    WorkbookLayout(col_widths: widths, charts: charts, lost: lost)

@@ -1,0 +1,55 @@
+# Text scanning shared by the Office Open XML readers and writers.
+#![allow(primitive_api)]
+# reason: XML is text
+
+use app.office.zip_text.{zip_extract_text}
+
+pub fn esc_xml(s: text) -> text:
+    s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+
+pub fn unesc_xml(s: text) -> text:
+    s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
+
+pub fn after(s: text, mark: text) -> text:
+    val at = s.index_of(mark)
+    if at < 0: "" else: s.slice(at + mark.byte_len(), s.byte_len())
+
+pub fn before(s: text, mark: text) -> text:
+    val at = s.index_of(mark)
+    if at < 0: s else: s.slice(0, at)
+
+pub fn between(s: text, a: text, b: text) -> text:
+    before(after(s, a), b)
+
+pub fn attr_of(tag: text, name: text) -> text:
+    between(before(tag, ">"), " " + name + "=\"", "\"")
+
+pub fn plain_tags(xml: text) -> text:
+    var out = xml
+    for p in ["c", "a", "xdr"]:
+        out = out.replace("<" + p + ":", "<").replace("</" + p + ":", "</")
+    out
+
+# "../charts/chart1.xml" seen from "xl/drawings/drawing1.xml"
+pub fn part_path(owner: text, target: text) -> text:
+    if target.starts_with("/"):
+        return target.slice(1, target.byte_len())
+    var dirs = owner.split("/")
+    dirs = dirs[0:dirs.len() - 1]
+    for p in target.split("/"):
+        if p == "..":
+            dirs = dirs[0:dirs.len() - 1]
+        else:
+            dirs.push(p)
+    dirs.join("/")
+
+pub fn rels_of(zip_bytes: [u8], owner: text) -> text:
+    val parts = owner.split("/")
+    val name = parts[parts.len() - 1]
+    zip_extract_text(zip_bytes, owner.slice(0, owner.byte_len() - name.byte_len()) + "_rels/" + name + ".rels")
+
+pub fn rel_target(rels: text, owner: text, id: text) -> text:
+    for r in rels.split("<Relationship "):
+        if attr_of(" " + r, "Id") == id:
+            return part_path(owner, attr_of(" " + r, "Target"))
+    ""

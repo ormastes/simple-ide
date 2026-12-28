@@ -1,0 +1,88 @@
+# Simple Office desktop
+
+Word, Sheets, Slides, Mail and Planner in one native window.
+
+```bash
+SIMPLE_GUI=1 simple run src/office/desktop/main.spl                  # launcher
+SIMPLE_GUI=1 simple run src/office/desktop/main.spl sheets budget.xlsx
+```
+
+| Option | Effect |
+|---|---|
+| `--backend metal` / `software` | Renderer. The default is Metal on macOS, software elsewhere. Without a Metal device the app draws on the CPU. |
+| `--ui-access-port N` | Control port on 127.0.0.1 for tests: `/api/test/ready`, `/api/test/ui/{snapshot,hits,click,drag,move,scroll,type,key,command,capture,quit}` |
+| `--capture-png FILE` | Save the first frame |
+
+`SIMPLE_GUI_BACKEND` sets the renderer too. The window needs
+`build/sffi/libspl_winit.dylib`; Metal needs `build/sffi/libspl_metal.dylib`.
+
+## Files
+
+| App | Opens and saves | Not kept in the file |
+|---|---|---|
+| Word | docx (default) and md keep everything; also odt, txt; saves html | see the save prompt; it lists what a format drops |
+| Sheets | xlsx, ods, csv, swbk | xlsx keeps charts, alignment and column widths; the save prompt lists what ods, csv and swbk drop |
+| Slides | pptx; still opens the older deck files | fonts, charts and animations from other programs, and pictures that are not PNG or JPEG; the app says so when it opens such a file |
+| Mail | mbox | |
+| Planner | splan | |
+
+Formulas can read other sheets: `=Budget!D3`, `=SUM('Q1 plan'!B2:B9)`.
+Renaming a sheet updates them. A sheet that does not exist gives `#REF!`.
+Cells show 15 significant digits and calculate with all of them.
+
+## Slides
+
+Design holds the templates (Boardroom, Horizon, Midnight, Paper, Forest,
+Plain) and the backgrounds: colors, gradients and pictures. A template keeps
+the text, and new slides follow it. Insert > Picture places a PNG or JPEG;
+dragging its corner keeps the proportions. Slides copies each picture to
+`~/.simple/office/media`, so a deck keeps working when the original moves.
+
+A new template is one entry in `src/office/slides/deck_templates.spl`.
+
+## Mail account
+
+Message > Mail account... takes the address, user name, password and the SMTP and
+IMAP servers. The window keeps the password in memory only and asks again in
+the next session. Get mail reads the newest 50 messages (the first 256 KB of
+each). A message that cannot be sent stays in Outbox.
+
+- Connections need TLS or STARTTLS with a certificate the system trusts.
+- There is no OAuth, so Gmail needs an app password; a provider that accepts
+  only OAuth cannot be used.
+- Attachments are neither sent nor downloaded.
+- The window waits while it talks to the server, up to 15 seconds per answer.
+
+## Code
+
+`src/office/desktop/` holds the app. `state` is the document state and undo,
+`commands` runs every menu and shortcut command, `input` handles mouse and
+keys, `render` paints a frame through the `view_*` files, and `ui` is the
+drawing toolkit on Engine2D. `src/office/gui_native_host.spl` owns the window
+and the control port. Web preview (Cmd P) renders the document's HTML with the
+Simple web engine.
+
+A control registers its hit box where it is painted, so a new button needs one
+`ui.hit("cmd:<name>", ...)` and one branch in `run_command`.
+
+`text.len()` counts characters, while `slice` and `index_of` use bytes. Bound a
+slice with `byte_len()`, or Korean text loses its end.
+
+Tests: `test/02_integration/app/office/office_desktop_workflows_spec.spl` drives
+each app through clicks and keys and reads its files back.
+
+## Word's Markdown
+
+`.md` holds a whole Word document. Beside the usual marks it uses:
+
+| Feature | Written as |
+|---|---|
+| Strikethrough, underline | `~~text~~`, `<u>text</u>` |
+| Comment | `text[>>Author: note<<]`; `{==text==}[>>...<<]` when the range needs marking |
+| Tracked change | CriticMarkup: `{++added++}{>>id \| time \| author<<}`, `{--removed--}{>>...<<}` |
+| Empty paragraph | a line with only `<br>` |
+| Formatting inside code | a code block opened with `styled` |
+| A mark typed as text | `\*`, only where it would otherwise be read as formatting |
+
+Not modelled when opening someone else's Markdown: nested list levels, headings
+below level 3 (kept as text) and a code block's language name.

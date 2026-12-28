@@ -6,13 +6,13 @@
 # Enums
 # =========================================================================
 
-enum TaskStatus:
+pub enum TaskStatus:
     Todo
     InProgress
     Done
     Blocked
 
-enum TaskPriority:
+pub enum TaskPriority:
     Unset
     Low
     Medium
@@ -27,7 +27,7 @@ struct TaskLabel:
     name: text
     color: text
 
-struct Task:
+pub struct Task:
     id: text
     title: text
     description: text
@@ -48,7 +48,7 @@ struct BoardColumn:
 # Task Constructors
 # =========================================================================
 
-fn new_task(id: text, title: text) -> Task:
+pub fn new_task(id: text, title: text) -> Task:
     """Create a new task with default values in the Todo column."""
     return Task(
         id: id,
@@ -86,7 +86,7 @@ fn status_name(status: TaskStatus) -> text:
         TaskStatus.Blocked:
             return "Blocked"
 
-fn priority_name(priority: TaskPriority) -> text:
+pub fn priority_name(priority: TaskPriority) -> text:
     """Return the display name of a priority level."""
     match priority:
         TaskPriority.Unset:

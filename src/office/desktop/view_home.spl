@@ -1,0 +1,572 @@
+#![allow(primitive_api)]
+# reason: these modules pass pixels, colours, text offsets and command ids to each other.
+# Launcher, Mail, Planner, counter and Web preview views.
+
+use app.office.desktop.ui.{Ui, argb, app_accent, app_accent_ink}
+use app.office.desktop.state.{OfficeNativeState, field_get, selected_task, doc_name}
+use app.office.desktop.geometry.{BODY_Y, MENU_H, body_bottom}
+use app.office.desktop.view_shell.{draw_field, empty_note}
+use app.office.desktop.commands.{mail_in_view, today, pad2, PLAN_COLUMNS}
+use app.office.desktop.files.{base_name, parent_dir, app_for_path}
+use app.office.desktop.word_model.{word_to_document}
+use app.office.desktop.flow.{flow}
+use app.office.mail.message.{Email}
+use app.office.planner.task.{Task, TaskPriority, priority_name}
+use app.office.planner.calendar_view.{days_in_month, first_day_of_week}
+use app.office.word.html_render.{render_document_html}
+use app.office.render_adapter.{render_sheet_html_formatted}
+use app.office.slides.slide.{Slide, SlideElementKind}
+use app.office.slides.deck_format.{table_row_cells, is_table_separator_line}
+use app.office.slides.deck_templates.{picture_of, slide_fill, template_side}
+use app.office.desktop.slide_fill.{cover_pixels, scaled_pixels, slide_look}
+use app.office.desktop.geometry.{el_centered, el_flow, el_has_bullets, el_is_title, el_line_x, el_size}
+use app.office.ooxml_text.{esc_xml}
+use app.office.planner.html_render.{render_board_html}
+use app.office.planner.planner_app.{PlannerApp}
+use std.gc_async_mut.gpu.browser_engine.simple_web_layout_engine2d_fast.{simple_web_layout_render_html_pixels_engine2d_with_images}
+use std.common.gpu.simpleos_host_gpu_draw_ir.{SimpleOsHostGpuImageResource}
+use nogc_sync_mut.ui.studio_text_buffer.{StudioTextBuffer}
+
+# ---------------------------------------------------------------- launcher
+
+pub fn draw_home(ui: Ui, s: OfficeNativeState):
+    val pal = ui.pal
+    val bottom = body_bottom(s)
+    ui.rect(0, MENU_H, s.win_w, bottom - MENU_H, pal.desk)
+    val room = s.win_w - 96
+    val w = if room > 1080: 1080 else: room
+    val x = (s.win_w - w) / 2
+    var y = MENU_H + 34
+    ui.strong(x, y, 36, "Simple Office", pal.ink, 26)
+    ui.label(x, y + 38, 22, "Create something new, or pick up where you left off.", pal.dim, 14)
+    ui.button("cmd:open", "Open a file", x + w - 118, y + 4, 118, 34, false)
+    y = y + 84
+    val apps = ["word", "sheets", "slides", "mail", "planner"]
+    val titles = ["Word", "Sheets", "Slides", "Mail", "Planner"]
+    val notes = ["Reports and letters", "Tables, formulas, charts", "Decks and presenting", "Read and draft messages", "Boards and due dates"]
+    val gap: i64 = 16
+    val cw = (w - gap * 4) / 5
+    var i: i64 = 0
+    while i < 5:
+        val cx = x + i * (cw + gap)
+        val hot = ui.over(cx, y, cw, 168)
+        ui.card(cx, y, cw, 168, 12, pal.card)
+        if hot:
+            ui.frame(cx, y, cw, 168, 12, app_accent(apps[i], pal.light))
+        ui.hit("launcher_" + apps[i], cx, y, cw, 168)
+        ui.app_icon(apps[i], cx + 18, y + 18, 52)
+        ui.strong(cx + 18, y + 80, 24, titles[i], pal.ink, 16)
+        ui.label(cx + 18, y + 104, 18, ui.fit(notes[i], cw - 32, 12), pal.dim, 12)
+        if apps[i] != "mail":
+            ui.label(cx + 18, y + 134, 22, "New", app_accent_ink(apps[i], pal.light), 13)
+            ui.hit("cmd:new:" + apps[i], cx + 10, y + 130, 60, 30)
+        else:
+            ui.label(cx + 18, y + 134, 22, "Open mailbox", app_accent_ink(apps[i], pal.light), 13)
+        i = i + 1
+    y = y + 202
+    ui.strong(x, y, 24, "Recent", pal.ink, 15)
+    y = y + 32
+    if s.recent.len() == 0:
+        ui.card(x, y, w, 92, 10, pal.card)
+        empty_note(ui, x, y + 22, w, "No recent files", "Files you open or save are listed here.")
+        return
+    var rows = (bottom - y - 16) / 44
+    rows = if rows > s.recent.len(): s.recent.len() else: rows
+    if rows < 1:
+        return
+    ui.card(x, y, w, rows * 44, 10, pal.card)
+    i = 0
+    while i < rows:
+        val ry = y + i * 44
+        val path = s.recent[i]
+        if ui.over(x, ry, w, 44):
+            ui.round(x + 3, ry + 3, w - 6, 38, 7, pal.hover)
+        if i > 0:
+            ui.rect(x + 16, ry, w - 32, 1, pal.line)
+        ui.app_icon(app_for_path(path), x + 16, ry + 9, 26)
+        ui.label(x + 54, ry, 44, ui.fit(base_name(path), w / 2 - 70, 14), pal.ink, 14)
+        ui.right(x + w / 2, ry, w / 2 - 18, 44, ui.fit(parent_dir(path), w / 2 - 30, 12), pal.dim, 12)
+        ui.hit("cmd:openfile:" + path, x, ry, w, 44)
+        i = i + 1
+
+pub fn draw_counter(ui: Ui, s: OfficeNativeState):
+    val cx = s.win_w / 2
+    ui.rect(0, MENU_H, s.win_w, body_bottom(s) - MENU_H, ui.pal.desk)
+    ui.card(cx - 180, 180, 360, 220, 12, ui.pal.card)
+    ui.centered(cx - 180, 214, 360, 70, s.counter_value.to_text(), ui.pal.ink, 48)
+    ui.button("cmd:counter:dec", "Subtract", cx - 156, 330, 96, 34, false)
+    ui.button("cmd:counter:reset", "Reset", cx - 48, 330, 96, 34, false)
+    ui.button("cmd:counter:inc", "Add", cx + 60, 330, 96, 34, true)
+
+# ---------------------------------------------------------------- mail
+
+pub fn draw_mail(ui: Ui, s: OfficeNativeState):
+    val pal = ui.pal
+    val bottom = body_bottom(s)
+    ui.rect(0, BODY_Y, s.win_w, bottom - BODY_Y, pal.well)
+    ui.rect(0, BODY_Y, 188, bottom - BODY_Y, pal.bar)
+    ui.rect(187, BODY_Y, 1, bottom - BODY_Y, pal.line)
+    val folders = ["Inbox", "Starred", "Drafts", "Outbox", "Sent", "Archive", "Trash"]
+    val icons = ["mail", "star", "file", "send", "send", "archive", "trash"]
+    val query = field_get(s, "search")
+    var i: i64 = 0
+    while i < folders.len():
+        val y = BODY_Y + 12 + i * 32
+        val on = folders[i] == s.mail_folder and query == ""
+        if on:
+            ui.round(8, y, 172, 30, 7, pal.soft)
+        elif ui.over(8, y, 172, 30):
+            ui.round(8, y, 172, 30, 7, pal.hover)
+        val c = if on: pal.accent_ink else: pal.ink
+        ui.glyph(icons[i], 18, y + 7, 16, c)
+        ui.label(44, y, 30, folders[i], c, 13)
+        var n: i64 = 0
+        for m in s.emails:
+            if m.folder == folders[i] and (not m.read or folders[i] == "Drafts" or folders[i] == "Outbox"):
+                n = n + 1
+        if n > 0:
+            ui.right(120, y, 50, 30, n.to_text(), c, 12)
+        ui.hit("cmd:folder:" + folders[i], 8, y, 172, 30)
+        i = i + 1
+    # Message list.
+    val lx: i64 = 188
+    val lw: i64 = 332
+    val list = mail_in_view(s)
+    ui.rect(lx + lw - 1, BODY_Y, 1, bottom - BODY_Y, pal.line)
+    ui.hit("mail:list", lx, BODY_Y, lw, bottom - BODY_Y)
+    ui.clip(lx, BODY_Y, lw - 1, bottom - BODY_Y)
+    i = 0
+    while i < list.len():
+        val y = BODY_Y + i * 76 - s.mail_scroll
+        if y > BODY_Y - 76 and y < bottom:
+            val m = list[i]
+            val on = m.id == s.mail_selected
+            if on:
+                ui.rect(lx, y, lw - 1, 75, pal.soft)
+                ui.rect(lx, y, 3, 75, pal.accent)
+            elif ui.over(lx, y, lw, 76):
+                ui.rect(lx, y, lw - 1, 75, pal.hover)
+            if not m.read:
+                ui.disc(lx + 14, y + 20, 4, pal.accent_ink)
+            val who = if m.folder == "Sent" or m.folder == "Drafts" or m.folder == "Outbox": "To: " + to_names(m) else: person(m)
+            if m.read:
+                ui.label(lx + 26, y + 9, 22, ui.fit(who, 190, 14), pal.ink, 14)
+            else:
+                ui.strong(lx + 26, y + 9, 22, ui.fit(who, 190, 14), pal.ink, 14)
+            ui.right(lx, y + 9, lw - 16, 22, ui.fit(m.date, 90, 12), pal.dim, 12)
+            ui.label(lx + 26, y + 30, 20, ui.fit(if m.subject == "": "(no subject)" else: m.subject, lw - 66, 13), pal.ink, 13)
+            ui.label(lx + 26, y + 49, 18, ui.fit(m.body.replace("\n", " ").trim(), lw - 46, 12), pal.dim, 12)
+            if m.starred:
+                ui.glyph("star-on", lx + lw - 32, y + 31, 16, argb(226, 158, 12, 255))
+            ui.rect(lx + 26, y + 75, lw - 42, 1, pal.line)
+            ui.hit("cmd:mail:" + m.id, lx, y, lw - 1, 75)
+        i = i + 1
+    ui.unclip()
+    if list.len() == 0:
+        empty_note(ui, lx, BODY_Y + 90, lw, if query != "": "No matches" else: "No messages", if query != "": "Try other words." else: "This folder is empty.")
+    val rx = lx + lw
+    val rw = s.win_w - rx
+    if field_get(s, "composing") == "1":
+        draw_compose(ui, s, rx, rw, bottom)
+        return
+    for m in s.emails:
+        if m.id == s.mail_selected:
+            draw_message(ui, m, rx + 28, BODY_Y + 20, rw - 56, bottom)
+            return
+    empty_note(ui, rx, BODY_Y + 150, rw, "No message selected", "Choose a message to read it here.")
+
+fn person(m: Email) -> text:
+    if m.from_addr.name != "": m.from_addr.name else: m.from_addr.address
+
+fn to_names(m: Email) -> text:
+    var out: [text] = []
+    for a in m.to:
+        out.push(if a.name != "": a.name else: a.address)
+    out.join(", ")
+
+fn draw_message(ui: Ui, m: Email, x: i64, y: i64, w: i64, bottom: i64):
+    val pal = ui.pal
+    ui.strong(x, y, 30, ui.fit(if m.subject == "": "(no subject)" else: m.subject, w, 20), pal.ink, 20)
+    ui.disc(x + 18, y + 62, 18, pal.accent)
+    ui.centered(x, y + 44, 36, 36, person(m).slice(0, 1).upper(), argb(255, 255, 255, 255), 16)
+    ui.strong(x + 48, y + 42, 20, ui.fit(person(m), w - 180, 14), pal.ink, 14)
+    ui.label(x + 48, y + 62, 18, ui.fit("To " + to_names(m), w - 60, 12), pal.dim, 12)
+    ui.right(x, y + 42, w, 20, m.date, pal.dim, 12)
+    ui.rect(x, y + 96, w, 1, pal.line)
+    var by = y + 112
+    val stb = StudioTextBuffer.create(m.body)
+    ui.clip(x, by, w, bottom - by)
+    for ln in flow(m.body, [], w, 14, ui.k, 0, 0):
+        ui.label(x, by + ln.y, ln.h, stb.slice_cp(ln.s, ln.e), pal.ink, 14)
+    val lines = flow(m.body, [], w, 14, ui.k, 0, 0)
+    val end = lines[lines.len() - 1]
+    by = by + end.y + end.h + 18
+    for a in m.attachments:
+        ui.round(x, by, 300, 40, 8, pal.bar)
+        ui.frame(x, by, 300, 40, 8, pal.line)
+        ui.glyph("file", x + 12, by + 12, 16, pal.dim)
+        ui.label(x + 38, by, 40, ui.fit(a.filename, 170, 13), pal.ink, 13)
+        ui.right(x, by, 288, 40, (a.size / 1024).to_text() + " KB", pal.dim, 12)
+        by = by + 48
+    ui.unclip()
+
+fn draw_compose(ui: Ui, s: OfficeNativeState, x: i64, w: i64, bottom: i64):
+    val pal = ui.pal
+    ui.strong(x + 24, BODY_Y + 14, 26, "New message", pal.ink, 16)
+    val names = ["to", "cc", "subject"]
+    val labels = ["To", "Cc", "Subject"]
+    var y = BODY_Y + 52
+    var i: i64 = 0
+    while i < 3:
+        ui.label(x + 24, y, 30, labels[i], pal.dim, 13)
+        draw_field(ui, s, names[i], x + 88, y, w - 112, 30, if i == 0: "name@example.com" else: "")
+        y = y + 38
+        i = i + 1
+    draw_field(ui, s, "body", x + 24, y + 4, w - 48, bottom - y - 64, "Write your message")
+    ui.button("cmd:send", "Send", x + 24, bottom - 46, 84, 32, true)
+    ui.button("cmd:draft-save", "Save draft", x + 118, bottom - 46, 100, 32, false)
+    ui.button("cmd:draft-discard", "Discard", x + w - 110, bottom - 46, 86, 32, false)
+
+# ---------------------------------------------------------------- planner
+
+fn priority_color(p: TaskPriority, light: bool) -> u32:
+    match p:
+        TaskPriority.Urgent: if light: argb(190, 30, 30, 255) else: argb(255, 128, 118, 255)
+        TaskPriority.High: if light: argb(172, 88, 0, 255) else: argb(255, 178, 92, 255)
+        TaskPriority.Medium: if light: argb(28, 92, 190, 255) else: argb(140, 184, 255, 255)
+        _: if light: argb(92, 100, 110, 255) else: argb(176, 184, 194, 255)
+
+# Board columns share the width left of the task panel.
+pub fn board_width(s: OfficeNativeState) -> i64:
+    s.win_w - (if s.task_selected != "": 320 else: 0)
+
+pub fn draw_planner(ui: Ui, s: OfficeNativeState):
+    val pal = ui.pal
+    val bottom = body_bottom(s)
+    ui.rect(0, BODY_Y, s.win_w, bottom - BODY_Y, pal.desk)
+    val w = board_width(s)
+    match s.plan_view:
+        "list": draw_task_list(ui, s, w, bottom)
+        "calendar": draw_calendar(ui, s, w, bottom)
+        _: draw_board(ui, s, w, bottom)
+    if s.task_selected != "":
+        draw_task_panel(ui, s, w, bottom)
+
+fn draw_board(ui: Ui, s: OfficeNativeState, w: i64, bottom: i64):
+    val pal = ui.pal
+    val now = today()
+    val gap: i64 = 14
+    val cw = (w - 40 - gap * 2) / 3
+    var c: i64 = 0
+    while c < 3:
+        val x = 20 + c * (cw + gap)
+        val y = BODY_Y + 16
+        val h = bottom - y - 16
+        val over = s.drag_kind == "task" and ui.over(x, y, cw, h)
+        ui.round(x, y, cw, h, 10, if over: pal.soft else: pal.bar)
+        ui.frame(x, y, cw, h, 10, if over: pal.accent else: pal.line)
+        ui.hit("column:" + PLAN_COLUMNS[c], x, y, cw, h)
+        var n: i64 = 0
+        for t in s.project.tasks:
+            if t.column == PLAN_COLUMNS[c]:
+                n = n + 1
+        ui.strong(x + 16, y + 10, 26, PLAN_COLUMNS[c], pal.ink, 14)
+        ui.label(x + 24 + ui.text_w(PLAN_COLUMNS[c], 14), y + 10, 26, n.to_text(), pal.dim, 13)
+        ui.tool("task-new:" + PLAN_COLUMNS[c], "plus", x + cw - 38, y + 9, false, true)
+        ui.clip(x, y + 42, cw, h - 48)
+        var ty = y + 46
+        for t in s.project.tasks:
+            if t.column == PLAN_COLUMNS[c]:
+                if ty < bottom:
+                    draw_task_card(ui, s, t, x + 10, ty, cw - 20, now)
+                ty = ty + 88
+        ui.unclip()
+        if n == 0:
+            ui.centered(x, y + 70, cw, 20, "No tasks", pal.dim, 13)
+        c = c + 1
+    if s.drag_kind == "task" and s.drag_x >= 0:
+        for t in s.project.tasks:
+            if t.id == s.drag_id and ui.mx >= 0:
+                draw_task_card(ui, s, t, ui.mx - s.drag_x, ui.my - s.drag_y, cw - 20, now)
+
+fn draw_task_card(ui: Ui, s: OfficeNativeState, t: Task, x: i64, y: i64, w: i64, now: text):
+    val pal = ui.pal
+    ui.card(x, y, w, 78, 8, pal.card)
+    if t.id == s.task_selected:
+        ui.frame(x, y, w, 78, 8, pal.accent)
+    ui.hit("taskcard:" + t.id, x, y, w, 78)
+    ui.label(x + 14, y + 8, 22, ui.fit(if t.title == "": "Untitled task" else: t.title, w - 28, 14), pal.ink, 14)
+    ui.label(x + 14, y + 29, 18, ui.fit(if t.assignee == "": "Unassigned" else: t.assignee, w - 28, 12), pal.dim, 12)
+    val pc = priority_color(t.priority, pal.light)
+    ui.disc(x + 18, y + 60, 4, pc)
+    ui.label(x + 28, y + 50, 20, priority_name(t.priority), pc, 12)
+    if t.due_date != "":
+        val late = t.column != "Done" and t.due_date.len() == 10 and date_num(t.due_date) < date_num(now)
+        ui.right(x, y + 50, w - 14, 20, (if late: "Overdue " else: "Due ") + t.due_date, if late: priority_color(TaskPriority.Urgent, pal.light) else: pal.dim, 12)
+
+fn date_num(d: text) -> i64:
+    d.replace("-", "").to_i64()
+
+fn draw_task_list(ui: Ui, s: OfficeNativeState, w: i64, bottom: i64):
+    val pal = ui.pal
+    val x: i64 = 20
+    val y = BODY_Y + 16
+    val lw = w - 40
+    val n = s.project.tasks.len()
+    ui.card(x, y, lw, 38 + n * 38, 10, pal.card)
+    val heads = ["Task", "Column", "Priority", "Assigned to", "Due"]
+    val at = [16, lw * 42 / 100, lw * 56 / 100, lw * 69 / 100, lw * 85 / 100]
+    var i: i64 = 0
+    while i < 5:
+        ui.strong(x + at[i], y, 38, heads[i], pal.dim, 12)
+        i = i + 1
+    i = 0
+    while i < n:
+        val t = s.project.tasks[i]
+        val ry = y + 38 + i * 38
+        if ry + 38 < bottom:
+            ui.rect(x + 1, ry, lw - 2, 1, pal.line)
+            if t.id == s.task_selected:
+                ui.rect(x + 1, ry + 1, lw - 2, 37, pal.soft)
+            elif ui.over(x, ry, lw, 38):
+                ui.rect(x + 1, ry + 1, lw - 2, 37, pal.hover)
+            ui.label(x + at[0], ry, 38, ui.fit(t.title, at[1] - 30, 13), pal.ink, 13)
+            ui.label(x + at[1], ry, 38, t.column, pal.ink, 13)
+            ui.label(x + at[2], ry, 38, priority_name(t.priority), priority_color(t.priority, pal.light), 13)
+            ui.label(x + at[3], ry, 38, ui.fit(t.assignee, at[4] - at[3] - 8, 13), pal.ink, 13)
+            ui.label(x + at[4], ry, 38, t.due_date, pal.ink, 13)
+            ui.hit("cmd:task:" + t.id, x, ry, lw, 38)
+        i = i + 1
+    if n == 0:
+        empty_note(ui, x, y + 60, lw, "No tasks yet", "Create one with New task.")
+
+fn draw_calendar(ui: Ui, s: OfficeNativeState, w: i64, bottom: i64):
+    val pal = ui.pal
+    val months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+    val days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+    val x: i64 = 20
+    val y = BODY_Y + 14
+    ui.strong(x + 4, y, 30, months[s.plan_month - 1] + " " + s.plan_year.to_text(), pal.ink, 18)
+    ui.button("cmd:month:prev", "Previous", w - 204, y, 84, 30, false)
+    ui.button("cmd:month:next", "Next", w - 112, y, 72, 30, false)
+    val gw = w - 40
+    val cw = gw / 7
+    val gy = y + 66
+    val first = first_day_of_week(s.plan_year.to_i32(), s.plan_month.to_i32()).to_i64()
+    val count = days_in_month(s.plan_year.to_i32(), s.plan_month.to_i32()).to_i64()
+    val weeks = (first + count + 6) / 7
+    val ch = (bottom - gy - 14) / weeks
+    ui.rect(x, gy, cw * 7, ch * weeks, pal.card)
+    val now = today()
+    var i: i64 = 0
+    while i < 7:
+        ui.centered(x + i * cw, gy - 26, cw, 22, days[i], pal.dim, 12)
+        i = i + 1
+    i = 0
+    while i <= 7:
+        ui.rect(x + i * cw, gy, 1, ch * weeks, pal.line)
+        i = i + 1
+    i = 0
+    while i <= weeks:
+        ui.rect(x, gy + i * ch, cw * 7 + 1, 1, pal.line)
+        i = i + 1
+    var d: i64 = 1
+    while d <= count:
+        val slot = first + d - 1
+        val cx = x + (slot % 7) * cw
+        val cy = gy + (slot / 7) * ch
+        val date = s.plan_year.to_text() + "-" + pad2(s.plan_month) + "-" + pad2(d)
+        if date == now:
+            ui.disc(cx + 18, cy + 16, 12, pal.accent)
+        ui.centered(cx + 6, cy + 6, 24, 20, d.to_text(), if date == now: argb(255, 255, 255, 255) else: pal.ink, 12)
+        var ty = cy + 32
+        for t in s.project.tasks:
+            if t.due_date == date and ty + 20 < cy + ch:
+                ui.round(cx + 4, ty, cw - 8, 20, 4, pal.soft)
+                ui.rect(cx + 4, ty, 3, 20, priority_color(t.priority, pal.light))
+                ui.label(cx + 12, ty, 20, ui.fit(t.title, cw - 22, 12), pal.ink, 12)
+                ui.hit("cmd:task:" + t.id, cx + 4, ty, cw - 8, 20)
+                ty = ty + 23
+        d = d + 1
+
+fn draw_task_panel(ui: Ui, s: OfficeNativeState, x: i64, bottom: i64):
+    val pal = ui.pal
+    val sel = selected_task(s)
+    if sel.is_none():
+        return
+    val t = sel.unwrap()
+    ui.rect(x, BODY_Y, 320, bottom - BODY_Y, pal.bar)
+    ui.rect(x, BODY_Y, 1, bottom - BODY_Y, pal.line)
+    ui.strong(x + 20, BODY_Y + 14, 26, "Task", pal.ink, 15)
+    ui.tool("task-close", "close", x + 280, BODY_Y + 12, false, true)
+    var y = BODY_Y + 50
+    ui.label(x + 20, y, 18, "Title", pal.dim, 12)
+    draw_field(ui, s, "task_title", x + 20, y + 20, 280, 32, "Task title")
+    y = y + 62
+    ui.label(x + 20, y, 18, "Column", pal.dim, 12)
+    var cx = x + 20
+    for name in PLAN_COLUMNS:
+        cx = chip(ui, "cmd:task-to:" + name, name, cx, y + 20, t.column == name)
+    y = y + 58
+    ui.label(x + 20, y, 18, "Priority", pal.dim, 12)
+    cx = x + 20
+    for name in ["Low", "Medium", "High", "Urgent"]:
+        cx = chip(ui, "cmd:pri:" + name, name, cx, y + 20, priority_name(t.priority) == name)
+    y = y + 58
+    ui.label(x + 20, y, 18, "Assigned to", pal.dim, 12)
+    draw_field(ui, s, "task_who", x + 20, y + 20, 134, 32, "Name")
+    ui.label(x + 166, y, 18, "Due date", pal.dim, 12)
+    draw_field(ui, s, "task_due", x + 166, y + 20, 134, 32, "YYYY-MM-DD")
+    y = y + 62
+    ui.label(x + 20, y, 18, "Notes", pal.dim, 12)
+    val nh = if bottom - y - 90 > 180: 180 else: bottom - y - 90
+    draw_field(ui, s, "task_desc", x + 20, y + 20, 280, nh, "Add details")
+    ui.button("cmd:task-del", "Delete task", x + 20, y + nh + 34, 110, 32, false)
+
+fn chip(ui: Ui, id: text, label: text, x: i64, y: i64, on: bool) -> i64:
+    val w = ui.text_w(label, 12) + 20
+    ui.round(x, y, w, 26, 13, if on: ui.pal.accent else: ui.pal.well)
+    if not on:
+        ui.frame(x, y, w, 26, 13, ui.pal.line)
+    ui.centered(x, y, w, 26, label, if on: argb(255, 255, 255, 255) else: ui.pal.ink, 12)
+    ui.hit(id, x, y, w, 26)
+    x + w + 6
+
+# ---------------------------------------------------------------- web preview
+
+pub fn preview_html(s: OfficeNativeState, px: i32) -> text:
+    """The document as a web page whose text is `px` pixels high."""
+    val body = match s.active_app:
+        "word": render_document_html(word_to_document(doc_name(s), s.word_text, s.word))
+        "sheets": render_sheet_html_formatted(s.sheet_session.sheet, s.formats[s.sheet_idx], [])
+        "slides":
+            # The slide spans the page; 15 px of text belong to 960 px of page.
+            return "<html><body style=\"margin:0;background:#ffffff;font-family:sans-serif\">" + slide_page_html(s.deck[s.slide_index], (if s.win_w > 1040: 960 else: s.win_w - 80) * px.to_i64() / 15) + "</body></html>"
+        "planner":
+            var board = PlannerApp.new()
+            board.project = s.project
+            render_board_html(board)
+        _: "<p>No preview</p>"
+    # The document renderers style their own blocks; the page supplies the rest.
+    val page = "margin:0;padding:2.6em 3.6em;background:#ffffff;color:#1f2328;font-family:sans-serif;line-height:1.5;font-size:" + px.to_text() + "px"
+    "<html><body style=\"" + page + "\">" + body + "</body></html>"
+
+fn box_css(x: i64, y: i64, w: i64, h: i64, k: i64) -> text:
+    "position:absolute;left:{x * k / 960}px;top:{y * k / 960}px;width:{w * k / 960}px;height:{h * k / 960}px;"
+
+pub fn slide_page_html(slide: Slide, k: i64) -> text:
+    """The slide as the canvas lays it out, `k` pixels wide: same background,
+    template artwork, line breaks and colors."""
+    val fill = slide_fill(slide)
+    val look = slide_look(slide)
+    val picture = picture_of(fill)
+    var out = "<div style=\"position:relative;overflow:hidden;width:{k}px;height:{k * 9 / 16}px;background:" + (if picture == "": fill else: "#ffffff") + "\">"
+    if picture != "":
+        out = out + "<img src=\"" + esc_xml(picture) + "\" style=\"" + box_css(0, 0, 960, 540, k) + "object-fit:cover\"/>"
+    for b in template_side(slide).bars:
+        out = out + "<div style=\"" + box_css(b.x, b.y, b.w, b.h, k) + "background:" + b.color + "\"></div>"
+    var i: i64 = 0
+    while i < slide.elements.len():
+        val e = slide.elements[i]
+        val x = e.x.to_i64()
+        val y = e.y.to_i64()
+        val w = e.width.to_i64()
+        match e.kind:
+            SlideElementKind.TextBox(content):
+                val title = el_is_title(slide, i)
+                val stb = StudioTextBuffer.create(content)
+                for ln in el_flow(slide, i, content, 1000):
+                    val run = stb.slice_cp(ln.s, ln.e)
+                    val ly = y + 6 + ln.y
+                    if el_has_bullets(slide, i) and ln.first and run.trim() != "":
+                        out = out + "<div style=\"" + box_css(x + 17, ly + ln.h / 2 - 3, 6, 6, k) + "border-radius:50%;background:" + look.accent + "\"></div>"
+                    val lx = if el_centered(slide): x else: el_line_x(slide, i, ln)
+                    out = out + "<div style=\"" + box_css(lx, ly, if el_centered(slide): w else: 960 - lx, ln.h, k) + "white-space:nowrap;line-height:{ln.h * k / 960}px;font-size:{el_size(slide, i) * k / 960}px;color:" + (if title: look.ink + ";font-weight:bold" else: look.dim) + (if el_centered(slide): ";text-align:center" else: "") + "\">" + esc_xml(run) + "</div>"
+            SlideElementKind.TableEl(rows):
+                var ry = y
+                for line in rows.split("\n"):
+                    if line.trim() != "" and not is_table_separator_line(line):
+                        val cells = table_row_cells(line)
+                        var c: i64 = 0
+                        while c < cells.len():
+                            out = out + "<div style=\"" + box_css(x + c * w / cells.len(), ry, w / cells.len(), 44, k) + "line-height:{44 * k / 960}px;font-size:{20 * k / 960}px;text-indent:{14 * k / 960}px;color:" + look.ink + (if ry == y: ";font-weight:bold" else: "") + "\">" + esc_xml(cells[c]) + "</div>"
+                            c = c + 1
+                        ry = ry + 44
+                        out = out + "<div style=\"" + box_css(x, ry - 1, w, 1, k) + "min-height:1px;background:" + (if ry == y + 44: look.accent else: look.dim) + "\"></div>"
+            SlideElementKind.ImageEl(src, alt):
+                out = out + "<img src=\"" + esc_xml(src) + "\" alt=\"" + esc_xml(alt) + "\" style=\"" + box_css(x, y, w, e.height.to_i64(), k) + "\"/>"
+            SlideElementKind.ShapeEl(shape, color):
+                out = out + "<div style=\"" + box_css(x, y, w, e.height.to_i64(), k) + "background:" + esc_xml(color) + (if shape == "circle" or shape == "ellipse": ";border-radius:50%" elif shape.contains("round"): ";border-radius:12px" else: "") + "\"></div>"
+        i = i + 1
+    out + "</div>"
+
+# One rendered page is kept: the HTML engine takes far longer than a frame.
+var _preview_key: text = ""
+var _preview_pixels: [u32] = []
+var _preview_max: i64 = 0
+
+pub fn preview_max_scroll() -> i64:
+    _preview_max
+
+# Rows up to the last one with ink, or 0 for a blank page.
+fn inked_rows(pixels: [u32], w: i64) -> i64:
+    var i = pixels.len().to_i64() - 1
+    while i >= 0 and (pixels[i] & 0xffffff) == 0xffffff:
+        i = i - 1
+    if i < 0: 0 else: i / w + 1
+
+# The pictures the page names, ready at the size it shows them: the HTML
+# engine does not read files.
+fn page_pictures(s: OfficeNativeState, k: i64) -> [SimpleOsHostGpuImageResource]:
+    var out: [SimpleOsHostGpuImageResource] = []
+    if s.active_app != "slides":
+        return out
+    val slide = s.deck[s.slide_index]
+    val path = picture_of(slide_fill(slide))
+    val pixels = if path == "": [] else: cover_pixels(path, k, k * 9 / 16)
+    if pixels.len() > 0:
+        out.push(SimpleOsHostGpuImageResource(image_uri: path, width: k.to_i32(), height: (k * 9 / 16).to_i32(), pixels: pixels, pixel_checksum: 0))
+    for e in slide.elements:
+        match e.kind:
+            SlideElementKind.ImageEl(src, _):
+                val w = e.width.to_i64() * k / 960
+                val h = e.height.to_i64() * k / 960
+                val own = scaled_pixels(src, w, h, true)
+                if own.len() > 0 and src != path:
+                    out.push(SimpleOsHostGpuImageResource(image_uri: src, width: w.to_i32(), height: h.to_i32(), pixels: own, pixel_checksum: 0))
+            _: pass_do_nothing
+    out
+
+# The page is drawn once, tall enough for its content, and scrolled by copying.
+# ponytail: stops at 16 screens; render per screen if longer previews matter.
+fn draw_page(html: text, images: [SimpleOsHostGpuImageResource], w: i32, h: i32) -> [u32]:
+    var tall = h
+    var pixels = simple_web_layout_render_html_pixels_engine2d_with_images(html, w, tall, "software", images)
+    while inked_rows(pixels, w.to_i64()) > (tall - h / 8).to_i64() and tall < h * 16:
+        tall = tall * 2
+        pixels = simple_web_layout_render_html_pixels_engine2d_with_images(html, w, tall, "software", images)
+    pixels
+
+pub fn draw_preview(ui: Ui, s: OfficeNativeState):
+    val bottom = body_bottom(s)
+    ui.rect(0, MENU_H, s.win_w, bottom - MENU_H, ui.pal.desk)
+    ui.rect(0, MENU_H, s.win_w, 44, ui.pal.bar)
+    ui.rect(0, MENU_H + 43, s.win_w, 1, ui.pal.line)
+    ui.label(18, MENU_H, 44, "Web preview of " + doc_name(s), ui.pal.ink, 13)
+    ui.button("cmd:preview", "Close preview", s.win_w - 134, MENU_H + 7, 118, 30, true)
+    val w = ui.i(if s.win_w > 1040: 960 else: s.win_w - 80)
+    val h = ui.i(bottom - BODY_Y - 24)
+    val html = preview_html(s, ui.i(15))
+    val key = w.to_text() + "x" + h.to_text() + "/" + html
+    if key != _preview_key:
+        _preview_pixels = draw_page(html, page_pictures(s, w.to_i64()), w, h)
+        _preview_key = key
+        val room = inked_rows(_preview_pixels, w.to_i64()) + ui.i(40).to_i64() - h.to_i64()
+        _preview_max = if room > 0: room else: 0
+    val x = (ui.i(s.win_w) - w) / 2
+    val size = w.to_i64() * h.to_i64()
+    val top = (if s.preview_scroll < _preview_max: s.preview_scroll else: _preview_max) * w.to_i64()
+    if _preview_pixels.len() >= top + size:
+        ui.eng.draw_image(x, ui.i(BODY_Y + 12), w, h, _preview_pixels.slice(top, top + size))
+    else:
+        empty_note(ui, 0, BODY_Y + 160, s.win_w, "The preview could not be drawn", "The document itself is not affected.")

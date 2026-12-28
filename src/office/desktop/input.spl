@@ -1,0 +1,691 @@
+#![allow(primitive_api)]
+# reason: these modules pass pixels, colours, text offsets and command ids to each other.
+# Mouse and keyboard handling for the Office desktop. Functions return the
+# next state without painting; the host decides when to render.
+
+use app.office.desktop.slide_fill.{picture_size}
+use app.office.sheets.chart.{ChartView}
+use app.office.desktop.state.{OfficeNativeState, active_text, break_typing, caret_to, caret_to_end, commit_cell, delete_text, field_set, field_get, insert_text, office_native_ime_allowed, push_undo, sel_range, slide_with, slide_el_is_text, with_pending, sheet_raw}
+use app.office.desktop.ui.{hit_at}
+use app.office.desktop.flow.{flow, flow_cp_at, flow_vertical, flow_line_of, FlowLine}
+use app.office.desktop.geometry.{BODY_Y, PAGE_M, GRID_Y, ROWH_W, ROW_H, MAX_COL, MAX_ROW, body_bottom, caret_box, col_at, row_at, col_x, grid_bottom, field_lines, field_offset, field_origin, hit_box, word_flow, word_origin, word_scroll_max, slide_canvas, slide_scale, slide_el_at, el_flow, el_line_x, sheet_top, sheet_left, scroll_sheet_to}
+use app.office.desktop.sheet_ops.{a1, ref_col, ref_row, used_area}
+use app.office.desktop.menus.{shortcut_command}
+use app.office.desktop.view_home.{preview_max_scroll}
+use app.office.desktop.view_shell.{command_enabled}
+use app.office.desktop.files.{ACCOUNT_FIELDS}
+use app.office.desktop.commands.{run_command, close_dialog, focus_field, select_cell, paste_cmd, grid_mode, put_slide, mail_in_view, select_all_of, switch_app}
+use app.office.slides.slide.{Slide, SlideElement, SlideElementKind}
+use app.office.sheets.cell.{cell_display_text}
+use nogc_sync_mut.ui.studio_text_buffer.{StudioTextBuffer, stb_clamp}
+use common.ui.key_code.{
+    winit_keycode_to_canon, CANON_BACKSPACE, CANON_TAB, CANON_ENTER, CANON_SHIFT, CANON_CTRL, CANON_META, CANON_ESCAPE, CANON_END, CANON_HOME, CANON_LEFT, CANON_UP,
+    CANON_RIGHT, CANON_DOWN, CANON_DELETE, CANON_PAGEUP, CANON_PAGEDOWN, CANON_F2, CANON_F5, CANON_SPACE
+}
+
+pub fn flush_ime(state: OfficeNativeState) -> OfficeNativeState:
+    var s = state
+    if s.ime_preedit == "":
+        return s
+    val committed = s.ime_preedit
+    s.ime_preedit = ""
+    s.ime_cursor_start = 0
+    s.ime_cursor_end = 0
+    insert_text(s, committed)
+
+# ---------------------------------------------------------------- text by point
+
+pub fn cp_at_point(s: OfficeNativeState, x: i64, y: i64) -> i64:
+    """Codepoint of the active text nearest to a window point."""
+    if s.focus != "":
+        val h = hit_box(s.hits, "field:" + s.focus)
+        val t = field_get(s, s.focus)
+        val lines = field_lines(s, s.focus, t, h.w)
+        val off = field_offset(s.focus, lines, s.text_cursor_cp, h.w, h.h)
+        val o = field_origin(s.focus, h.x, h.y, h.h)
+        return flow_cp_at(lines, x - o.0 + off.0, y - o.1 + off.1)
+    match s.active_app:
+        "word":
+            val o = word_origin(s)
+            return flow_cp_at(word_flow(s, s.word_text), (x - o.0) * 100 / s.word_zoom - PAGE_M, (y - o.1) * 100 / s.word_zoom - PAGE_M)
+        "sheets": return flow_cp_at(flow(s.sheet_session.pending_input, [], 100000, 13, s.scale, 0, 0), x - 140, 0)
+        "slides":
+            if s.slide_el >= 0:
+                val slide = s.deck[s.slide_index]
+                val c = slide_canvas(s)
+                val lines = el_flow(slide, s.slide_el, active_text(s), slide_scale(s, c.2))
+                val sy = (y - c.1) * 960 / c.2 - slide.elements[s.slide_el].y.to_i64() - 6
+                val sx = (x - c.0) * 960 / c.2
+                # Centred lines start at different x positions.
+                var i: i64 = 0
+                while i + 1 < lines.len() and sy >= lines[i + 1].y:
+                    i = i + 1
+                return flow_cp_at([lines[i]], sx - el_line_x(slide, s.slide_el, lines[i]), 0)
+        _: pass_do_nothing
+    0
+
+fn start_text_drag(state: OfficeNativeState, x: i64, y: i64, shift: bool) -> OfficeNativeState:
+    var s = break_typing(state)
+    s = caret_to(s, cp_at_point(s, x, y), shift)
+    s.text_dragging = true
+    s.drag_kind = "text"
+    s
+
+fn select_word_at_caret(state: OfficeNativeState) -> OfficeNativeState:
+    var s = state
+    val stb = StudioTextBuffer.create(active_text(s))
+    var a = s.text_cursor_cp
+    var b = a
+    while a > 0 and word_char(stb.codepoint_at(a - 1)):
+        a = a - 1
+    while b < stb.codepoint_len() and word_char(stb.codepoint_at(b)):
+        b = b + 1
+    s.text_sel_anchor_cp = a
+    s.text_cursor_cp = b
+    s
+
+fn word_char(c: i64) -> bool:
+    (c >= 48 and c <= 57) or (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c == 95 or c >= 128
+
+# ---------------------------------------------------------------- mouse
+
+# (next state, what was hit, clipboard text). `clicks` is 1, 2 or 3.
+pub fn press(state: OfficeNativeState, x: i64, y: i64, shift: bool, clicks: i64) -> (OfficeNativeState, text, text):
+    var s = flush_ime(state)
+    s.mouse_x = x
+    s.mouse_y = y
+    s.drag_kind = ""
+    s.text_dragging = false
+    val h = hit_at(s.hits, x, y)
+    val id = h.id
+    s.last_hit = id
+    val at = id.split(":")
+    val rest = if at.len() > 1: id.slice(at[0].len() + 1, id.byte_len()) else: ""
+    match at[0]:
+        "cmd":
+            val res = run_command(s, rest)
+            return (res.0, id, res.1)
+        "menu":
+            if rest == "body":
+                return (s, id, "")
+            if rest == "close":
+                s.menu_open = -1
+                return (s, id, "")
+            val i = rest.to_i64()
+            s = commit_cell(s)
+            s.menu_open = if s.menu_open == i: -1 else: i
+            return (s, id, "")
+        "field":
+            if s.focus != rest:
+                s = focus_field(s, rest)
+                if rest == "goto":
+                    s = field_set(s, "goto", s.sheet_session.selected_ref)
+                    return (select_all_of(s), id, "")
+                # Boxes for the new focus are the same boxes, so map now.
+            s = start_text_drag(s, x, y, shift)
+            if clicks == 2:
+                s = select_word_at_caret(s)
+            elif clicks > 2:
+                s = select_all_of(s)
+            return (s, id, "")
+        "launcher_word", "launcher_sheets", "launcher_slides", "launcher_mail", "launcher_planner":
+            return (switch_app(s, id.slice(9, id.byte_len())), id, "")
+        "present":
+            s = if s.slide_index + 1 < s.deck.len(): run_command(s, "goto-slide:" + (s.slide_index + 1).to_text()).0 else: run_command(s, "present-end").0
+            return (s, id, "")
+        "word":
+            s.focus = ""
+            s = start_text_drag(s, x, y, shift)
+            if clicks == 2:
+                s = select_word_at_caret(s)
+            elif clicks > 2:
+                val stb = StudioTextBuffer.create(s.word_text)
+                val p = stb.line_col_for_cp(s.text_cursor_cp).0
+                s.text_sel_anchor_cp = stb.line_start_cp(p)
+                s.text_cursor_cp = stb.line_end_cp(p)
+            return (s, id, "")
+        "outline":
+            s.focus = ""
+            s = caret_to(break_typing(s), rest.to_i64(), false)
+            return (reveal_caret(s), id, "")
+        "grid":
+            s = commit_cell(s)
+            s.focus = ""
+            val r = a1(col_at(s, x), row_at(s, y))
+            s = select_cell(s, r, shift)
+            s.drag_kind = "cells"
+            if clicks == 2:
+                s = edit_cell(s)
+            return (s, id, "")
+        "sheet":
+            s.focus = ""
+            if s.sheet_session.pending_input == "":
+                s = edit_cell(s)
+            s = start_text_drag(s, x, y, shift)
+            return (s, id, "")
+        "colhead":
+            s = commit_cell(s)
+            s.focus = ""
+            val c = rest.to_i64()
+            val u = used_area(s.sheet_session.sheet)
+            s.sheet_anchor = a1(if shift: ref_col(s.sheet_anchor) else: c, 0)
+            var sess = s.sheet_session
+            sess.selected_ref = a1(c, u.r1)
+            s.sheet_session = sess
+            return (s, id, "")
+        "rowhead":
+            s = commit_cell(s)
+            s.focus = ""
+            val r = rest.to_i64()
+            val u = used_area(s.sheet_session.sheet)
+            s.sheet_anchor = a1(0, if shift: ref_row(s.sheet_anchor) else: r)
+            var sess = s.sheet_session
+            sess.selected_ref = a1(u.c1, r)
+            s.sheet_session = sess
+            return (s, id, "")
+        "coledge":
+            s.drag_kind = "col"
+            s.drag_id = rest
+            if clicks == 2:
+                s = fit_column(s, rest.to_i64())
+            return (s, id, "")
+        "chart":
+            val c = s.charts[rest.to_i64()]
+            s.drag_kind = "chart"
+            s.drag_id = rest
+            s.drag_x = x - c.x
+            s.drag_y = y - c.y
+            return (s, id, "")
+        "thumb":
+            s = run_command(s, "goto-slide:" + rest).0
+            s.drag_kind = "slide"
+            s.drag_id = rest
+            return (s, id, "")
+        "slide":
+            s.focus = ""
+            val hit_el = slide_el_at(s, x, y)
+            if hit_el != s.slide_el:
+                s = break_typing(s)
+                s.slide_el = hit_el
+                s = caret_to_end(s)
+                s.drag_kind = if hit_el >= 0: "element" else: ""
+            elif hit_el >= 0:
+                s.drag_kind = "element"
+            if hit_el >= 0:
+                val c = slide_canvas(s)
+                val e = s.deck[s.slide_index].elements[hit_el]
+                s.drag_id = "new"
+                s.drag_x = (x - c.0) * 960 / c.2 - e.x.to_i64()
+                s.drag_y = (y - c.1) * 960 / c.2 - e.y.to_i64()
+                if slide_el_is_text(s):
+                    # Inside the text a drag selects; near the border it moves.
+                    val inner = s.drag_x > 10 and s.drag_y > 6 and s.drag_x < e.width.to_i64() - 10 and s.drag_y < e.height.to_i64() - 6
+                    if inner:
+                        s = start_text_drag(s, x, y, shift)
+                        if clicks == 2:
+                            s = select_word_at_caret(s)
+            return (s, id, "")
+        "handle":
+            s.drag_kind = "resize"
+            s.drag_id = "new"
+            return (s, id, "")
+        "taskcard":
+            s = run_command(s, "task:" + rest).0
+            s.drag_kind = "task"
+            s.drag_id = rest
+            s.drag_x = x - h.x
+            s.drag_y = y - h.y
+            return (s, id, "")
+        "column":
+            s = run_command(s, "task-close").0
+            return (s, id, "")
+        _: pass_do_nothing
+    if s.menu_open >= 0:
+        s.menu_open = -1
+    (s, id, "")
+
+fn fit_column(state: OfficeNativeState, col: i64) -> OfficeNativeState:
+    var s = state
+    var need: i64 = 40
+    for key in s.sheet_session.sheet.cells.keys():
+        if ref_col(key) == col:
+            val lines = flow(cell_display_text(s.sheet_session.sheet.get_cell(key)), [], 100000, 13, s.scale, 0, 0)
+            val xs = lines[0].xs
+            need = if xs[xs.len() - 1] + 20 > need: xs[xs.len() - 1] + 20 else: need
+    set_col_width(s, col, need)
+
+fn set_col_width(state: OfficeNativeState, col: i64, w: i64) -> OfficeNativeState:
+    var s = state
+    var list = s.col_widths
+    while list.len() <= col:
+        list.push(0)
+    list[col] = stb_clamp(w, 28, 600)
+    s.col_widths = list
+    s
+
+fn edit_cell(state: OfficeNativeState) -> OfficeNativeState:
+    """Start editing the selected cell's current content."""
+    var s = state
+    s.sheet_session = with_pending(s.sheet_session, sheet_raw(s.sheet_session.sheet, s.sheet_session.selected_ref))
+    s.sheet_anchor = s.sheet_session.selected_ref
+    caret_to_end(s)
+
+pub fn move_element(state: OfficeNativeState, x: i64, y: i64) -> OfficeNativeState:
+    var s = state
+    if s.slide_el < 0:
+        return s
+    if s.drag_id == "new":
+        s = push_undo(s, s.drag_kind)
+        s.drag_id = "moving"
+    val o = s.deck[s.slide_index]
+    val e = o.elements[s.slide_el]
+    val c = slide_canvas(s)
+    val sx = (x - c.0) * 960 / c.2
+    val sy = (y - c.1) * 960 / c.2
+    var els = o.elements
+    if s.drag_kind == "resize":
+        val w = stb_clamp(sx - e.x.to_i64(), 40, 960)
+        var h = stb_clamp(sy - e.y.to_i64(), 24, 540)
+        match e.kind:
+            SlideElementKind.ImageEl(src, _):
+                # A picture keeps its proportions.
+                val size = picture_size(src)
+                if size.0 > 0:
+                    h = if w * size.1 < size.0: 1 else: w * size.1 / size.0
+            _: pass_do_nothing
+        els[s.slide_el] = SlideElement(id: e.id, kind: e.kind, x: e.x, y: e.y, width: w.to_i32(), height: h.to_i32())
+    else:
+        val nx = stb_clamp(sx - s.drag_x, 20 - e.width.to_i64(), 940)
+        val ny = stb_clamp(sy - s.drag_y, 20 - e.height.to_i64(), 520)
+        els[s.slide_el] = SlideElement(id: e.id, kind: e.kind, x: nx.to_i32(), y: ny.to_i32(), width: e.width, height: e.height)
+    put_slide(s, slide_with(o, els, o.notes))
+
+# (next state, needs a repaint)
+pub fn drag(state: OfficeNativeState, x: i64, y: i64) -> (OfficeNativeState, bool):
+    var s = state
+    val before = hit_at(s.hits, s.mouse_x, s.mouse_y).id
+    s.mouse_x = x
+    s.mouse_y = y
+    match s.drag_kind:
+        "text":
+            val cp = cp_at_point(s, x, y)
+            if cp == s.text_cursor_cp:
+                return (s, false)
+            s.text_cursor_cp = cp
+            return (s, true)
+        "cells":
+            val r = a1(col_at(s, x), row_at(s, y))
+            if r == s.sheet_session.selected_ref:
+                return (s, false)
+            return (select_cell(s, r, true), true)
+        "col":
+            val col = s.drag_id.to_i64()
+            return (set_col_width(s, col, x - col_x(s, col)), true)
+        "chart":
+            val i = s.drag_id.to_i64()
+            var list = s.charts
+            val c = list[i]
+            list[i] = ChartView(
+                kind: c.kind, title: c.title, labels: c.labels, values: c.values, sheet_idx: c.sheet_idx,
+                x: stb_clamp(x - s.drag_x, ROWH_W, s.win_w - 60), y: stb_clamp(y - s.drag_y, GRID_Y, grid_bottom(s) - 40)
+            )
+            s.charts = list
+            return (s, true)
+        "element", "resize": return (move_element(s, x, y), true)
+        "task", "slide": return (s, true)
+        _: pass_do_nothing
+    # Slide along the menu bar while a menu is open.
+    val now = hit_at(s.hits, x, y).id
+    if s.menu_open >= 0 and now.starts_with("menu:") and now != "menu:close" and now != "menu:body":
+        val i = now.slice(5, now.byte_len()).to_i64()
+        if i != s.menu_open:
+            s.menu_open = i
+            return (s, true)
+    (s, now != before)
+
+pub fn release(state: OfficeNativeState, x: i64, y: i64) -> (OfficeNativeState, bool):
+    var s = state
+    val kind = s.drag_kind
+    s.drag_kind = ""
+    s.text_dragging = false
+    if kind == "task":
+        val hits = s.hits.filter(\h: h.id.starts_with("column:"))
+        val target = hit_at(hits, x, y).id
+        if target != "":
+            s = run_command(s, "task-to:" + target.slice(7, target.byte_len())).0
+    elif kind == "slide":
+        val over = hit_at(s.hits, x, y).id
+        if over.starts_with("thumb:") and over != "thumb:" + s.drag_id:
+            s = run_command(s, "slide-to:" + over.slice(6, over.byte_len())).0
+    (s, kind != "")
+
+pub fn scroll(state: OfficeNativeState, dx: i64, dy: i64) -> OfficeNativeState:
+    """Scroll what is under the pointer by content pixels."""
+    var s = state
+    if s.dlg == "open" or s.dlg == "save":
+        val room = s.dlg_items.len() * 26 - 230
+        s.dlg_scroll = stb_clamp(s.dlg_scroll + dy, 0, if room > 0: room else: 0)
+        return s
+    if s.dlg != "" and s.dlg != "find":
+        return s
+    if s.preview:
+        s.preview_scroll = stb_clamp(s.preview_scroll + dy, 0, preview_max_scroll())
+        return s
+    match s.active_app:
+        "word": s.word_scroll = stb_clamp(s.word_scroll + dy, 0, word_scroll_max(s, word_flow(s, s.word_text)))
+        "sheets":
+            # Whole rows and columns; the remainder waits for the next event.
+            s.drag_y = if s.drag_kind == "": s.drag_y + dy else: s.drag_y
+            s.drag_x = if s.drag_kind == "": s.drag_x + dx else: s.drag_x
+            if s.drag_kind == "":
+                val rows = s.drag_y / ROW_H
+                val cols = s.drag_x / 80
+                s.drag_y = s.drag_y - rows * ROW_H
+                s.drag_x = s.drag_x - cols * 80
+                if rows != 0 or cols != 0:
+                    s = scroll_sheet_to(s, sheet_top(s) + rows, sheet_left(s) + cols)
+        "slides":
+            val room = s.deck.len() * 108 + 28 - (body_bottom(s) - BODY_Y)
+            s.slide_scroll = stb_clamp(s.slide_scroll + dy, 0, if room > 0: room else: 0)
+        "mail":
+            val room = mail_in_view(s).len() * 76 - (body_bottom(s) - BODY_Y)
+            s.mail_scroll = stb_clamp(s.mail_scroll + dy, 0, if room > 0: room else: 0)
+        _: pass_do_nothing
+    s
+
+pub fn reveal_caret(state: OfficeNativeState) -> OfficeNativeState:
+    """Scroll the page just enough to show the caret."""
+    var s = state
+    if s.active_app != "word" or s.focus != "":
+        return s
+    val box = caret_box(s)
+    val bottom = body_bottom(s)
+    if box.1 < BODY_Y + 16:
+        s.word_scroll = s.word_scroll + box.1 - BODY_Y - 40
+    elif box.1 + box.3 > bottom - 16:
+        s.word_scroll = s.word_scroll + box.1 + box.3 - bottom + 40
+    s.word_scroll = stb_clamp(s.word_scroll, 0, word_scroll_max(s, word_flow(s, s.word_text)))
+    s
+
+# ---------------------------------------------------------------- keyboard
+
+fn move_cell(state: OfficeNativeState, dc: i64, dr: i64, extend: bool) -> OfficeNativeState:
+    var s = commit_cell(state)
+    val sel = s.sheet_session.selected_ref
+    val c = stb_clamp(ref_col(sel) + dc, 0, MAX_COL)
+    var r = stb_clamp(ref_row(sel) + dr, 0, MAX_ROW)
+    # Step over filtered rows.
+    while dr != 0 and s.sheet_session.sheet.hidden_rows.contains(r + 1) and r > 0 and r < MAX_ROW:
+        r = r + (if dr > 0: 1 else: -1)
+    select_cell(s, a1(c, r), extend)
+
+fn next_field(s: OfficeNativeState, back: bool) -> text:
+    val ring = match s.focus:
+        "to", "cc", "subject", "body": ["to", "cc", "subject", "body"]
+        "find", "replace": ["find", "replace"]
+        "acct_name", "acct_addr", "acct_user", "acct_pass", "acct_smtp", "acct_sport", "acct_imap", "acct_iport": ACCOUNT_FIELDS
+        "task_title", "task_who", "task_due", "task_desc": ["task_title", "task_who", "task_due", "task_desc"]
+        _: [s.focus]
+    var i: i64 = 0
+    while i < ring.len() and ring[i] != s.focus:
+        i = i + 1
+    ring[(i + (if back: ring.len() - 1 else: 1)) % ring.len()]
+
+pub fn enter_key(state: OfficeNativeState, shift: bool, had_ime: bool) -> OfficeNativeState:
+    var s = state
+    if s.focus == "" and s.dlg != "" and s.dlg != "find":
+        return run_command(s, "dlg:ok").0
+    match s.focus:
+        "": pass_do_nothing
+        "goto":
+            val r = field_get(s, "goto")
+            s.focus = ""
+            return run_command(s, "goto:" + r).0
+        "search":
+            s.focus = ""
+            val list = mail_in_view(s)
+            if list.len() > 0:
+                s = run_command(s, "mail:" + list[0].id).0
+            return s
+        "path", "prompt", "find", "replace", "acct_name", "acct_addr", "acct_user", "acct_pass", "acct_smtp", "acct_sport", "acct_imap", "acct_iport": return run_command(s, "dlg:ok").0
+        "task_title", "task_who", "task_due":
+            s.focus = ""
+            return break_typing(s)
+        "to", "cc", "subject": return focus_field(s, next_field(s, false))
+        _: return insert_text(s, "\n")
+    # Enter that only ends an IME composition must not add a line.
+    if had_ime and s.active_app != "sheets":
+        return s
+    match s.active_app:
+        "sheets":
+            val was_editing = s.sheet_session.pending_input != ""
+            s = commit_cell(s)
+            return move_cell(s, 0, if shift: -1 else: 1, false)
+        "word", "slides": insert_text(s, "\n")
+        "planner":
+            if s.task_selected != "": focus_field(s, "task_title") else: s
+        _: s
+
+pub fn tab_key(state: OfficeNativeState, shift: bool) -> OfficeNativeState:
+    var s = state
+    if s.focus != "":
+        val to = next_field(s, shift)
+        return if to == s.focus: s else: select_all_of(focus_field(s, to))
+    match s.active_app:
+        "sheets": move_cell(s, if shift: -1 else: 1, 0, false)
+        "word": insert_text(s, "    ")
+        "slides":
+            val n = s.deck[s.slide_index].elements.len()
+            if n > 0:
+                s = break_typing(s)
+                s.slide_el = (s.slide_el + (if shift: n - 1 else: 1) + n) % n
+                s = caret_to_end(s)
+            s
+        _: s
+
+fn escape_key(state: OfficeNativeState) -> OfficeNativeState:
+    var s = state
+    if s.ime_preedit != "":
+        s.ime_preedit = ""
+        s.ime_cursor_start = 0
+        s.ime_cursor_end = 0
+        return s
+    if s.menu_open >= 0:
+        s.menu_open = -1
+        return s
+    if s.dlg != "":
+        return close_dialog(s)
+    if s.presenting:
+        s.presenting = false
+        return s
+    if s.preview:
+        s.preview = false
+        return s
+    if s.focus != "":
+        s.focus = ""
+        return caret_to_end(s)
+    if s.active_app == "sheets":
+        s.sheet_session = with_pending(s.sheet_session, "")
+        s.sheet_anchor = s.sheet_session.selected_ref
+        return caret_to(s, 0, false)
+    if s.active_app == "slides":
+        s.slide_el = -1
+        return s
+    if s.active_app == "planner":
+        s.task_selected = ""
+        return s
+    s.text_sel_anchor_cp = s.text_cursor_cp
+    s
+
+fn step_mail(state: OfficeNativeState, delta: i64) -> OfficeNativeState:
+    val list = mail_in_view(state)
+    if list.len() == 0:
+        return state
+    var i: i64 = 0
+    while i < list.len() and list[i].id != state.mail_selected:
+        i = i + 1
+    run_command(state, "mail:" + list[stb_clamp(i + delta, 0, list.len() - 1)].id).0
+
+fn active_lines(s: OfficeNativeState) -> [FlowLine]:
+    if s.focus != "":
+        return field_lines(s, s.focus, active_text(s), hit_box(s.hits, "field:" + s.focus).w)
+    if s.active_app == "slides" and s.slide_el >= 0:
+        return el_flow(s.deck[s.slide_index], s.slide_el, active_text(s), slide_scale(s, slide_canvas(s).2))
+    word_flow(s, s.word_text)
+
+# Arrow, Home, End and Page keys.
+fn move_key(state: OfficeNativeState, canon: i64, shift: bool, accel: bool) -> OfficeNativeState:
+    var s = state
+    if s.presenting:
+        val back = canon == CANON_LEFT or canon == CANON_UP or canon == CANON_PAGEUP
+        return run_command(s, "goto-slide:" + (s.slide_index + (if back: -1 else: 1)).to_text()).0
+    if s.active_app == "sheets" and s.focus == "" and s.dlg == "":
+        val editing = s.sheet_session.pending_input != ""
+        val u = used_area(s.sheet_session.sheet)
+        val page = (grid_bottom(s) - GRID_Y) / ROW_H - 1
+        val sel = s.sheet_session.selected_ref
+        if canon == CANON_UP: return move_cell(s, 0, if accel: -MAX_ROW else: -1, shift)
+        if canon == CANON_DOWN: return move_cell(s, 0, if accel: u.r1 - ref_row(sel) else: 1, shift)
+        if canon == CANON_PAGEUP: return move_cell(s, 0, -page, shift)
+        if canon == CANON_PAGEDOWN: return move_cell(s, 0, page, shift)
+        if not editing:
+            if canon == CANON_LEFT: return move_cell(s, if accel: -MAX_COL else: -1, 0, shift)
+            if canon == CANON_RIGHT: return move_cell(s, if accel: u.c1 - ref_col(sel) else: 1, 0, shift)
+            if canon == CANON_HOME: return select_cell(s, if accel: "A1" else: a1(0, ref_row(sel)), shift)
+            if canon == CANON_END: return select_cell(s, a1(u.c1, if accel: u.r1 else: ref_row(sel)), shift)
+    if not office_native_ime_allowed(s):
+        if canon == CANON_UP or canon == CANON_DOWN:
+            val d: i64 = if canon == CANON_UP: -1 else: 1
+            if s.active_app == "mail": return step_mail(s, d)
+            if s.active_app == "slides": return run_command(s, "goto-slide:" + (s.slide_index + d).to_text()).0
+        return s
+    s = break_typing(s)
+    val stb = StudioTextBuffer.create(active_text(s))
+    val total = stb.codepoint_len()
+    val cur = stb_clamp(s.text_cursor_cp, 0, total)
+    val r = sel_range(s)
+    var to = cur
+    if canon == CANON_LEFT:
+        # Without Shift, an arrow first collapses the selection to its edge.
+        to = if r.1 > r.0 and not shift: r.0 elif accel: word_edge(stb, cur, -1) else: stb.prev_grapheme_cp(cur)
+    elif canon == CANON_RIGHT:
+        to = if r.1 > r.0 and not shift: r.1 elif accel: word_edge(stb, cur, 1) else: stb.next_grapheme_cp(cur)
+    else:
+        val lines = active_lines(s)
+        if canon == CANON_UP: to = if accel: 0 else: flow_vertical(lines, cur, -1)
+        elif canon == CANON_DOWN: to = if accel: total else: flow_vertical(lines, cur, 1)
+        elif canon == CANON_PAGEUP: to = page_target(lines, cur, -20)
+        elif canon == CANON_PAGEDOWN: to = page_target(lines, cur, 20)
+        elif canon == CANON_HOME: to = if accel: 0 else: lines[flow_line_of(lines, cur)].s
+        elif canon == CANON_END:
+            val ln = lines[flow_line_of(lines, cur)]
+            to = if accel: total elif ln.e > ln.s and ln.e < total and stb.codepoint_at(ln.e) != 10: ln.e - 1 else: ln.e
+    caret_to(s, to, shift)
+
+fn page_target(lines: [FlowLine], cp: i64, delta: i64) -> i64:
+    var to = cp
+    var n = if delta < 0: -delta else: delta
+    while n > 0:
+        to = flow_vertical(lines, to, if delta < 0: -1 else: 1)
+        n = n - 1
+    to
+
+fn word_edge(stb: StudioTextBuffer, from: i64, dir: i64) -> i64:
+    var i = from
+    val total = stb.codepoint_len()
+    if dir < 0:
+        while i > 0 and not word_char(stb.codepoint_at(i - 1)):
+            i = i - 1
+        while i > 0 and word_char(stb.codepoint_at(i - 1)):
+            i = i - 1
+    else:
+        while i < total and not word_char(stb.codepoint_at(i)):
+            i = i + 1
+        while i < total and word_char(stb.codepoint_at(i)):
+            i = i + 1
+    i
+
+pub fn erase_key(state: OfficeNativeState, forward: bool) -> OfficeNativeState:
+    var s = state
+    if office_native_ime_allowed(s) and not grid_mode(s):
+        # Backspace at the start of a list item or heading turns it to text.
+        val r = sel_range(s)
+        if not forward and s.active_app == "word" and s.focus == "" and r.0 == r.1:
+            val at = StudioTextBuffer.create(s.word_text).line_col_for_cp(r.0)
+            if at.1 == 0 and at.0 < s.word.kinds.len() and s.word.kinds[at.0] >= 4 and s.word.kinds[at.0] <= 7:
+                return run_command(s, "kind:0").0
+        return delete_text(s, forward)
+    if s.focus != "" or s.dlg != "":
+        return s
+    match s.active_app:
+        "sheets", "slides", "mail", "planner": run_command(s, "delete").0
+        _: s
+
+# (next state, handled, clipboard text)
+pub fn key(state: OfficeNativeState, keycode: i64, mods: i64, pressed: bool, clip_in: text) -> (OfficeNativeState, bool, text):
+    var s = state
+    val canon = winit_keycode_to_canon(keycode)
+    if canon == CANON_SHIFT:
+        s.shift_held = pressed
+        return (s, false, "")
+    if canon == CANON_CTRL:
+        s.ctrl_held = pressed
+        return (s, false, "")
+    if canon == CANON_META:
+        s.meta_held = pressed
+        return (s, false, "")
+    s.suppress_next_text = ""
+    if not pressed:
+        return (s, false, "")
+    val shift = s.shift_held or (mods & 1) != 0
+    val accel = s.ctrl_held or s.meta_held or (mods & 2) != 0 or (mods & 8) != 0
+    if canon == CANON_ESCAPE:
+        return (escape_key(s), true, "")
+    val had_ime = s.ime_preedit != ""
+    if accel:
+        val cmd = shortcut_command(s.active_app, canon, shift)
+        if cmd != "":
+            # A modal dialog keeps only the editing shortcuts.
+            val edit = ["copy", "cut", "paste", "select-all", "undo", "redo"].contains(cmd)
+            if not edit and s.dlg != "" and s.dlg != "find":
+                return (s, true, "")
+            if s.preview and s.dlg == "" and not command_enabled(s, cmd):
+                return (s, true, "")
+            s = flush_ime(s)
+            if canon >= 65 and canon <= 90:
+                s.suppress_next_text = "abcdefghijklmnopqrstuvwxyz".slice(canon - 65, canon - 64)
+            if cmd == "paste":
+                return (paste_cmd(s, if clip_in != "": clip_in else: s.clipboard_cache), true, "")
+            val res = run_command(s, cmd)
+            return (res.0, true, res.1)
+    if s.preview and s.dlg == "" and s.focus == "":
+        # The document is hidden: keys move the page and never edit.
+        val page = body_bottom(s) - BODY_Y - 60
+        val by = if canon == CANON_UP: -40
+            elif canon == CANON_DOWN: 40
+            elif canon == CANON_PAGEUP: -page
+            elif canon == CANON_PAGEDOWN or canon == CANON_SPACE: page
+            elif canon == CANON_HOME: -preview_max_scroll()
+            elif canon == CANON_END: preview_max_scroll()
+            else: 0
+        return (scroll(s, 0, by), true, "")
+    s = flush_ime(s)
+    if canon == CANON_ENTER or keycode == 13:
+        s.suppress_next_text = "\r"
+        return (enter_key(s, shift, had_ime), true, "")
+    if canon == CANON_TAB or keycode == 9:
+        s.suppress_next_text = "\t"
+        return (tab_key(s, shift), true, "")
+    if canon == CANON_BACKSPACE or keycode == 8:
+        return (erase_key(s, false), true, "")
+    if canon == CANON_DELETE or keycode == 127:
+        return (erase_key(s, true), true, "")
+    if canon == CANON_LEFT or canon == CANON_RIGHT or canon == CANON_UP or canon == CANON_DOWN or canon == CANON_HOME or canon == CANON_END or canon == CANON_PAGEUP or canon == CANON_PAGEDOWN:
+        return (move_key(s, canon, shift, accel), true, "")
+    if canon == CANON_F5 and s.active_app == "slides":
+        return (run_command(s, "present").0, true, "")
+    if canon == CANON_F2 and s.active_app == "sheets" and s.focus == "" and s.dlg == "":
+        return (edit_cell(s), true, "")
+    if canon == CANON_SPACE and s.presenting:
+        return (move_key(s, CANON_RIGHT, false, false), true, "")
+    (s, had_ime, "")

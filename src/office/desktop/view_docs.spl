@@ -1,0 +1,648 @@
+#![allow(primitive_api)]
+# reason: these modules pass pixels, colours, text offsets and command ids to each other.
+# Word, Sheets and Slides views. Geometry comes from `geometry.spl`, so what
+# is painted here is what the mouse code hit-tests.
+
+use std.common.math.math.{math_sin, math_cos}
+use std.common.rich_text.attributed_text.{span_styles}
+use std.common.format.{format_fixed}
+use app.office.desktop.ui.{Ui, argb, with_alpha, hex_color, ui_create, office_pal}
+use app.office.desktop.slide_fill.{draw_picture, draw_slide_fill, slide_look}
+use app.office.desktop.state.{OfficeNativeState, sheet_raw}
+use app.office.desktop.word_model.{WordDoc}
+use app.office.desktop.flow.{FlowLine, flow, flow_line_of, flow_x, flow_selection, flow_caret, flow_underline, PK_H1, PK_H3, PK_CODE, PK_QUOTE, PK_ROW}
+use app.office.desktop.geometry.{BODY_Y, SIDE_W, PAGE_W, PAGE_H, PAGE_M, PAGE_GAP, PAGE_TEXT_W, FBAR_H, COLH_H, ROWH_W, ROW_H, TABS_H, GRID_Y, MAX_COL, MAX_ROW, RAIL_W, NOTES_H, Shown, body_bottom, shown_active, word_flow, word_pages, word_origin, col_width, sheet_top, sheet_left, grid_bottom, col_x, row_y, row_is_hidden, slide_canvas, el_is_title, el_has_bullets, el_flow, el_line_x, slide_scale}
+use app.office.desktop.sheet_ops.{Area, a1, ref_col, ref_row}
+use app.office.desktop.commands.{selected_area, word_find_range}
+use app.office.desktop.view_shell.{draw_field}
+use app.office.sheets.cell.{Cell, CellValue, cell_display_text, col_to_letter}
+use app.office.sheets.cell_format.{formats_get, format_cell_display, FormatSpec}
+use app.office.sheets.chart.{ChartView, chart_series_from_ranges}
+use app.office.slides.slide.{Slide, SlideElementKind}
+use app.office.slides.deck_format.{table_row_cells, is_table_separator_line}
+use nogc_sync_mut.ui.studio_text_buffer.{StudioTextBuffer}
+
+# ---------------------------------------------------------------- Word
+
+pub fn draw_word(ui: Ui, s: OfficeNativeState):
+    val sh = shown_active(s)
+    val bottom = body_bottom(s)
+    val doc_focus = s.focus == ""
+    val content = if doc_focus: sh.content else: s.word_text
+    # An IME preedit shifts every later codepoint, so styles shift with it.
+    val lines = word_flow(s, content)
+    ui.rect(SIDE_W, BODY_Y, s.win_w - SIDE_W, bottom - BODY_Y, ui.pal.desk)
+    val o = word_origin(s)
+    val z = s.word_zoom
+    ui.clip(SIDE_W, BODY_Y, s.win_w - SIDE_W, bottom - BODY_Y)
+    ui.hit("word:page", SIDE_W, BODY_Y, s.win_w - SIDE_W, bottom - BODY_Y)
+    val pages = word_pages(lines)
+    val pw = PAGE_W * z / 100
+    val ph = PAGE_H * z / 100
+    val step = (PAGE_H + PAGE_GAP) * z / 100
+    var p: i64 = 0
+    while p < pages:
+        val py = o.1 + p * step
+        if py < bottom and py + ph > BODY_Y:
+            ui.card(o.0, py, pw, ph, 2, argb(255, 255, 255, 255))
+            ui.centered(o.0, py + ph - 48 * z / 100, pw, 20, (p + 1).to_text(), argb(128, 134, 142, 255), 11)
+        p = p + 1
+    # Page content is drawn on a zoomed surface that shares the engine.
+    var pg = ui_create(ui.eng, ui.k * z / 100, ui.w * 100 / z, ui.h * 100 / z, office_pal("aqua_light", "word"), -1, -1)
+    val ox = o.0 * 100 / z + PAGE_M
+    val oy = o.1 * 100 / z + PAGE_M
+    val top = (BODY_Y - 40) * 100 / z - oy
+    val low = bottom * 100 / z - oy
+    if s.focus == "find" or s.focus == "replace":
+        val r = word_find_range(s)
+        flow_selection(pg, lines, ox, oy, r.0, r.1, argb(255, 196, 0, 120))
+    elif doc_focus:
+        flow_selection(pg, lines, ox, oy, sh.a, sh.b, argb(46, 108, 230, 70))
+    val stb = StudioTextBuffer.create(content)
+    val shift = if doc_focus and s.ime_preedit != "": sh.u1 - sh.u0 else: 0
+    for ln in lines:
+        if ln.y + ln.h >= top and ln.y <= low and ln.h > 0:
+            draw_word_line(pg, s.word, stb, ln, ox, oy, if shift > 0: sh.u0 else: 1000000000, shift)
+    if doc_focus and s.dlg == "":
+        flow_underline(pg, lines, ox, oy, sh.u0, sh.u1, argb(29, 86, 200, 255))
+        flow_caret(pg, lines, ox, oy, sh.caret, argb(20, 24, 32, 255))
+    if s.word_text == "" and s.ime_preedit == "":
+        pg.label(ox, oy, 22, "Start typing", argb(150, 156, 164, 255), 15)
+    ui.unclip()
+    draw_outline(ui, s, lines, bottom)
+
+fn draw_word_line(pg: Ui, w: WordDoc, stb: StudioTextBuffer, ln: FlowLine, ox: i64, oy: i64, pre_at: i64, shift: i64):
+    val ink = argb(28, 32, 38, 255)
+    val dim = argb(96, 103, 112, 255)
+    val blue = argb(24, 90, 188, 255)
+    val x = ox + ln.x
+    val y = oy + ln.y
+    match ln.kind:
+        4:
+            if ln.first:
+                pg.disc(ox + 14, y + ln.h / 2, 3, ink)
+        5:
+            if ln.first:
+                pg.right(ox, y, 22, ln.h, ln.num.to_text() + ".", ink, ln.size)
+        6: pg.rect(ox, y, PAGE_TEXT_W, ln.h, argb(242, 244, 247, 255))
+        7: pg.rect(ox, y, 3, ln.h, argb(176, 184, 196, 255))
+        20:
+            # Table row: header tint, cell borders at the pipe positions.
+            val head = ln.para + 1 < stb.line_count() and stb.line_text(ln.para + 1).contains("---")
+            if head:
+                pg.rect(ox, y, PAGE_TEXT_W, ln.h, argb(232, 239, 251, 255))
+            val edge = argb(188, 196, 206, 255)
+            pg.rect(ox, y, PAGE_TEXT_W, 1, edge)
+            pg.rect(ox, y + ln.h, PAGE_TEXT_W + 1, 1, edge)
+            var j = ln.s
+            while j < ln.e:
+                if stb.codepoint_at(j) == 124:
+                    pg.rect(ox + ln.xs[j - ln.s], y, 1, ln.h, edge)
+                j = j + 1
+        _: pass_do_nothing
+    # Draw runs of one style; table cells also break at the pipes.
+    var a = ln.s
+    while a < ln.e:
+        val m = mark_at(w, a, pre_at, shift)
+        val bar = ln.kind == PK_ROW and stb.codepoint_at(a) == 124
+        var b = a + 1
+        while not bar and b < ln.e and mark_at(w, b, pre_at, shift) == m and not (ln.kind == PK_ROW and stb.codepoint_at(b) == 124):
+            b = b + 1
+        if not bar:
+            val st = w.styles[m]
+            val on = span_styles(st)
+            val link = st.link_url != ""
+            val c = if link: blue elif ln.kind == PK_QUOTE: dim else: ink
+            var run = stb.slice_cp(a, b)
+            var rx = ox + flow_x(ln, a)
+            if ln.kind == PK_ROW:
+                # Leading blanks inside a cell are Markdown padding.
+                run = run.trim()
+            val rw = ox + flow_x(ln, b) - rx
+            if st.revision_id != "" or st.comment_id != "":
+                pg.rect(rx, y, rw, ln.h, argb(255, 214, 10, 60))
+            if on.contains("c"):
+                pg.rect(rx - 1, y + 2, rw + 2, ln.h - 4, argb(236, 239, 243, 255))
+            val bold = on.contains("b") or (ln.kind >= PK_H1 and ln.kind <= PK_H3) or (ln.kind == PK_ROW and ln.para + 1 < stb.line_count() and stb.line_text(ln.para + 1).contains("---"))
+            if on.contains("i"):
+                pg.slanted(rx, y, ln.h, run, c, ln.size)
+                if bold:
+                    pg.slanted(rx + 1, y, ln.h, run, c, ln.size)
+            elif ln.kind == PK_CODE:
+                draw_mono(pg, rx, y, ln.h, run, ink, ln.size)
+            elif bold:
+                pg.strong(rx, y, ln.h, run, if ln.kind == PK_H1: argb(18, 52, 120, 255) else: c, ln.size)
+            else:
+                pg.label(rx, y, ln.h, run, c, ln.size)
+            if on.contains("u") or link:
+                pg.rect(rx, y + ln.h * 4 / 5, rw, 1, c)
+            if on.contains("s"):
+                pg.rect(rx, y + ln.h / 2, rw, 1, c)
+        a = b
+
+fn draw_mono(pg: Ui, x: i64, y: i64, h: i64, s: text, c: u32, size: i64):
+    val keep = pg.fonts
+    var f = pg.fonts
+    f.ui_sans = f.code_mono
+    pg.fonts = f
+    pg.label(x, y, h, s, c, size)
+    pg.fonts = keep
+
+fn mark_at(w: WordDoc, cp: i64, pre_at: i64, shift: i64) -> i64:
+    if cp >= pre_at and cp < pre_at + shift:
+        return 0
+    val i = if cp >= pre_at + shift: cp - shift else: cp
+    if i >= 0 and i < w.marks.len(): w.marks[i] else: 0
+
+fn draw_outline(ui: Ui, s: OfficeNativeState, lines: [FlowLine], bottom: i64):
+    ui.rect(0, BODY_Y, SIDE_W, bottom - BODY_Y, ui.pal.bar)
+    ui.rect(SIDE_W - 1, BODY_Y, 1, bottom - BODY_Y, ui.pal.line)
+    ui.strong(18, BODY_Y + 14, 20, "Outline", ui.pal.ink, 13)
+    val stb = StudioTextBuffer.create(s.word_text)
+    val here = stb.line_col_for_cp(s.text_cursor_cp).0
+    var cur: i64 = -1
+    for ln in lines:
+        if ln.first and ln.kind >= PK_H1 and ln.kind <= PK_H3 and ln.para <= here:
+            cur = ln.para
+    var y = BODY_Y + 42
+    for ln in lines:
+        if ln.first and ln.kind >= PK_H1 and ln.kind <= PK_H3 and y + 28 < bottom:
+            val on = ln.para == cur
+            if on:
+                ui.round(8, y, SIDE_W - 16, 26, 6, ui.pal.soft)
+            elif ui.over(8, y, SIDE_W - 16, 26):
+                ui.round(8, y, SIDE_W - 16, 26, 6, ui.pal.hover)
+            val pad = (ln.kind - 1) * 12
+            val name = stb.line_text(ln.para)
+            ui.label(18 + pad, y, 26, ui.fit(if name == "": "(empty heading)" else: name, SIDE_W - 40 - pad, 13), if on: ui.pal.accent_ink else: ui.pal.ink, 13)
+            ui.hit("outline:" + ln.s.to_text(), 8, y, SIDE_W - 16, 26)
+            y = y + 28
+    if y == BODY_Y + 42:
+        ui.label(18, y, 20, "Headings appear here.", ui.pal.dim, 12)
+
+# ---------------------------------------------------------------- Sheets
+
+pub fn draw_sheets(ui: Ui, s: OfficeNativeState):
+    val pal = ui.pal
+    val bottom = grid_bottom(s)
+    val sess = s.sheet_session
+    val sheet = sess.sheet
+    val fmt = s.formats[s.sheet_idx]
+    val sel = selected_area(s)
+    val cc = ref_col(sess.selected_ref)
+    val cr = ref_row(sess.selected_ref)
+    # Formula bar: name box, then the cell's content.
+    ui.rect(0, BODY_Y, s.win_w, FBAR_H, pal.bar)
+    if s.focus == "goto":
+        draw_field(ui, s, "goto", 8, BODY_Y + 4, 84, 26, "")
+    else:
+        ui.round(8, BODY_Y + 4, 84, 26, 5, pal.well)
+        ui.frame(8, BODY_Y + 4, 84, 26, 5, pal.line)
+        ui.centered(8, BODY_Y + 4, 84, 26, sess.selected_ref, pal.ink, 13)
+        ui.hit("field:goto", 8, BODY_Y + 4, 84, 26)
+    ui.slanted(104, BODY_Y + 4, 26, "fx", pal.dim, 14)
+    ui.round(130, BODY_Y + 4, s.win_w - 138, 26, 5, pal.well)
+    ui.frame(130, BODY_Y + 4, s.win_w - 138, 26, 5, if sess.pending_input != "" or s.ime_preedit != "": pal.accent else: pal.line)
+    val editing = sess.pending_input != "" or (s.ime_preedit != "" and s.focus == "")
+    val sh = if s.focus == "": shown_active(s) else: Shown(content: sess.pending_input, caret: -1, a: 0, b: 0, u0: 0, u1: 0)
+    val bar_text = if editing: sh.content else: sheet_raw(sheet, sess.selected_ref)
+    ui.clip(134, BODY_Y + 4, s.win_w - 146, 26)
+    val fl = flow(bar_text, [], 100000, 13, s.scale, 0, 0)
+    if editing:
+        flow_selection(ui, fl, 140, BODY_Y + 8, sh.a, sh.b, pal.soft)
+    ui.label(140, BODY_Y + 8, 19, bar_text, pal.ink, 13)
+    if editing and sh.caret >= 0:
+        flow_underline(ui, fl, 140, BODY_Y + 8, sh.u0, sh.u1, pal.accent)
+        flow_caret(ui, fl, 140, BODY_Y + 8, sh.caret, pal.ink)
+    ui.unclip()
+    ui.hit("sheet:bar", 130, BODY_Y + 4, s.win_w - 138, 26)
+
+    # Column headers.
+    val hy = BODY_Y + FBAR_H
+    ui.rect(0, hy, s.win_w, COLH_H, pal.chrome)
+    var c = sheet_left(s)
+    var x = ROWH_W
+    while x < s.win_w and c <= MAX_COL:
+        val w = col_width(s, c)
+        val on = c >= sel.c0 and c <= sel.c1
+        if on:
+            ui.rect(x, hy, w, COLH_H, pal.soft)
+        ui.centered(x, hy, w, COLH_H, col_to_letter(c.to_i32()), if on: pal.accent_ink else: pal.dim, 12)
+        ui.rect(x + w - 1, hy, 1, COLH_H, pal.line)
+        ui.hit("colhead:" + c.to_text(), x, hy, w - 4, COLH_H)
+        ui.hit("coledge:" + c.to_text(), x + w - 4, hy, 8, COLH_H)
+        x = x + w
+        c = c + 1
+    ui.rect(0, hy + COLH_H - 1, s.win_w, 1, pal.line)
+    ui.hit("cmd:select-all", 0, hy, ROWH_W, COLH_H)
+
+    # Cells.
+    ui.rect(ROWH_W, GRID_Y, s.win_w - ROWH_W, bottom - GRID_Y, pal.well)
+    ui.hit("grid", ROWH_W, GRID_Y, s.win_w - ROWH_W, bottom - GRID_Y)
+    ui.clip(0, GRID_Y, s.win_w, bottom - GRID_Y)
+    val grid = if pal.light: argb(228, 231, 236, 255) else: argb(54, 57, 64, 255)
+    var r = sheet_top(s)
+    var y = GRID_Y
+    while y < bottom and r <= MAX_ROW:
+        if row_is_hidden(sheet.hidden_rows, r):
+            r = r + 1
+            continue
+        val on = r >= sel.r0 and r <= sel.r1
+        ui.rect(0, y, ROWH_W, ROW_H, if on: pal.bar else: pal.chrome)
+        if on:
+            ui.rect(0, y, ROWH_W, ROW_H, pal.soft)
+        ui.centered(0, y, ROWH_W, ROW_H, (r + 1).to_text(), if on: pal.accent_ink else: pal.dim, 12)
+        ui.rect(0, y + ROW_H - 1, s.win_w, 1, grid)
+        ui.hit("rowhead:" + r.to_text(), 0, y, ROWH_W, ROW_H)
+        c = sheet_left(s)
+        x = ROWH_W
+        while x < s.win_w and c <= MAX_COL:
+            val w = col_width(s, c)
+            val ref_str = a1(c, r)
+            val cell = sheet.get_cell(ref_str)
+            val spec = formats_get(fmt, ref_str)
+            if spec.bg != "":
+                ui.rect(x, y, w - 1, ROW_H - 1, hex_color(spec.bg, pal.well))
+            val shown = if is_blank_result(cell): "" else: short_number(format_cell_display(sheet, fmt, ref_str))
+            if shown != "":
+                draw_cell_text(ui, cell, spec, shown, x, y, w, sheet.get_cell(a1(c + 1, r)))
+            if s.dlg == "find" and s.focus != "" and shown != "" and ref_str == sess.selected_ref:
+                ui.rect(x, y, w, ROW_H, argb(255, 196, 0, 90))
+            x = x + w
+            ui.rect(x - 1, y, 1, ROW_H, grid)
+            c = c + 1
+        y = y + ROW_H
+        r = r + 1
+    ui.rect(ROWH_W - 1, GRID_Y, 1, bottom - GRID_Y, pal.line)
+    draw_grid_selection(ui, s, sel, cc, cr, bottom)
+    if editing and cc >= sheet_left(s) and cr >= sheet_top(s):
+        # In-cell editor grows with its text.
+        val ex = col_x(s, cc)
+        val ey = row_y(s, cr)
+        val need = ui.text_w(sh.content, 13) + 16
+        val ew = if need > col_width(s, cc): need else: col_width(s, cc)
+        ui.rect(ex, ey, ew, ROW_H, pal.card)
+        ui.frame(ex - 1, ey - 1, ew + 1, ROW_H + 1, 0, pal.accent)
+        ui.label(ex + 6, ey, ROW_H, sh.content, pal.ink, 13)
+        val el = flow(sh.content, [], 100000, 13, s.scale, 0, 0)
+        flow_caret(ui, el, ex + 6, ey + 2, sh.caret, pal.ink)
+    ui.unclip()
+    ui.clip(ROWH_W, GRID_Y, s.win_w - ROWH_W, bottom - GRID_Y)
+    var i: i64 = 0
+    while i < s.charts.len():
+        if s.charts[i].sheet_idx == s.sheet_idx:
+            draw_chart(ui, s, s.charts[i], i)
+        i = i + 1
+    ui.unclip()
+    draw_sheet_tabs(ui, s, bottom)
+
+# A long binary fraction, 0.30000000000000004, shown as people expect: 0.3.
+pub fn short_number(shown: text) -> text:
+    val dot = shown.index_of(".")
+    if dot < 0 or shown.byte_len() - dot < 12:
+        return shown
+    for ch in shown:
+        if not "-.0123456789".contains(ch):
+            return shown
+    var out = format_fixed(shown.to_f64(), 10)
+    while out.ends_with("0"):
+        out = out.slice(0, out.byte_len() - 1)
+    if out.ends_with("."): out.slice(0, out.byte_len() - 1) else: out
+
+# A formula such as =IF(A1="","",A1) that came out as empty text.
+fn is_blank_result(cell: Cell) -> bool:
+    match cell.value:
+        CellValue.FormulaVal(_, cached): cached == ""
+        _: false
+
+fn draw_cell_text(ui: Ui, cell: Cell, spec: FormatSpec, shown: text, x: i64, y: i64, w: i64, right_cell: Cell):
+    val numeric = match cell.value:
+        CellValue.NumberVal(_): true
+        CellValue.FormulaVal(_, _): not shown.starts_with("#") and shown.len() > 0 and "0123456789-$.(+".contains(shown.slice(0, 1))
+        _: false
+    val al = cell.style.align
+    val fill = hex_color(spec.bg, ui.pal.well)
+    val auto = if color_is_dark(fill): argb(240, 242, 246, 255) else: argb(28, 32, 38, 255)
+    val ink = hex_color(spec.fg, if spec.bg == "": ui.pal.ink else: auto)
+    val c = if shown.starts_with("#") and not shown.contains(" ") and spec.fg == "": argb(200, 44, 36, 255) else: ink
+    val tw = ui.text_w(shown, 13)
+    val spill = cell_display_text(right_cell) == "" and not numeric and al != "right" and al != "center"
+    # A number that does not fit shows hashes: a cut number would mislead.
+    val body = if tw <= w - 12 or spill: shown elif numeric: hashes(w) else: ui.fit(shown, w - 12, 13)
+    val bw = if tw <= w - 12 or spill: tw else: ui.text_w(body, 13)
+    val tx = if al == "center": x + (w - bw) / 2 elif al == "right" or (numeric and al != "start"): x + w - 7 - bw else: x + 6
+    if spec.bold:
+        ui.strong(tx, y, ROW_H, body, c, 13)
+    else:
+        ui.label(tx, y, ROW_H, body, c, 13)
+
+fn hashes(w: i64) -> text:
+    var out = ""
+    var n = (w - 12) / 9
+    while n > 0:
+        out = out + "#"
+        n = n - 1
+    out
+
+fn draw_grid_selection(ui: Ui, s: OfficeNativeState, a: Area, cc: i64, cr: i64, bottom: i64):
+    val left = sheet_left(s)
+    val top = sheet_top(s)
+    if a.c1 < left or a.r1 < top:
+        return
+    val x0 = if a.c0 < left: ROWH_W - 4 else: col_x(s, a.c0)
+    val y0 = if a.r0 < top: GRID_Y - 4 else: row_y(s, a.r0)
+    var x1 = col_x(s, a.c1) + col_width(s, a.c1)
+    var y1 = row_y(s, a.r1) + ROW_H
+    x1 = if x1 > s.win_w + 8: s.win_w + 8 else: x1
+    y1 = if y1 > bottom + 8: bottom + 8 else: y1
+    if a.c0 != a.c1 or a.r0 != a.r1:
+        ui.rect(x0, y0, x1 - x0, y1 - y0, with_alpha(ui.pal.accent, 34))
+    ui.rect(x0 - 1, y0 - 1, x1 - x0 + 1, 2, ui.pal.accent)
+    ui.rect(x0 - 1, y1 - 2, x1 - x0 + 1, 2, ui.pal.accent)
+    ui.rect(x0 - 1, y0 - 1, 2, y1 - y0 + 1, ui.pal.accent)
+    ui.rect(x1 - 2, y0 - 1, 2, y1 - y0 + 1, ui.pal.accent)
+    ui.rect(x1 - 5, y1 - 5, 7, 7, ui.pal.well)
+    ui.rect(x1 - 4, y1 - 4, 6, 6, ui.pal.accent)
+
+fn draw_sheet_tabs(ui: Ui, s: OfficeNativeState, y: i64):
+    ui.rect(0, y, s.win_w, TABS_H, ui.pal.bar)
+    ui.rect(0, y, s.win_w, 1, ui.pal.line)
+    ui.tool("sheet-new", "plus", 8, y + 2, false, true)
+    var x: i64 = 46
+    var i: i64 = 0
+    while i < s.sheets.len() and x < s.win_w - 100:
+        val name = if i == s.sheet_idx: s.sheet_session.sheet.name else: s.sheets[i].name
+        val w = ui.text_w(name, 13) + 28
+        if i == s.sheet_idx:
+            ui.rect(x, y, w, TABS_H - 4, ui.pal.well)
+            ui.rect(x, y + TABS_H - 6, w, 3, ui.pal.accent)
+            ui.centered(x, y, w, TABS_H - 4, name, ui.pal.accent_ink, 13)
+        else:
+            if ui.over(x, y, w, TABS_H):
+                ui.rect(x, y + 1, w, TABS_H - 5, ui.pal.hover)
+            ui.centered(x, y, w, TABS_H - 4, name, ui.pal.dim, 13)
+        ui.hit("cmd:tab:" + i.to_text(), x, y, w, TABS_H)
+        x = x + w + 2
+        i = i + 1
+
+fn chart_color(i: i64, light: bool) -> u32:
+    # Hue order fixed; steps differ per mode so both stay legible.
+    val l: [u32] = [argb(42, 120, 214, 255), argb(0, 131, 0, 255), argb(210, 74, 130, 255), argb(176, 116, 0, 255), argb(20, 140, 110, 255), argb(204, 84, 36, 255)]
+    val d: [u32] = [argb(74, 144, 232, 255), argb(48, 160, 72, 255), argb(224, 100, 150, 255), argb(204, 146, 20, 255), argb(40, 168, 136, 255), argb(226, 108, 62, 255)]
+    if light: l[i % 6] else: d[i % 6]
+
+pub fn short_num(v: f64) -> text:
+    val a = if v < 0.0: -v else: v
+    if a >= 1000000.0:
+        return one_decimal(v / 1000000.0) + "M"
+    if a >= 10000.0:
+        return one_decimal(v / 1000.0) + "K"
+    one_decimal(v)
+
+pub fn one_decimal(v: f64) -> text:
+    val t = (v * 10.0 + (if v < 0.0: -0.5 else: 0.5)).to_i64()
+    val a = if t < 0: -t else: t
+    (if t < 0: "-" else: "") + (a / 10).to_text() + (if a % 10 == 0: "" else: "." + (a % 10).to_text())
+
+fn draw_chart(ui: Ui, s: OfficeNativeState, ch: ChartView, idx: i64):
+    val pal = ui.pal
+    val w: i64 = 440
+    val h: i64 = 280
+    val x = ch.x
+    val y = ch.y
+    ui.card(x, y, w, h, 8, pal.card)
+    ui.hit("chart:" + idx.to_text(), x, y, w, h)
+    ui.strong(x + 16, y + 10, 24, ui.fit(ch.title, w - 80, 14), pal.ink, 14)
+    ui.tool("chart-del:" + idx.to_text(), "close", x + w - 38, y + 8, false, true)
+    val ser = chart_series_from_ranges(s.sheet_session.sheet, ch.labels, ch.values)
+    val n = ser.values.len()
+    var top: f64 = 0.0
+    var low: f64 = 0.0
+    var total: f64 = 0.0
+    for v in ser.values:
+        top = if v > top: v else: top
+        low = if v < low: v else: low
+        total = total + (if v > 0.0: v else: 0.0)
+    if n == 0 or (top == 0.0 and low == 0.0):
+        ui.centered(x, y + 100, w, 24, "No numbers in this range", pal.dim, 13)
+        return
+    if ch.kind == "pie":
+        draw_pie(ui, ser.labels, ser.values, total, x, y, w, h)
+        return
+    # Plot area with four gridlines from low to top.
+    val step = nice_step(top - low)
+    top = ceil_to(top, step)
+    low = -ceil_to(-low, step)
+    val px = x + 58
+    val py = y + 44
+    val pw = w - 78
+    val ph = h - 80
+    var g = low
+    while g <= top + step / 2.0:
+        val gy = py + ph - ((g - low) * ph.to_f64() / (top - low)).to_i64()
+        ui.rect(px, gy, pw, 1, if g == 0.0: pal.dim else: pal.line)
+        ui.right(x + 4, gy - 8, 48, 16, short_num(g), pal.dim, 11)
+        g = g + step
+    val slot = pw / n
+    val zero = py + ph - ((0.0 - low) * ph.to_f64() / (top - low)).to_i64()
+    val col = chart_color(0, pal.light)
+    var i: i64 = 0
+    var last_x: i64 = 0
+    var last_y: i64 = 0
+    while i < n:
+        val cx = px + i * pw / n + slot / 2
+        val vy = py + ph - ((ser.values[i] - low) * ph.to_f64() / (top - low)).to_i64()
+        if ch.kind == "line":
+            if i > 0:
+                ui.line(last_x, last_y, cx, vy, col, 2)
+            ui.disc(cx, vy, 4, col)
+        else:
+            val bw = if slot * 2 / 3 > 56: 56 else: slot * 2 / 3
+            val by = if vy < zero: vy else: zero
+            val bh = if vy < zero: zero - vy else: vy - zero
+            ui.rect(cx - bw / 2, by, bw, bh, col)
+        if i < ser.labels.len() and slot > 20:
+            ui.centered(cx - slot / 2, py + ph + 6, slot, 18, ui.fit(ser.labels[i], slot - 4, 11), pal.dim, 11)
+        last_x = cx
+        last_y = vy
+        i = i + 1
+
+fn nice_step(span: f64) -> f64:
+    var unit: f64 = 1.0
+    while unit * 10.0 <= span / 4.0:
+        unit = unit * 10.0
+    while unit > span / 4.0:
+        unit = unit / 10.0
+    if unit * 5.0 <= span / 4.0: unit * 5.0 elif unit * 2.0 <= span / 4.0: unit * 2.0 else: unit
+
+fn ceil_to(v: f64, step: f64) -> f64:
+    if v <= 0.0:
+        return 0.0
+    var k = (v / step).to_i64()
+    if k.to_f64() * step < v - step / 1000.0:
+        k = k + 1
+    k.to_f64() * step
+
+fn draw_pie(ui: Ui, labels: [text], values: [f64], total: f64, x: i64, y: i64, w: i64, h: i64):
+    val cx = x + 140
+    val cy = y + h / 2 + 14
+    val r: i64 = 98
+    var turn: f64 = -0.25
+    var i: i64 = 0
+    var ly = y + 60
+    while i < values.len():
+        val part = if values[i] > 0.0: values[i] / total else: 0.0
+        val c = chart_color(i, ui.pal.light)
+        # Fan of thin triangles, 2 degrees each.
+        val parts = (part * 180.0).to_i64() + 1
+        var j: i64 = 0
+        while j < parts:
+            val a0 = (turn + part * j.to_f64() / parts.to_f64()) * 6.283185307
+            val a1r = (turn + part * (j + 1).to_f64() / parts.to_f64()) * 6.283185307
+            val rf = r.to_f64()
+            ui.eng.draw_triangle_filled(
+                ui.i(cx), ui.i(cy),
+                ui.i(cx) + (math_cos(a0) * rf * ui.k.to_f64() / 1000.0).to_i32(), ui.i(cy) + (math_sin(a0) * rf * ui.k.to_f64() / 1000.0).to_i32(),
+                ui.i(cx) + (math_cos(a1r) * rf * ui.k.to_f64() / 1000.0).to_i32(), ui.i(cy) + (math_sin(a1r) * rf * ui.k.to_f64() / 1000.0).to_i32(), c
+            )
+            j = j + 1
+        val edge = turn * 6.283185307
+        ui.line(cx, cy, cx + (math_cos(edge) * r.to_f64()).to_i64(), cy + (math_sin(edge) * r.to_f64()).to_i64(), ui.pal.card, 2)
+        turn = turn + part
+        if ly < y + h - 20:
+            ui.rect(x + 266, ly + 4, 10, 10, c)
+            val name = if i < labels.len(): labels[i] else: "Item " + (i + 1).to_text()
+            ui.label(x + 284, ly, 18, ui.fit(name, 84, 12), ui.pal.ink, 12)
+            ui.right(x + w - 66, ly, 50, 18, one_decimal(part * 100.0) + "%", ui.pal.dim, 12)
+            ly = ly + 22
+        i = i + 1
+
+# ---------------------------------------------------------------- Slides
+
+pub fn draw_slides(ui: Ui, s: OfficeNativeState):
+    val pal = ui.pal
+    val bottom = body_bottom(s)
+    if s.presenting:
+        ui.rect(0, 0, s.win_w, s.win_h, argb(0, 0, 0, 255))
+        ui.hit("present:next", 0, 0, s.win_w, s.win_h)
+        val c = slide_canvas(s)
+        draw_slide(ui, s, s.deck[s.slide_index], c.0, c.1, c.2, false)
+        return
+    ui.rect(0, BODY_Y, s.win_w, bottom - BODY_Y, pal.desk)
+    ui.rect(0, BODY_Y, RAIL_W, bottom - BODY_Y, pal.bar)
+    ui.rect(RAIL_W - 1, BODY_Y, 1, bottom - BODY_Y, pal.line)
+    ui.clip(0, BODY_Y, RAIL_W - 1, bottom - BODY_Y)
+    var i: i64 = 0
+    while i < s.deck.len():
+        val ty = BODY_Y + 14 + i * 108 - s.slide_scroll
+        if ty > BODY_Y - 108 and ty < bottom:
+            val on = i == s.slide_index
+            ui.right(4, ty, 22, 20, (i + 1).to_text(), if on: pal.accent_ink else: pal.dim, 12)
+            if on:
+                ui.round(31, ty - 3, 166, 96, 5, pal.accent)
+            elif ui.over(34, ty, 160, 90):
+                ui.round(32, ty - 2, 164, 94, 4, pal.line)
+            draw_slide(ui, s, s.deck[i], 34, ty, 160, false)
+            ui.hit("thumb:" + i.to_text(), 30, ty - 4, 170, 100)
+        i = i + 1
+    ui.unclip()
+    val c = slide_canvas(s)
+    ui.hit("slide:canvas", RAIL_W, BODY_Y, s.win_w - RAIL_W, bottom - NOTES_H - BODY_Y)
+    ui.card(c.0, c.1, c.2, c.2 * 9 / 16, 2, argb(255, 255, 255, 255))
+    draw_slide(ui, s, s.deck[s.slide_index], c.0, c.1, c.2, true)
+    val ny = bottom - NOTES_H
+    ui.rect(RAIL_W, ny, s.win_w - RAIL_W, NOTES_H, pal.bar)
+    ui.rect(RAIL_W, ny, s.win_w - RAIL_W, 1, pal.line)
+    ui.label(RAIL_W + 16, ny + 6, 18, "Speaker notes", pal.dim, 12)
+    draw_field(ui, s, "notes", RAIL_W + 14, ny + 26, s.win_w - RAIL_W - 28, NOTES_H - 34, "Add notes for this slide")
+
+pub fn draw_slide(ui: Ui, s: OfficeNativeState, slide: Slide, x: i64, y: i64, w: i64, live: bool):
+    """Draw a slide at any size. `live` adds selection, caret and handles."""
+    val k = slide_scale(s, w)
+    draw_slide_fill(ui, slide, x, y, w)
+    val look = slide_look(slide)
+    val dark = look.dark
+    val ink = hex_color(look.ink, argb(24, 28, 36, 255))
+    val dim = hex_color(look.dim, ink)
+    val accent = hex_color(look.accent, ink)
+    # Slide space is 960 x 540; the inner surface scales everything at once.
+    var sl = ui_create(ui.eng, k, 960, 540, ui.pal, -1, -1)
+    val ox = x * 960 / w
+    val oy = y * 960 / w
+    var i: i64 = 0
+    while i < slide.elements.len():
+        val e = slide.elements[i]
+        val ex = ox + e.x.to_i64()
+        val ey = oy + e.y.to_i64()
+        val ew = e.width.to_i64()
+        val eh = e.height.to_i64()
+        val on = live and i == s.slide_el
+        match e.kind:
+            SlideElementKind.TextBox(content):
+                val sh = if on and s.focus == "": shown_active(s) else: Shown(content: content, caret: -1, a: 0, b: 0, u0: 0, u1: 0)
+                val lines = el_flow(slide, i, sh.content, k)
+                val stb = StudioTextBuffer.create(sh.content)
+                val title = el_is_title(slide, i)
+                val bullets = el_has_bullets(slide, i)
+                val c = if title: ink else: dim
+                for ln in lines:
+                    val lx = ox + el_line_x(slide, i, ln)
+                    val ly = ey + 6 + ln.y
+                    if on and sh.b > sh.a:
+                        var one: [FlowLine] = [ln]
+                        flow_selection(sl, one, lx - ln.x, ey + 6, sh.a, sh.b, argb(46, 108, 230, 80))
+                    val run = stb.slice_cp(ln.s, ln.e)
+                    if bullets and ln.first and run.trim() != "":
+                        sl.disc(ox + e.x.to_i64() + 20, ly + ln.h / 2, 3, accent)
+                    if title:
+                        sl.strong(lx, ly, ln.h, run, c, ln.size)
+                    else:
+                        sl.label(lx, ly, ln.h, run, c, ln.size)
+                if on and s.focus == "" and s.dlg == "":
+                    val at = lines[flow_line_of(lines, sh.caret)]
+                    val base = ox + el_line_x(slide, i, at) - at.x
+                    var one: [FlowLine] = [at]
+                    flow_underline(sl, one, base, ey + 6, sh.u0, sh.u1, argb(46, 108, 230, 255))
+                    flow_caret(sl, one, base, ey + 6, sh.caret, ink)
+            SlideElementKind.TableEl(rows): draw_slide_table(sl, rows, ex, ey, ew, ink, accent, dark)
+            SlideElementKind.ImageEl(src, alt):
+                if not draw_picture(sl, src, ex, ey, ew, eh):
+                    sl.rect(ex, ey, ew, eh, if dark: argb(255, 255, 255, 26) else: argb(236, 239, 243, 255))
+                    sl.frame(ex, ey, ew, eh, 4, dim)
+                    sl.centered(ex, ey, ew, eh, "Image: " + (if alt != "": alt else: src), dim, 18)
+            SlideElementKind.ShapeEl(shape, fill):
+                val fc = hex_color(fill, argb(66, 122, 232, 255))
+                if shape == "circle" or shape == "ellipse":
+                    sl.eng.draw_ellipse_filled(sl.i(ex + ew / 2), sl.i(ey + eh / 2), sl.i(ew / 2), sl.i(eh / 2), fc)
+                else:
+                    sl.round(ex, ey, ew, eh, if shape.contains("round"): 12 else: 0, fc)
+        if on:
+            val hx = x + e.x.to_i64() * w / 960
+            val hy = y + e.y.to_i64() * w / 960
+            val hw = ew * w / 960
+            val hh = eh * w / 960
+            ui.frame(hx, hy, hw, hh, 0, ui.pal.accent)
+            ui.rect(hx + hw - 5, hy + hh - 5, 10, 10, argb(255, 255, 255, 255))
+            ui.frame(hx + hw - 5, hy + hh - 5, 10, 10, 0, ui.pal.accent)
+            ui.hit("handle", hx + hw - 8, hy + hh - 8, 16, 16)
+        i = i + 1
+
+fn draw_slide_table(sl: Ui, rows: text, x: i64, y: i64, w: i64, ink: u32, accent: u32, dark: bool):
+    var ry = y
+    var first = true
+    for line in rows.split("\n"):
+        if line.trim() != "" and not is_table_separator_line(line):
+            val cells = table_row_cells(line)
+            val cw = w / (if cells.len() > 0: cells.len() else: 1)
+            if first:
+                sl.rect(x, ry, w, 44, with_alpha(accent, if dark: 70 else: 34))
+            var i: i64 = 0
+            while i < cells.len():
+                if first:
+                    sl.strong(x + i * cw + 14, ry, 44, sl.fit(cells[i], cw - 24, 20), ink, 20)
+                else:
+                    sl.label(x + i * cw + 14, ry, 44, sl.fit(cells[i], cw - 24, 20), ink, 20)
+                i = i + 1
+            ry = ry + 44
+            sl.rect(x, ry - 1, w, 1, if dark: argb(255, 255, 255, 90) else: argb(196, 202, 210, 255))
+            first = false

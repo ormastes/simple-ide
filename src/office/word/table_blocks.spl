@@ -1,0 +1,80 @@
+# Tables in a rich document.
+#
+# A table is a run of paragraphs whose text is `| a | b |`; the `| --- |` line
+# after the first row marks it as the header. File writers turn the run into a
+# real table and readers turn tables back into rows, so cell styles survive.
+#![allow(primitive_api)]
+# reason: block positions in a document's block list
+
+use common.rich_text.attributed_text.{DocBlock, BlockKind, TextSpan, InlineStyle, spans_to_plain_text}
+
+fn plain_span(s: text) -> TextSpan:
+    TextSpan(text: s, style: InlineStyle.Normal, link_url: "", footnote_id: "", comment_id: "", revision_id: "")
+
+fn with_text(sp: TextSpan, s: text) -> TextSpan:
+    TextSpan(text: s, style: sp.style, link_url: sp.link_url, footnote_id: sp.footnote_id, comment_id: sp.comment_id, revision_id: sp.revision_id, also: sp.also)
+
+pub fn is_row(block: DocBlock) -> bool:
+    val s = spans_to_plain_text(block.spans).trim()
+    block.kind == BlockKind.Paragraph and s.byte_len() > 1 and s.starts_with("|") and s.ends_with("|")
+
+pub fn is_rule(block: DocBlock) -> bool:
+    val s = spans_to_plain_text(block.spans)
+    is_row(block) and s.contains("---") and s.replace("|", "").replace("-", "").replace(":", "").trim() == ""
+
+# One past the last row of the table that starts at `at`; `at` when none does.
+pub fn table_end(blocks: [DocBlock], at: i64) -> i64:
+    var i = at
+    while i < blocks.len() and is_row(blocks[i]):
+        i = i + 1
+    i
+
+pub fn row_cells(block: DocBlock) -> [[TextSpan]]:
+    """Spans of each cell, trimmed at the cell's edges."""
+    var cells: [[TextSpan]] = []
+    var cur: [TextSpan] = []
+    for sp in block.spans:
+        val parts = sp.text.split("|")
+        var i: i64 = 0
+        while i < parts.len():
+            if i > 0:
+                cells.push(trim_cell(cur))
+                cur = []
+            if parts[i] != "" or sp.footnote_id != "":
+                cur.push(with_text(sp, parts[i]))
+            i = i + 1
+    # What precedes the first pipe and follows the last one is not a cell.
+    if cells.len() > 0: cells[1:cells.len()] else: cells
+
+fn trim_cell(spans: [TextSpan]) -> [TextSpan]:
+    var out: [TextSpan] = []
+    var i: i64 = 0
+    while i < spans.len():
+        var s = spans[i].text
+        if i == 0:
+            while s.starts_with(" "):
+                s = s.slice(1, s.byte_len())
+        if i == spans.len() - 1:
+            while s.ends_with(" "):
+                s = s.slice(0, s.byte_len() - 1)
+        if s != "" or spans[i].footnote_id != "":
+            out.push(with_text(spans[i], s))
+        i = i + 1
+    out
+
+pub fn row_block(cells: [[TextSpan]]) -> DocBlock:
+    var spans: [TextSpan] = [plain_span("| ")]
+    var i: i64 = 0
+    while i < cells.len():
+        for sp in cells[i]:
+            # A pipe inside a cell would split it.
+            spans.push(with_text(sp, sp.text.replace("|", "¦").replace("\n", " ")))
+        spans.push(plain_span(if i + 1 < cells.len(): " | " else: " |"))
+        i = i + 1
+    DocBlock(kind: BlockKind.Paragraph, spans: spans)
+
+pub fn rule_block(columns: i64) -> DocBlock:
+    var marks: [text] = []
+    while marks.len() < columns:
+        marks.push("---")
+    DocBlock(kind: BlockKind.Paragraph, spans: [plain_span("| " + marks.join(" | ") + " |")])

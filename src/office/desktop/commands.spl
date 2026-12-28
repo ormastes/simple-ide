@@ -1,0 +1,1308 @@
+#![allow(primitive_api)]
+# reason: these modules pass pixels, colours, text offsets and command ids to each other.
+# Commands of the Office desktop. Menus, toolbar buttons, shortcuts, dialogs
+# and the UI access port all end up in `run_command`.
+
+use app.office.sheets.sheet_links.{rename_links}
+use app.office.sheets.chart.{ChartView}
+use app.office.desktop.state.{OfficeNativeState, active_text, app_slot, caret_to, caret_to_end, commit_cell, doc_dirty, doc_name, doc_path, field_get, field_set, insert_text, office_native_selected_text, office_canonical, push_undo, sel_range, set_dirty, sheet_raw, sheet_clone, slide_with, splice, sync_sheet, undo_step, with_pending, selected_task, break_typing, field_is_document, field_is_secret, typing_styles}
+use app.office.desktop.word_model.{toggled, word_set_style, word_set_link, word_set_kind, word_to_document}
+use app.office.desktop.sheet_ops.{sort_area, dedupe_area, is_total_row, Area, a1, ref_col, ref_row, area_of, area_text, used_area, shift_lines, clear_area, area_to_tsv, paste_tsv, copy_area, fill_area, format_area, align_area, cell_number}
+use app.office.desktop.files.{load_account, save_account, mail_account,
+    file_ext, save_type, base_name, parent_dir, app_formats, open_path, new_document, save_losses, save_path, save_settings, browse, parse_addrs, status_of, priority_of
+}
+use app.office.desktop.geometry.{sheet_reveal, scroll_sheet_to}
+use app.office.sheets.spreadsheet.{Sheet}
+use app.office.sheets.cell.{cell_display_text}
+use app.office.sheets.cell_format.{empty_sheet_formats, formats_get, SheetFormats}
+use app.office.sheets.data_ops.{sheet_autofilter, sheet_clear_filter, sheet_find, sheet_replace}
+use app.office.gui.{session_new}
+use app.office.slides.deck_templates.{deck_template, new_slide_look, picture_of, with_look}
+use app.office.desktop.slide_fill.{keep_picture, picture_size}
+use std.io_runtime.{file_exists, file_read_bytes}
+use app.office.slides.slide.{Slide, SlideElement, SlideElementKind, create_slide_from_layout_id, add_text_box, add_slide_element, set_slide_transition}
+use app.office.word.toc.{toc_entries}
+use app.office.mail.transport.{account_problem, fetch_mail, send_mail}
+use app.office.mail.message.{Email, EmailAddress}
+use app.office.mail.compose.{reply_draft, forward_draft}
+use app.office.planner.board.{Project, add_task_to_project, move_task}
+use app.office.planner.task.{Task, TaskPriority, new_task}
+use nogc_sync_mut.ui.studio_text_buffer.{StudioTextBuffer, stb_clamp, stb_cp_len}
+use std.io_runtime.{home, is_dir, file_exists, time_now_unix_micros}
+
+val NL: text = "\n"
+
+pub val PLAN_COLUMNS: [text] = ["Todo", "In Progress", "Done"]
+
+pub fn close_dialog(state: OfficeNativeState) -> OfficeNativeState:
+    var s = state
+    s.dlg = ""
+    s.dlg_cmd = ""
+    s.focus = ""
+    caret_to_end(s)
+
+pub fn focus_field(state: OfficeNativeState, name: text) -> OfficeNativeState:
+    var s = commit_cell(state)
+    s = break_typing(s)
+    s.focus = name
+    caret_to_end(s)
+
+pub fn select_all_of(state: OfficeNativeState) -> OfficeNativeState:
+    var s = state
+    s.text_sel_anchor_cp = 0
+    s.text_cursor_cp = stb_cp_len(active_text(s))
+    s
+
+fn info(state: OfficeNativeState, title: text, note: text) -> OfficeNativeState:
+    var s = state
+    s.dlg = "info"
+    s.dlg_title = title
+    s.dlg_note = note
+    s.dlg_cmd = ""
+    s.focus = ""
+    s
+
+# A one-field question; `cmd` runs with the answer appended after ":".
+fn ask(state: OfficeNativeState, title: text, note: text, initial: text, cmd: text) -> OfficeNativeState:
+    var s = state
+    s.dlg = "prompt"
+    s.dlg_title = title
+    s.dlg_note = note
+    s.dlg_cmd = cmd
+    s = field_set(s, "prompt", initial)
+    select_all_of(focus_field(s, "prompt"))
+
+# Continue with `cmd` only after unsaved work is saved or given up.
+fn guard_dirty(state: OfficeNativeState, cmd: text) -> (OfficeNativeState, bool):
+    var s = state
+    if not doc_dirty(s):
+        return (s, false)
+    s.dlg = "confirm"
+    s.dlg_title = "Save changes to " + doc_name(s) + "?"
+    s.dlg_note = "Your changes will be lost if you don't save them."
+    s.dlg_cmd = cmd
+    s.focus = ""
+    (s, true)
+
+fn start_dir(s: OfficeNativeState) -> text:
+    val p = doc_path(s)
+    if p != "":
+        return parent_dir(p)
+    if s.recent.len() > 0:
+        return parent_dir(s.recent[0])
+    val docs = home() + "/Documents"
+    if is_dir(docs): docs else: home()
+
+pub fn goto_dir(state: OfficeNativeState, dir: text) -> OfficeNativeState:
+    var s = state
+    s.dlg_dir = dir
+    s.dlg_items = browse(dir, s.active_app)
+    s.dlg_scroll = 0
+    s
+
+fn open_dialog(state: OfficeNativeState) -> OfficeNativeState:
+    var s = goto_dir(state, start_dir(state))
+    s.dlg = "open"
+    s.dlg_title = "Open"
+    s.dlg_note = ""
+    s = field_set(s, "path", "")
+    focus_field(s, "path")
+
+fn save_dialog(state: OfficeNativeState, then: text) -> OfficeNativeState:
+    var s = goto_dir(state, start_dir(state))
+    s.dlg = "save"
+    s.dlg_title = "Save as"
+    s.dlg_note = ""
+    s.dlg_cmd = then
+    val ext = app_formats(s.active_app)[0]
+    s = field_set(s, "path", if doc_path(s) != "": base_name(doc_path(s)) else: "Untitled." + ext)
+    s = focus_field(s, "path")
+    # Preselect the name without its type, ready to type over.
+    s.text_sel_anchor_cp = 0
+    val dot = stb_cp_len(field_get(s, "path")) - file_ext(field_get(s, "path")).len() - 1
+    s.text_cursor_cp = if dot > 0: dot else: 0
+    s
+
+fn full_path(s: OfficeNativeState, name: text) -> text:
+    if name.starts_with("/"): name
+    elif name.starts_with("~/"): home() + name.slice(1, name.byte_len())
+    else: (if s.dlg_dir == "/": "" else: s.dlg_dir) + "/" + name
+
+fn write_now(state: OfficeNativeState, path: text, then: text) -> OfficeNativeState:
+    val res = save_path(state, path)
+    if res.1 != "":
+        return info(res.0, "The file was not saved", res.1)
+    val s = close_dialog(res.0)
+    if then == "": s else: run_command(s, then).0
+
+# Save to `path`, asking first when the format would lose something.
+fn save_checked(state: OfficeNativeState, path: text, then: text) -> OfficeNativeState:
+    var s = commit_cell(state)
+    val losses = save_losses(s, save_type(path))
+    if losses.len() == 0:
+        return write_now(s, path, then)
+    s.dlg = "lossy"
+    s.dlg_title = "Save as ." + file_ext(path) + "?"
+    s.dlg_note = "This type of file cannot keep: " + losses.join(", ") + "."
+    s = field_set(s, "save_to", path)
+    s.dlg_cmd = then
+    s.focus = ""
+    s
+
+pub fn switch_app(state: OfficeNativeState, app: text) -> OfficeNativeState:
+    var s = commit_cell(break_typing(state))
+    s.active_app = office_canonical(app)
+    s.focus = ""
+    s.preview = false
+    s.presenting = false
+    s.menu_open = -1
+    s.status = ""
+    if s.active_app == "sheets":
+        return caret_to(s, 0, false)
+    if s.active_app == "word":
+        return caret_to(s, 0, false)
+    caret_to_end(s)
+
+# ---------------------------------------------------------------- dispatcher
+
+# reason: single command entry shared by menus, shortcuts and the access port
+@allow(primitive_api)
+pub fn run_command(state: OfficeNativeState, cmd: text) -> (OfficeNativeState, text):
+    """Run one command. Returns the new state and text for the clipboard."""
+    var s = state
+    s.menu_open = -1
+    val app = s.active_app
+    val at = cmd.split(":")
+    val head = at[0]
+    val arg = if at.len() > 1: cmd.slice(head.len() + 1, cmd.byte_len()) else: ""
+    match head:
+        "home": return (switch_app(s, "launcher"), "")
+        "app": return (switch_app(s, arg), "")
+        "new":
+            if arg != "" and arg != app:
+                s = switch_app(s, arg)
+            val g = guard_dirty(s, "new!")
+            if g.1:
+                return (g.0, "")
+            return (new_document(s, s.active_app), "")
+        "new!": return (new_document(s, app), "")
+        "open":
+            val g = guard_dirty(s, "open!")
+            if g.1:
+                return (g.0, "")
+            return (open_dialog(s), "")
+        "open!": return (open_dialog(s), "")
+        "openfile":
+            val res = open_path(close_dialog(s), arg)
+            if res.1 != "":
+                return (info(res.0, "The file was not opened", res.1), "")
+            return (res.0, "")
+        "save":
+            if app_slot(app) < 0:
+                return (s, "")
+            if doc_path(s) == "":
+                return (save_dialog(s, ""), "")
+            # An accepted loss is not asked about on every save.
+            return (if s.status.starts_with("Saved") or doc_dirty(s): save_checked(s, doc_path(s), "") else: write_now(s, doc_path(s), ""), "")
+        "saveas": return (if app_slot(app) < 0: s else: save_dialog(s, ""), "")
+        "savefile": return (save_checked(s, arg, ""), "")
+        "quit":
+            for name in ["word", "sheets", "slides", "mail", "planner"]:
+                if s.dirty[app_slot(name)]:
+                    if s.active_app != name:
+                        s = switch_app(s, name)
+                    return (guard_dirty(s, "quit").0, "")
+            s.running = false
+            return (s, "")
+        "undo", "redo":
+            if s.focus != "" and not field_is_document(s.focus):
+                return (s, "")
+            val res = undo_step(s, head == "redo")
+            s = res.0
+            s.status = if res.1: (if head == "undo": "Undone" else: "Redone") else: "Nothing to " + head
+            return (s, "")
+        "theme":
+            s.theme_id = arg
+            save_settings(s)
+            return (s, "")
+        "preview":
+            s = commit_cell(s)
+            s.preview = not s.preview
+            s.preview_scroll = 0
+            return (s, "")
+        "find":
+            s.dlg = "find"
+            s.dlg_title = "Find and replace"
+            s.dlg_note = ""
+            val picked = office_native_selected_text(s)
+            if picked != "" and not picked.contains(NL):
+                s = field_set(s, "find", picked)
+            return (select_all_of(focus_field(s, "find")), "")
+        "shortcuts", "about":
+            s.dlg = head
+            s.dlg_title = if head == "about": "Simple Office" else: "Keyboard shortcuts"
+            s.focus = ""
+            return (s, "")
+        "copy": return copy_cmd(s, false)
+        "cut": return copy_cmd(s, true)
+        "paste": return (paste_cmd(s, s.clipboard_cache), "")
+        "select-all": return (select_all_cmd(s), "")
+        "counter":
+            s.counter_value = if arg == "reset": 0 elif arg == "inc": s.counter_value + 1 else: s.counter_value - 1
+            return (s, "")
+        "dlg": return (dialog_cmd(s, arg), "")
+        _: pass_do_nothing
+    s = match app:
+        "word": word_cmd(s, head, arg)
+        "sheets": sheet_cmd(s, head, arg)
+        "slides": slide_cmd(s, head, arg)
+        "mail": mail_cmd(s, head, arg)
+        "planner": plan_cmd(s, head, arg)
+        _: s
+    (s, "")
+
+# ---------------------------------------------------------------- dialogs
+
+pub fn dialog_cmd(state: OfficeNativeState, arg: text) -> OfficeNativeState:
+    var s = state
+    val kind = s.dlg
+    val then = s.dlg_cmd
+    if arg == "cancel":
+        return close_dialog(s)
+    if arg == "up":
+        return goto_dir(s, parent_dir(s.dlg_dir))
+    if arg.starts_with("item="):
+        val i = arg.slice(5, arg.byte_len()).to_i64()
+        if i < 0 or i >= s.dlg_items.len():
+            return s
+        val name = s.dlg_items[i]
+        if name.ends_with("/"):
+            return goto_dir(s, (if s.dlg_dir == "/": "" else: s.dlg_dir) + "/" + name.slice(0, name.byte_len() - 1))
+        # A second click on the chosen file opens it.
+        if kind == "open" and field_get(s, "path") == name:
+            return dialog_cmd(s, "ok")
+        return caret_to_end(field_set(s, "path", name))
+    if arg.starts_with("type="):
+        val ext = arg.slice(5, arg.byte_len())
+        val name = field_get(s, "path")
+        val old = file_ext(name)
+        val stem = if old != "" and app_formats(s.active_app).contains(save_type(name)): name.slice(0, name.byte_len() - old.byte_len() - 1) else: name
+        return caret_to_end(field_set(s, "path", stem + "." + ext))
+    match kind:
+        "open":
+            val name = field_get(s, "path").trim()
+            if name == "":
+                s.dlg_note = "Choose a file, or type its name."
+                return s
+            val path = full_path(s, name)
+            if is_dir(path):
+                return field_set(goto_dir(s, path), "path", "")
+            if not file_exists(path):
+                s.dlg_note = "No file with that name in this folder."
+                return s
+            return run_command(s, "openfile:" + path).0
+        "save":
+            var name = field_get(s, "path").trim()
+            if name == "":
+                s.dlg_note = "Type a name for the file."
+                return s
+            if not app_formats(s.active_app).contains(save_type(name)):
+                name = name + "." + app_formats(s.active_app)[0]
+            val path = full_path(s, name)
+            if file_exists(path) and path != doc_path(s) and arg != "replace":
+                s.dlg = "replace"
+                s.dlg_title = "Replace " + base_name(path) + "?"
+                s.dlg_note = "A file with this name already exists in the folder."
+                s = field_set(s, "save_to", path)
+                s.focus = ""
+                return s
+            return save_checked(s, path, then)
+        "replace": return save_checked(s, field_get(s, "save_to"), then)
+        "lossy": return write_now(s, field_get(s, "save_to"), then)
+        "confirm":
+            s = close_dialog(s)
+            if arg == "discard":
+                s = set_dirty(s, false)
+                return run_command(s, then).0
+            if doc_path(s) == "":
+                return save_dialog(s, then)
+            return save_checked(s, doc_path(s), then)
+        "prompt":
+            val answer = field_get(s, "prompt")
+            return run_command(close_dialog(s), then + ":" + answer).0
+        "account":
+            val account = mail_account(s)
+            val problem = account_problem(account)
+            if problem != "":
+                s.dlg_note = problem
+                return s
+            if field_get(s, "acct_pass") == "":
+                s.dlg_note = "Type your password."
+                return focus_field(s, "acct_pass")
+            val saved = save_account(s)
+            s = ask_mail(close_dialog(s), then, "")
+            if not saved:
+                s.status = s.status + " (the settings could not be saved)"
+            return s
+        "find": return find_cmd(s, arg)
+        _: pass_do_nothing
+    close_dialog(s)
+
+fn find_cmd(state: OfficeNativeState, arg: text) -> OfficeNativeState:
+    var s = state
+    val needle = field_get(s, "find")
+    if needle == "":
+        s.dlg_note = "Type the text to find."
+        return s
+    val rep = field_get(s, "replace")
+    val nlen = stb_cp_len(needle)
+    if s.active_app == "sheets":
+        s = commit_cell(s)
+        val hits = sheet_find(s.sheet_session.sheet, needle, false)
+        if hits.len() == 0:
+            s.dlg_note = "No matches."
+            return s
+        if arg == "all":
+            s = sheet_edit(s, sheet_replace(sheet_clone(s.sheet_session.sheet), needle, rep, false), "replace")
+            s.dlg_note = "Replaced in " + hits.len().to_text() + (if hits.len() == 1: " cell." else: " cells.")
+            return s
+        var i: i64 = 0
+        while i < hits.len() and hits[i] != s.sheet_session.selected_ref:
+            i = i + 1
+        val to = if i >= hits.len() - 1: 0 else: i + 1
+        s = select_cell(s, hits[to], false)
+        s.dlg_note = "Match " + (to + 1).to_text() + " of " + hits.len().to_text()
+        return s
+    # Word: search from the caret, wrapping at the end.
+    val field = s.focus
+    s.focus = ""
+    val stb = StudioTextBuffer.create(s.word_text)
+    val low = needle.lower()
+    val total = stb.codepoint_len()
+    if arg == "all":
+        var n: i64 = 0
+        var cp: i64 = find_text_from(s.word_text, low, 0)
+        if cp >= 0:
+            s = push_undo(s, "replace all")
+        while cp >= 0:
+            s = splice(s, cp, cp + nlen, rep)
+            n = n + 1
+            cp = find_text_from(s.word_text, low, cp + stb_cp_len(rep))
+        s.focus = field
+        s = caret_to_end(s)
+        s.dlg_note = if n == 0: "No matches." else: "Replaced " + n.to_text() + (if n == 1: " match." else: " matches.")
+        return s
+    val r = word_find_range(s)
+    if arg == "one" and r.1 - r.0 == nlen and stb.slice_cp(r.0, r.1).lower() == low:
+        s = splice(push_undo(s, "replace"), r.0, r.1, rep)
+        s = field_set(s, "find_at", s.text_cursor_cp.to_text())
+    val from = word_find_range(s).1
+    var hit = find_text_from(s.word_text, low, from)
+    if hit < 0:
+        hit = find_text_from(s.word_text, low, 0)
+    if hit < 0:
+        s.dlg_note = "No matches."
+    else:
+        s = field_set(s, "find_at", hit.to_text() + "," + (hit + nlen).to_text())
+        s.dlg_note = ""
+    s.focus = field
+    caret_to_end(s)
+
+# The current match, kept apart from the caret of the dialog's own field.
+pub fn word_find_range(s: OfficeNativeState) -> (i64, i64):
+    val f = field_get(s, "find_at").split(",")
+    if f[0] == "":
+        return (0, 0)
+    val a = f[0].to_i64()
+    (a, if f.len() > 1: f[1].to_i64() else: a)
+
+fn find_text_from(content: text, low: text, from_cp: i64) -> i64:
+    val stb = StudioTextBuffer.create(content)
+    val total = stb.codepoint_len()
+    if from_cp >= total:
+        return -1
+    val rest = stb.slice_cp(from_cp, total).lower()
+    val i = rest.index_of(low)
+    if i < 0:
+        return -1
+    from_cp + stb_cp_len(rest.slice(0, i))
+
+# ---------------------------------------------------------------- clipboard
+
+pub fn grid_mode(s: OfficeNativeState) -> bool:
+    s.active_app == "sheets" and s.focus == "" and s.sheet_session.pending_input == ""
+
+pub fn selected_area(s: OfficeNativeState) -> Area:
+    area_of(s.sheet_anchor, s.sheet_session.selected_ref)
+
+fn copy_cmd(state: OfficeNativeState, cut: bool) -> (OfficeNativeState, text):
+    var s = state
+    if grid_mode(s):
+        val a = selected_area(s)
+        val out = if a.c0 == a.c1 and a.r0 == a.r1: sheet_raw(s.sheet_session.sheet, a1(a.c0, a.r0)) else: area_to_tsv(s.sheet_session.sheet, a)
+        s.clipboard_cache = out
+        s = field_set(s, "copied", s.sheet_idx.to_text() + "!" + area_text(a))
+        if cut:
+            # The cells move with the paste target's formulas already copied.
+            s = field_set(s, "copied", "")
+            s = sheet_edit(s, clear_area(sheet_clone(s.sheet_session.sheet), a), "cut")
+        s.status = if cut: "Cut " + area_text(a) else: "Copied " + area_text(a)
+        return (s, out)
+    val picked = if field_is_secret(s.focus): "" else: office_native_selected_text(s)
+    if picked == "":
+        return (s, "")
+    s.clipboard_cache = picked
+    if cut:
+        s = insert_text(s, "")
+    (s, picked)
+
+pub fn paste_cmd(state: OfficeNativeState, clip: text) -> OfficeNativeState:
+    var s = state
+    if clip == "":
+        return s
+    if not grid_mode(s):
+        s.clipboard_cache = clip
+        return insert_text(s, clip)
+    val a = selected_area(s)
+    val own = clip == s.clipboard_cache and field_get(s, "copied") != ""
+    s.clipboard_cache = clip
+    if own:
+        # Pasting our own copy keeps formulas and moves their references.
+        val from = field_get(s, "copied").split("!")
+        val ends = from[1].split(":")
+        val src = area_of(ends[0], ends[1])
+        val src_idx = from[0].to_i64()
+        if src_idx == s.sheet_idx:
+            s = sheet_edit(s, copy_area(sheet_clone(s.sheet_session.sheet), src, a.c0, a.r0), "paste")
+            s.sheet_anchor = a1(a.c0, a.r0)
+            s = select_cell(s, a1(a.c0 + src.c1 - src.c0, a.r0 + src.r1 - src.r0), true)
+            return s
+    val res = paste_tsv(sheet_clone(s.sheet_session.sheet), a.c0, a.r0, clip)
+    s = sheet_edit(s, res.0, "paste")
+    s.sheet_anchor = a1(a.c0, a.r0)
+    select_cell(s, a1(res.1.c1, res.1.r1), true)
+
+fn select_all_cmd(state: OfficeNativeState) -> OfficeNativeState:
+    var s = state
+    if grid_mode(s):
+        val u = used_area(s.sheet_session.sheet)
+        s.sheet_anchor = "A1"
+        var sess = s.sheet_session
+        sess.selected_ref = a1(u.c1, u.r1)
+        s.sheet_session = sess
+        return s
+    select_all_of(s)
+
+# ---------------------------------------------------------------- Word
+
+fn word_cmd(state: OfficeNativeState, head: text, arg: text) -> OfficeNativeState:
+    var s = state
+    s.focus = ""
+    val r = sel_range(s)
+    match head:
+        "bold": s = word_style(s, "b")
+        "italic": s = word_style(s, "i")
+        "underline": s = word_style(s, "u")
+        "code": s = word_style(s, "c")
+        "strike": s = word_style(s, "s")
+        "kind":
+            s = push_undo(s, "paragraph")
+            s.word = word_set_kind(s.word_text, s.word, r.0, r.1, arg.to_i64())
+            s = set_dirty(s, true)
+        "zoom-in": s.word_zoom = stb_clamp(s.word_zoom + 10, 50, 200)
+        "zoom-out": s.word_zoom = stb_clamp(s.word_zoom - 10, 50, 200)
+        "zoom-reset": s.word_zoom = 100
+        "link":
+            if r.1 <= r.0:
+                s.status = "Select the text to link first"
+            elif arg == "":
+                # An empty answer removes the link, so ask with the current one.
+                val url = s.word.styles[s.word.marks[r.0]].link_url
+                s = field_set(s, "link_sel", r.0.to_text() + "," + r.1.to_text())
+                s = ask(s, "Link", "Web address. Leave empty to remove the link.", url, "setlink")
+        "setlink":
+            val f = field_get(s, "link_sel").split(",")
+            s = push_undo(s, "link")
+            s.word = word_set_link(s.word, f[0].to_i64(), f[1].to_i64(), arg.trim())
+            s = set_dirty(s, true)
+        "table": s = insert_block(s, "| Column 1 | Column 2 | Column 3 |" + NL + "| --- | --- | --- |" + NL + "|  |  |  |" + NL + "|  |  |  |")
+        "table-row":
+            val stb = StudioTextBuffer.create(s.word_text)
+            val p = stb.line_col_for_cp(s.text_cursor_cp).0
+            val line = stb.line_text(p).trim()
+            if not line.starts_with("|"):
+                s.status = "Place the cursor in a table first"
+            else:
+                var cells = ""
+                var n = line.split("|").len() - 2
+                while n > 0:
+                    cells = cells + "  |"
+                    n = n - 1
+                # Below a header the rule line must stay second.
+                val below = p + 1 < stb.line_count() and stb.line_text(p + 1).contains("---")
+                val at = stb.line_end_cp(if below: p + 1 else: p)
+                s = splice(push_undo(s, "table row"), at, at, NL + "|" + cells)
+                s = caret_to(s, at + 3, false)
+        "toc":
+            val doc = word_to_document("", s.word_text, s.word)
+            val entries = toc_entries(doc, 3)
+            if entries.len() == 0:
+                s.status = "Add headings first"
+            else:
+                s = insert_block(s, entries.join(NL))
+        _: pass_do_nothing
+    s
+
+fn word_style(state: OfficeNativeState, letter: text) -> OfficeNativeState:
+    var s = state
+    var r = sel_range(s)
+    if r.1 <= r.0:
+        # No selection: format the word under the caret, as word processors do.
+        val stb = StudioTextBuffer.create(s.word_text)
+        var a = r.0
+        var b = r.0
+        while a > 0 and not is_gap(stb.codepoint_at(a - 1)):
+            a = a - 1
+        while b < stb.codepoint_len() and not is_gap(stb.codepoint_at(b)):
+            b = b + 1
+        # At the edge of a word the style is for what is typed next.
+        if a == r.0 or b == r.0:
+            val next = toggled(typing_styles(s), letter)
+            return field_set(s, "type_style", r.0.to_text() + ":" + next)
+        r = (a, b)
+    s = push_undo(s, "format")
+    s.word = word_set_style(s.word, r.0, r.1, letter)
+    set_dirty(s, true)
+
+fn is_gap(cp: i64) -> bool:
+    cp == 32 or cp == 10 or cp == 9 or cp == 44 or cp == 46 or cp == 59 or cp == 58 or cp == 33 or cp == 63 or cp == 40 or cp == 41
+
+# Insert whole paragraphs after the caret's paragraph, as body text.
+fn insert_block(state: OfficeNativeState, block: text) -> OfficeNativeState:
+    var s = push_undo(state, "insert")
+    val stb = StudioTextBuffer.create(s.word_text)
+    val p = stb.line_col_for_cp(s.text_cursor_cp).0
+    val at = stb.line_end_cp(p)
+    s = splice(s, at, at, NL + block)
+    # The new paragraphs must not continue a list or heading.
+    var kinds = s.word.kinds
+    var i = p + 1
+    val end = p + block.split(NL).len()
+    while i <= end and i < kinds.len():
+        kinds[i] = 0
+        i = i + 1
+    var w = s.word
+    w.kinds = kinds
+    s.word = w
+    s
+
+# ---------------------------------------------------------------- Sheets
+
+# Adopt an edited sheet: undo entry, live session, workbook list, dirty mark.
+# `next` must be a separate copy, or the undo entry would hold the new cells.
+fn sheet_edit(state: OfficeNativeState, next: Sheet, label: text) -> OfficeNativeState:
+    var s = push_undo(state, label)
+    var sess = s.sheet_session
+    sess.sheet = next
+    s.sheet_session = sess
+    set_dirty(sync_sheet(s), true)
+
+fn formats_edit(state: OfficeNativeState, next: SheetFormats, label: text) -> OfficeNativeState:
+    var s = push_undo(state, label)
+    var list = s.formats
+    list[s.sheet_idx] = next
+    s.formats = list
+    set_dirty(s, true)
+
+pub fn select_cell(state: OfficeNativeState, ref_str: text, extend: bool) -> OfficeNativeState:
+    var s = state
+    var sess = s.sheet_session
+    sess.selected_ref = ref_str
+    sess.pending_input = ""
+    s.sheet_session = sess
+    if not extend:
+        s.sheet_anchor = ref_str
+    if s.focus == "":
+        s = caret_to(s, 0, false)
+    sheet_reveal(s, ref_str)
+
+# The selection, or the filled block when a single cell is selected.
+fn data_area(s: OfficeNativeState) -> Area:
+    val a = selected_area(s)
+    if a.r1 > a.r0:
+        return a
+    # Without a selection: all the data, less a totals row at the bottom.
+    val u = used_area(s.sheet_session.sheet)
+    if u.r1 > u.r0 + 1 and is_total_row(s.sheet_session.sheet, u, u.r1):
+        return Area(c0: u.c0, r0: u.r0, c1: u.c1, r1: u.r1 - 1)
+    u
+
+pub fn show_sheet(state: OfficeNativeState, idx: i64) -> OfficeNativeState:
+    var s = sync_sheet(commit_cell(state))
+    if idx < 0 or idx >= s.sheets.len():
+        return s
+    s.sheet_idx = idx
+    s.sheet_session = session_new(s.sheets[idx], "A1")
+    s.sheet_anchor = "A1"
+    caret_to(s, 0, false)
+
+fn sheet_cmd(state: OfficeNativeState, head: text, arg: text) -> OfficeNativeState:
+    var s = commit_cell(state)
+    s.focus = ""
+    val sel = s.sheet_session.selected_ref
+    val a = selected_area(s)
+    val sheet = s.sheet_session.sheet
+    val fmt = s.formats[s.sheet_idx]
+    match head:
+        "cell": return select_cell(s, arg, false)
+        "set":
+            # "set:B2=text" from the access port and tests.
+            val eq = arg.index_of("=")
+            if eq < 1:
+                return s
+            s = select_cell(s, arg.slice(0, eq), false)
+            s.sheet_session = with_pending(s.sheet_session, arg.slice(eq + 1, arg.byte_len()))
+            return commit_cell(s)
+        "goto":
+            val r = arg.trim().upper()
+            if ref_ok(r):
+                return select_cell(s, r, false)
+            s.status = "No such cell: " + arg
+        "delete": s = sheet_edit(s, clear_area(sheet_clone(sheet), a), "clear")
+        "bold": s = formats_edit(s, format_area(fmt, a, "bold", if formats_get(fmt, sel).bold: "0" else: "1"), "bold")
+        "num", "bg", "fg": s = formats_edit(s, format_area(fmt, a, head, arg), "format")
+        "fmt-clear": s = formats_edit(s, format_area(fmt, a, "clear", ""), "format")
+        "al": s = sheet_edit(s, align_area(sheet_clone(sheet), a, arg), "align")
+        "sort-asc", "sort-desc":
+            val d = data_area(s)
+            val key = ref_col(sel) - d.c0
+            s = sheet_edit(s, sort_area(sheet_clone(sheet), d, key, head == "sort-asc", has_header(sheet, d)), "sort")
+            s.status = "Sorted by column " + a1(ref_col(sel), 0).replace("1", "")
+        "filter":
+            if arg == "":
+                return ask(s, "Filter rows", "Show rows where this column matches. Examples: Alpha, >10, <=5", cell_display_text(sheet.get_cell(sel)), "filter")
+            val col = a1(ref_col(sel), 0).replace("1", "")
+            s = sheet_edit(s, sheet_autofilter(sheet_clone(sheet), 1, col, arg), "filter")
+            s.status = s.sheet_session.sheet.hidden_rows.len().to_text() + " rows hidden"
+            s = scroll_sheet_to(s, 0, 0)
+        "filter-clear": s = sheet_edit(s, sheet_clear_filter(sheet_clone(sheet)), "filter")
+        "fill-down", "fill-right":
+            s = sheet_edit(s, fill_area(sheet_clone(sheet), a, head == "fill-down"), "fill")
+        "dedupe":
+            val d = data_area(s)
+            val before = used_area(sheet).r1
+            s = sheet_edit(s, dedupe_area(sheet_clone(sheet), d, all_columns(d), has_header(sheet, d)), "dedupe")
+            s.status = (before - used_area(s.sheet_session.sheet).r1).to_text() + " duplicate rows removed"
+        "row-ins", "row-del", "col-ins", "col-del":
+            val rows = head.starts_with("row")
+            val n = if rows: a.r1 - a.r0 + 1 else: a.c1 - a.c0 + 1
+            val at = if rows: a.r0 else: a.c0
+            val res = shift_lines(sheet, fmt, rows, at, if head.ends_with("ins"): n else: -n)
+            s = sheet_edit(s, res.0, head)
+            var list = s.formats
+            list[s.sheet_idx] = res.1
+            s.formats = list
+            s = select_cell(s, a1(a.c0, a.r0), false)
+        "fn":
+            # A selection gets its total in the next cell; a lone cell gets
+            # the numbers above it.
+            if a.r1 > a.r0 or a.c1 > a.c0:
+                val down = a.r1 > a.r0
+                s = select_cell(s, if down: a1(a.c0, a.r1 + 1) else: a1(a.c1 + 1, a.r0), false)
+                s.sheet_session = with_pending(s.sheet_session, "=" + arg + "(" + (if down: a1(a.c0, a.r0) + ":" + a1(a.c0, a.r1) else: area_text(a)) + ")")
+                s = commit_cell(s)
+            else:
+                var r = a.r0 - 1
+                while r >= 0 and cell_number(sheet.get_cell(a1(a.c0, r))).is_some():
+                    r = r - 1
+                val body = if a.r0 - r > 1: a1(a.c0, r + 1) + ":" + a1(a.c0, a.r0 - 1) else: ""
+                s.sheet_session = with_pending(s.sheet_session, "=" + arg + "(" + body + ")")
+                s = caret_to_end(s)
+        "chart": s = add_chart(s, arg)
+        "chart-del":
+            var keep: [ChartView] = []
+            var i: i64 = 0
+            while i < s.charts.len():
+                if i != arg.to_i64():
+                    keep.push(s.charts[i])
+                i = i + 1
+            s.charts = keep
+        "tab": s = show_sheet(s, arg.to_i64())
+        "sheet-new":
+            s = sync_sheet(push_undo(s, "sheet"))
+            var names: [text] = []
+            for one in s.sheets:
+                names.push(one.name)
+            var n = s.sheets.len() + 1
+            while names.contains("Sheet" + n.to_text()):
+                n = n + 1
+            var list = s.sheets
+            var fl = s.formats
+            list.push(Sheet.new("Sheet" + n.to_text()))
+            fl.push(empty_sheet_formats())
+            s.sheets = list
+            s.formats = fl
+            s = set_dirty(show_sheet(s, list.len() - 1), true)
+        "sheet-rename":
+            if arg == "":
+                return ask(s, "Rename sheet", "", sheet.name, "sheet-rename")
+            # The names other spreadsheet programs accept.
+            var bad = arg.trim() == "" or arg.len() > 31
+            for c in "[]:*?/\\".chars():
+                bad = bad or arg.contains(c)
+            for other in s.sheets:
+                bad = bad or (other.name.lower() == arg.lower() and other.name.lower() != sheet.name.lower())
+            if bad:
+                return ask(s, "Rename sheet", "Use a name no other sheet has, up to 31 characters, without [ ] : * ? / or \\.", arg, "sheet-rename")
+            s = push_undo(s, "rename")
+            s.sheets = rename_links(s.sheets, sheet.name, arg)
+            var named = sheet_clone(s.sheets[s.sheet_idx])
+            named.name = arg
+            var sess = s.sheet_session
+            sess.sheet = named
+            s.sheet_session = sess
+            s = set_dirty(sync_sheet(s), true)
+        "sheet-del":
+            if s.sheets.len() < 2:
+                s.status = "A workbook needs at least one sheet"
+            else:
+                s = push_undo(s, "sheet")
+                var list: [Sheet] = []
+                var fl: [SheetFormats] = []
+                var charts: [ChartView] = []
+                var i: i64 = 0
+                while i < s.sheets.len():
+                    if i != s.sheet_idx:
+                        list.push(s.sheets[i])
+                        fl.push(s.formats[i])
+                    i = i + 1
+                for c in s.charts:
+                    if c.sheet_idx != s.sheet_idx:
+                        charts.push(ChartView(kind: c.kind, title: c.title, labels: c.labels, values: c.values, sheet_idx: if c.sheet_idx > s.sheet_idx: c.sheet_idx - 1 else: c.sheet_idx, x: c.x, y: c.y))
+                s.sheets = list
+                s.formats = fl
+                s.charts = charts
+                val to = if s.sheet_idx >= list.len(): list.len() - 1 else: s.sheet_idx
+                s.sheet_idx = to
+                s.sheet_session = session_new(list[to], "A1")
+                s.sheet_anchor = "A1"
+                s = set_dirty(s, true)
+        _: pass_do_nothing
+    s
+
+fn ref_ok(r: text) -> bool:
+    val c = ref_col(r)
+    val row = ref_row(r)
+    a1(c, row) == r
+
+fn all_columns(d: Area) -> text:
+    var out: [text] = []
+    var c: i64 = 0
+    while c <= d.c1 - d.c0:
+        out.push(c.to_text())
+        c = c + 1
+    out.join(",")
+
+# A first row of labels over a later row with numbers is a header.
+fn has_header(sheet: Sheet, d: Area) -> bool:
+    if d.r1 <= d.r0:
+        return false
+    var c = d.c0
+    var numeric_below = false
+    while c <= d.c1:
+        if cell_number(sheet.get_cell(a1(c, d.r0))).is_some():
+            return false
+        if cell_number(sheet.get_cell(a1(c, d.r0 + 1))).is_some():
+            numeric_below = true
+        c = c + 1
+    numeric_below
+
+fn add_chart(state: OfficeNativeState, kind: text) -> OfficeNativeState:
+    """Chart the selection: first column labels, last numeric column values."""
+    var s = state
+    val sheet = s.sheet_session.sheet
+    val a = selected_area(s)
+    if a.r1 <= a.r0:
+        s.status = "Select the cells to chart first"
+        return s
+    val r0 = if cell_number(sheet.get_cell(a1(a.c1, a.r0))).is_none(): a.r0 + 1 else: a.r0
+    val title = if r0 > a.r0: cell_display_text(sheet.get_cell(a1(a.c1, a.r0))) else: "Chart"
+    var list = s.charts
+    val n = list.len() % 5
+    list.push(ChartView(
+        kind: kind, title: title,
+        labels: if a.c1 > a.c0: a1(a.c0, r0) + ":" + a1(a.c0, a.r1) else: "",
+        values: a1(a.c1, r0) + ":" + a1(a.c1, a.r1),
+        sheet_idx: s.sheet_idx, x: 620 + n * 24, y: 190 + n * 24
+    ))
+    s.charts = list
+    s.status = "Chart added"
+    set_dirty(s, true)
+
+# ---------------------------------------------------------------- Slides
+
+pub fn put_slide(state: OfficeNativeState, next: Slide) -> OfficeNativeState:
+    var s = state
+    var deck = s.deck
+    deck[s.slide_index] = next
+    s.deck = deck
+    set_dirty(s, true)
+
+fn fresh_id(prefix: text) -> text:
+    prefix + (time_now_unix_micros() % 1000000000).to_text()
+
+fn insert_slide(state: OfficeNativeState, slide: Slide) -> OfficeNativeState:
+    var s = push_undo(state, "slide")
+    var deck: [Slide] = []
+    var i: i64 = 0
+    while i < s.deck.len():
+        deck.push(s.deck[i])
+        if i == s.slide_index:
+            deck.push(slide)
+        i = i + 1
+    if s.deck.len() == 0:
+        deck.push(slide)
+    s.deck = deck
+    s.slide_index = if deck.len() == 1: 0 else: s.slide_index + 1
+    # Ready to type the title.
+    s.slide_el = if slide.elements.len() > 0: 0 else: -1
+    s = caret_to_end(s)
+    set_dirty(s, true)
+
+fn slide_cmd(state: OfficeNativeState, head: text, arg: text) -> OfficeNativeState:
+    var s = state
+    val has = s.slide_index < s.deck.len()
+    match head:
+        "slide":
+            match create_slide_from_layout_id(arg, fresh_id("slide")):
+                Ok(made): s = insert_slide(s, new_slide_look(s.deck, s.slide_index, made))
+                Err(why): s.status = why
+        "goto-slide":
+            s = break_typing(s)
+            s.slide_index = stb_clamp(arg.to_i64(), 0, s.deck.len() - 1)
+            s.slide_el = -1
+            s.focus = ""
+        "present":
+            if has:
+                s.presenting = true
+                s.slide_el = -1
+                s.focus = ""
+        "present-end": s.presenting = false
+        "slide-dup":
+            if has:
+                val o = s.deck[s.slide_index]
+                s = insert_slide(s, Slide(
+                    id: fresh_id("slide"), layout: o.layout, elements: o.elements, notes: o.notes, background: o.background, template: o.template,
+                    transition: o.transition, builds: o.builds, transition_timing: o.transition_timing
+                ))
+        "slide-del":
+            if s.deck.len() > 1:
+                s = push_undo(s, "slide")
+                var deck: [Slide] = []
+                var i: i64 = 0
+                while i < s.deck.len():
+                    if i != s.slide_index:
+                        deck.push(s.deck[i])
+                    i = i + 1
+                s.deck = deck
+                s.slide_index = stb_clamp(s.slide_index, 0, deck.len() - 1)
+                s.slide_el = -1
+                s = set_dirty(s, true)
+            else:
+                s.status = "A presentation needs at least one slide"
+        "slide-up": s = move_slide(s, s.slide_index - 1)
+        "slide-down": s = move_slide(s, s.slide_index + 1)
+        "slide-to": s = move_slide(s, arg.to_i64())
+        "bg":
+            if has:
+                val o = s.deck[s.slide_index]
+                s = put_slide(push_undo(s, "background"), with_look(o, o.template, arg))
+        "bg-picture":
+            if has:
+                val path = arg.trim()
+                val fill = if path != "" and file_exists(path): keep_picture(file_read_bytes(path)) else: ""
+                if fill == "":
+                    return ask(s, "Picture background", if path == "": "Path of a PNG or JPEG picture" else: "This is not a PNG or JPEG picture that can be read.", path, "bg-picture")
+                val o = s.deck[s.slide_index]
+                s = put_slide(push_undo(s, "background"), with_look(o, o.template, fill))
+        "bg-all", "template":
+            if has:
+                # A template brings its own backgrounds; text stays as it is.
+                val o = s.deck[s.slide_index]
+                s = push_undo(s, head)
+                var deck: [Slide] = []
+                for one in s.deck:
+                    deck.push(if head == "template": with_look(one, arg, "") else: with_look(one, one.template, o.background))
+                s.deck = deck
+                s = set_dirty(s, true)
+                s.status = if head == "template": deck_template(arg).label + " template on all slides" else: "Background used on all slides"
+        "tr":
+            if has:
+                s = put_slide(push_undo(s, "transition"), set_slide_transition(s.deck[s.slide_index], arg))
+                s.status = if arg == "": "No transition" else: "Transition: " + arg
+        "textbox":
+            if has:
+                s = put_slide(push_undo(s, "text box"), add_text_box(s.deck[s.slide_index], fresh_id("text"), "Text", 330, 230, 300, 60))
+                s.slide_el = s.deck[s.slide_index].elements.len() - 1
+                s.focus = ""
+                s = select_all_of(s)
+        "picture":
+            if has:
+                val path = arg.trim()
+                val kept = if path != "" and file_exists(path): picture_of(keep_picture(file_read_bytes(path))) else: ""
+                if kept == "":
+                    return ask(s, "Insert picture", if path == "": "Path of a PNG or JPEG picture" else: "This is not a PNG or JPEG picture that can be read.", path, "picture")
+                # As large as fits 640 x 360, never above its own size.
+                val size = picture_size(kept)
+                var w = size.0
+                var h = size.1
+                if w > 640:
+                    h = h * 640 / w
+                    w = 640
+                if h > 360:
+                    w = w * 360 / h
+                    h = 360
+                if w < 1: w = 1
+                if h < 1: h = 1
+                val name = path.split("/")
+                s = put_slide(push_undo(s, "picture"), add_slide_element(s.deck[s.slide_index], SlideElement(id: fresh_id("image"), kind: SlideElementKind.ImageEl(src: kept, alt: name[name.len() - 1]), x: ((960 - w) / 2).to_i32(), y: ((540 - h) / 2 + 40).to_i32(), width: w.to_i32(), height: h.to_i32())))
+                s.slide_el = s.deck[s.slide_index].elements.len() - 1
+                s.focus = ""
+                s.status = "Drag the picture to move it, or its corner to resize it"
+        "slide-table":
+            if has:
+                val rows = "| Item | Plan | Actual |" + NL + "| North | 120 | 132 |" + NL + "| South | 95 | 90 |"
+                s = put_slide(push_undo(s, "table"), add_slide_element(s.deck[s.slide_index], SlideElement(id: fresh_id("table"), kind: SlideElementKind.TableEl(rows: rows), x: 160, y: 200, width: 640, height: 132)))
+                s.slide_el = s.deck[s.slide_index].elements.len() - 1
+        "delete":
+            if has and s.slide_el >= 0:
+                s = push_undo(s, "delete")
+                val o = s.deck[s.slide_index]
+                var els: [SlideElement] = []
+                var i: i64 = 0
+                while i < o.elements.len():
+                    if i != s.slide_el:
+                        els.push(o.elements[i])
+                    i = i + 1
+                s = put_slide(s, slide_with(o, els, o.notes))
+                s.slide_el = -1
+        _: pass_do_nothing
+    s
+
+fn move_slide(state: OfficeNativeState, to: i64) -> OfficeNativeState:
+    var s = state
+    if to < 0 or to >= s.deck.len() or to == s.slide_index:
+        return s
+    s = push_undo(s, "move slide")
+    val moving = s.deck[s.slide_index]
+    var rest: [Slide] = []
+    var i: i64 = 0
+    while i < s.deck.len():
+        if i != s.slide_index:
+            rest.push(s.deck[i])
+        i = i + 1
+    var deck: [Slide] = []
+    i = 0
+    while i <= rest.len():
+        if i == to:
+            deck.push(moving)
+        if i < rest.len():
+            deck.push(rest[i])
+        i = i + 1
+    s.deck = deck
+    s.slide_index = to
+    set_dirty(s, true)
+
+# ---------------------------------------------------------------- Mail
+
+fn mail_with(m: Email, read: bool, starred: bool, folder: text) -> Email:
+    Email(
+        id: m.id, from_addr: m.from_addr, to: m.to, cc: m.cc, subject: m.subject, body: m.body, date: m.date,
+        read: read, starred: starred, thread_id: m.thread_id, folder: folder, attachments: m.attachments
+    )
+
+pub fn mail_in_view(s: OfficeNativeState) -> [Email]:
+    """The listed messages: the folder, or every folder while searching."""
+    val q = field_get(s, "search").trim().lower()
+    var out: [Email] = []
+    for m in s.emails:
+        val here = if q != "": m.folder != "Trash" elif s.mail_folder == "Starred": m.starred and m.folder != "Trash" else: m.folder == s.mail_folder
+        if here:
+            val hay = m.subject + " " + m.body + " " + m.from_addr.name + " " + m.from_addr.address
+            if q == "" or hay.lower().contains(q):
+                out.push(m)
+    out
+
+fn open_draft(state: OfficeNativeState, to: text, subject: text, body: text) -> OfficeNativeState:
+    var s = state
+    s = field_set(s, "to", to)
+    s = field_set(s, "cc", "")
+    s = field_set(s, "subject", subject)
+    s = field_set(s, "body", body)
+    s = field_set(s, "composing", "1")
+    s = focus_field(s, if to == "": "to" else: "body")
+    if to != "":
+        s = caret_to(s, 0, false)
+    s
+
+pub fn today() -> text:
+    val days = time_now_unix_micros() / 86400000000
+    # Civil date from days since 1970-01-01.
+    val z = days + 719468
+    val era = z / 146097
+    val doe = z - era * 146097
+    val yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    val doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    val mp = (5 * doy + 2) / 153
+    val d = doy - (153 * mp + 2) / 5 + 1
+    val m = if mp < 10: mp + 3 else: mp - 9
+    val y = yoe + era * 400 + (if m <= 2: 1 else: 0)
+    y.to_text() + "-" + pad2(m) + "-" + pad2(d)
+
+pub fn pad2(n: i64) -> text:
+    if n < 10: "0" + n.to_text() else: n.to_text()
+
+fn store_draft(state: OfficeNativeState, folder: text) -> OfficeNativeState:
+    var s = push_undo(state, "message")
+    var list = [Email(
+        id: fresh_id("mail_"), from_addr: EmailAddress(name: "Me", address: if field_get(s, "acct_addr") == "": "me@simple.local" else: field_get(s, "acct_addr")),
+        to: parse_addrs(field_get(s, "to")), cc: parse_addrs(field_get(s, "cc")), subject: field_get(s, "subject"), body: field_get(s, "body"),
+        date: today(), read: true, starred: false, thread_id: "", folder: folder, attachments: []
+    )]
+    for m in s.emails:
+        list.push(m)
+    s.emails = list
+    s = field_set(s, "composing", "")
+    s.focus = ""
+    s = set_dirty(s, true)
+    s.mail_folder = folder
+    s.mail_selected = list[0].id
+    s
+
+fn account_dialog(state: OfficeNativeState, then: text, note: text) -> OfficeNativeState:
+    var s = load_account(state)
+    s.dlg = "account"
+    s.dlg_title = "Mail account"
+    s.dlg_note = note
+    s.dlg_cmd = then
+    focus_field(s, if field_get(s, "acct_addr") == "": "acct_name" else: "acct_pass")
+
+# Queue network work; the window host runs it after painting the status, so
+# the user sees what the window is waiting for.
+fn ask_mail(state: OfficeNativeState, job: text, note: text) -> OfficeNativeState:
+    var s = state
+    if field_get(s, "acct_addr") == "":
+        return account_dialog(s, job, note)
+    if field_get(s, "acct_pass") == "":
+        return account_dialog(s, job, "Type your password. It is kept only until you close Simple Office.")
+    s.status = if job == "get": "Getting mail..." else: "Sending..."
+    field_set(s, "mail_job", job)
+
+pub fn run_mail_job(state: OfficeNativeState) -> OfficeNativeState:
+    val job = field_get(state, "mail_job")
+    var s = field_set(state, "mail_job", "")
+    val account = mail_account(s)
+    val password = field_get(s, "acct_pass")
+    if job == "get":
+        var known: [text] = []
+        for m in s.emails:
+            known.push(m.id)
+        val got = fetch_mail(account, password, known)
+        if got.emails.len() > 0:
+            s = push_undo(s, "mail")
+            s.emails = got.emails + s.emails
+            s = set_dirty(s, true)
+            s.mail_folder = "Inbox"
+            s = field_set(s, "search", "")
+            s.mail_selected = got.emails[0].id
+            s.mail_scroll = 0
+        s.status = if got.error != "": "Mail was not updated. " + got.error elif got.emails.len() == 0: "No new messages" else: got.emails.len().to_text() + (if got.emails.len() == 1: " new message" else: " new messages")
+        return if got.error == "": s else: mail_failed(s, "Mail was not updated", got.error)
+    val only = job.slice(5, job.byte_len())
+    var queue: [Email] = []
+    for m in s.emails:
+        if m.folder == "Outbox" and (only == "*" or m.id == only):
+            queue.push(m)
+    if queue.len() == 0:
+        s.status = "The Outbox is empty"
+        return s
+    val res = send_mail(account, password, queue, today(), time_now_unix_micros())
+    var out: [Email] = []
+    for m in s.emails:
+        out.push(if res.sent.contains(m.id): Email(
+            id: m.id, from_addr: EmailAddress(name: account.name, address: account.address), to: m.to, cc: m.cc, subject: m.subject, body: m.body,
+            date: m.date, read: true, starred: m.starred, thread_id: m.thread_id, folder: "Sent", attachments: m.attachments
+        ) else: m)
+    s.emails = out
+    s = set_dirty(s, true)
+    if res.sent.len() > 0:
+        # Undo would put a sent message back in Outbox, to be sent twice.
+        s.undo_stack = s.undo_stack.filter(\u: u.app != "mail")
+        s.redo_stack = s.redo_stack.filter(\u: u.app != "mail")
+    if res.sent.contains(s.mail_selected):
+        s.mail_folder = "Sent"
+    s.status = if res.sent.len() == 1: "Message sent" else: res.sent.len().to_text() + " messages sent"
+    if res.error == "": s else: mail_failed(s, "Not sent", res.error + (if res.error.ends_with("."): "" else: ".") + " The message is still in the Outbox.")
+
+fn mail_failed(state: OfficeNativeState, title: text, why: text) -> OfficeNativeState:
+    var s = state
+    s.status = title
+    # A wrong password must not be tried again and again.
+    if why.contains("user name or password"):
+        s = field_set(s, "acct_pass", "")
+    info(s, title, why)
+
+fn mail_cmd(state: OfficeNativeState, head: text, arg: text) -> OfficeNativeState:
+    var s = state
+    if head == "delete" or head == "mail-del" or head == "star" or head == "unread" or head == "mail-inbox" or head == "read":
+        val label = if head == "read": "" else: head
+        if label != "":
+            s = push_undo(s, label)
+        var out: [Email] = []
+        for m in s.emails:
+            if m.id != s.mail_selected:
+                out.push(m)
+            elif head == "star":
+                out.push(mail_with(m, m.read, not m.starred, m.folder))
+            elif head == "unread":
+                out.push(mail_with(m, false, m.starred, m.folder))
+            elif head == "read":
+                out.push(mail_with(m, true, m.starred, m.folder))
+            elif head == "mail-inbox":
+                out.push(mail_with(m, m.read, m.starred, "Inbox"))
+            elif m.folder != "Trash":
+                out.push(mail_with(m, m.read, m.starred, "Trash"))
+        val list = mail_in_view(s)
+        s.emails = out
+        s = set_dirty(s, true)
+        if head == "delete" or head == "mail-del":
+            # Select the next message so deleting can go on.
+            var i: i64 = 0
+            while i < list.len() and list[i].id != s.mail_selected:
+                i = i + 1
+            s.mail_selected = if i + 1 < list.len(): list[i + 1].id elif i > 0 and list.len() > 1: list[i - 1].id else: ""
+            s.status = "Moved to Trash"
+        return s
+    match head:
+        "folder":
+            s.mail_folder = arg
+            s = field_set(s, "search", "")
+            s.focus = ""
+            s.mail_scroll = 0
+            val list = mail_in_view(s)
+            s.mail_selected = if list.len() > 0: list[0].id else: ""
+        "mail":
+            s.mail_selected = arg
+            s.focus = ""
+            for m in s.emails:
+                if m.id == arg and not m.read:
+                    s = mail_cmd(s, "read", "")
+        "search": s = select_all_of(focus_field(s, "search"))
+        "compose": s = open_draft(s, "", "", "")
+        "reply", "forward":
+            for m in s.emails:
+                if m.id == s.mail_selected:
+                    val d = if head == "reply": reply_draft(m) else: forward_draft(m)
+                    return open_draft(s, d.to, d.subject, d.body)
+            s.status = "Select a message first"
+        "send":
+            if parse_addrs(field_get(s, "to")).len() == 0 or not field_get(s, "to").contains("@"):
+                s.status = "Add an e-mail address first"
+                return focus_field(s, "to")
+            s = store_draft(s, "Outbox")
+            return ask_mail(s, "send:" + s.mail_selected, "The message is in the Outbox. Add an account to send it.")
+        "mail-flush": return ask_mail(s, "send:*", "Add an account to send the Outbox.")
+        "mail-get": return ask_mail(s, "get", "Add an account to get your mail.")
+        "mail-account": s = account_dialog(s, "get", "The password is kept only until you close Simple Office.")
+        "draft-save":
+            s = store_draft(s, "Drafts")
+            s.status = "Saved in Drafts"
+        "draft-discard":
+            s = field_set(s, "composing", "")
+            s.focus = ""
+        _: pass_do_nothing
+    s
+
+# ---------------------------------------------------------------- Planner
+
+fn task_edit(t: Task, priority: TaskPriority, column: text) -> Task:
+    Task(
+        id: t.id, title: t.title, description: t.description, status: status_of(column), priority: priority, labels: t.labels,
+        assignee: t.assignee, due_date: t.due_date, created_date: t.created_date, column: column
+    )
+
+pub fn column_index(name: text) -> i64:
+    var i: i64 = 0
+    while i < PLAN_COLUMNS.len():
+        if PLAN_COLUMNS[i] == name:
+            return i
+        i = i + 1
+    0
+
+fn put_task(state: OfficeNativeState, next: Task) -> OfficeNativeState:
+    var s = state
+    var tasks: [Task] = []
+    for t in s.project.tasks:
+        tasks.push(if t.id == next.id: next else: t)
+    # Rebuild through the model so the board's column lists stay in step.
+    s.project = move_task(Project(title: s.project.title, tasks: tasks, board: s.project.board), next.id, next.column)
+    set_dirty(s, true)
+
+fn plan_cmd(state: OfficeNativeState, head: text, arg: text) -> OfficeNativeState:
+    var s = state
+    val cur = selected_task(s)
+    match head:
+        "view":
+            s.plan_view = arg
+            s.focus = ""
+            if arg == "calendar":
+                val d = today().split("-")
+                s.plan_year = d[0].to_i64()
+                s.plan_month = d[1].to_i64()
+        "month":
+            val m = s.plan_year * 12 + s.plan_month - 1 + (if arg == "next": 1 else: -1)
+            s.plan_year = m / 12
+            s.plan_month = m % 12 + 1
+        "task":
+            s = break_typing(s)
+            s.task_selected = arg
+            s.focus = ""
+        "task-close":
+            s.task_selected = ""
+            s.focus = ""
+        "task-new":
+            s = push_undo(s, "task")
+            val col = if arg == "": "Todo" else: arg
+            val made = new_task(fresh_id("t"), "New task")
+            s.project = add_task_to_project(s.project, Task(
+                id: made.id, title: made.title, description: "", status: status_of(col), priority: TaskPriority.Medium, labels: [],
+                assignee: "", due_date: "", created_date: today(), column: col
+            ))
+            s.task_selected = made.id
+            s = set_dirty(s, true)
+            s = select_all_of(focus_field(s, "task_title"))
+        "task-del", "delete":
+            if cur.is_some():
+                s = push_undo(s, "task")
+                val id = s.task_selected
+                val left = s.project.tasks.filter(\t: t.id != id)
+                s.project = Project(title: s.project.title, tasks: left, board: s.project.board)
+                s.task_selected = ""
+                s.focus = ""
+                s = set_dirty(s, true)
+        "task-right", "task-left":
+            if cur.is_some():
+                val t = cur.unwrap()
+                val to = stb_clamp(column_index(t.column) + (if head == "task-right": 1 else: -1), 0, 2)
+                s = put_task(push_undo(s, "move"), task_edit(t, t.priority, PLAN_COLUMNS[to]))
+        "task-to":
+            if cur.is_some():
+                val t = cur.unwrap()
+                if t.column != arg:
+                    s = put_task(push_undo(s, "move"), task_edit(t, t.priority, arg))
+        "pri":
+            if cur.is_some():
+                val t = cur.unwrap()
+                s = put_task(push_undo(s, "priority"), task_edit(t, priority_of(arg), t.column))
+        _: pass_do_nothing
+    s

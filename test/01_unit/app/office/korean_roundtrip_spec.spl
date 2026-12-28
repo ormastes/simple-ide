@@ -1,0 +1,51 @@
+# @cover src/office/odf_ooxml.spl
+# Long Korean content survives every file format. text.len() counts characters
+# and slice() counts bytes, so a scan bounded by len() dropped the end.
+use app.office.file_formats.{parse_markdown_document, document_to_markdown, parse_csv_sheet, sheet_to_csv, recalculate_formula_cells}
+use app.office.odf_ooxml.{docx_bytes_to_document, document_to_docx_bytes, sheets_to_xlsx_bytes, xlsx_bytes_to_sheets}
+use app.office.pptx_export.{pptx_bytes_to_deck, deck_to_pptx_bytes}
+use app.office.slides.deck_format.{parse_deck, deck_to_text}
+use app.office.sheets.spreadsheet.{Sheet}
+use app.office.sheets.cell_format.{empty_sheet_formats}
+use common.rich_text.attributed_text.{RichDocument}
+
+use std.spec.{describe, it, expect}
+
+fn plain(d: RichDocument) -> text:
+    var out = ""
+    for b in d.blocks:
+        for sp in b.spans:
+            out = out + sp.text
+        out = out + "|"
+    out
+
+fn same(a: text, b: text):
+    expect(b).to_equal(a)
+
+describe "Korean round trips":
+    it "keep all text in Markdown, DOCX, XLSX, CSV, deck and PPTX":
+        var md = "# 보고서 제목\n"
+        var i = 0
+        while i < 30:
+            md = md + "\n가나다라마바사 아자차카타파하 문단 " + i.to_text() + " **굵게 표시** 끝.\n\n- 목록 항목 " + i.to_text() + "\n"
+            i = i + 1
+        val d = parse_markdown_document(md, "보고서")
+        same(plain(d), plain(parse_markdown_document(document_to_markdown(d), "보고서")))
+        same(plain(d), plain(docx_bytes_to_document(document_to_docx_bytes(d), "보고서")))
+        var s = Sheet.new("예산표")
+        i = 1
+        while i < 40:
+            s.set_value("A" + i.to_text(), "항목 이름, \"" + i.to_text() + "\"")
+            s.set_value("B" + i.to_text(), i.to_text())
+            s.set_value("C" + i.to_text(), "=B" + i.to_text() + "&\"개 수량\"&A" + i.to_text())
+            i = i + 1
+        s = recalculate_formula_cells(s)
+        val x = xlsx_bytes_to_sheets(sheets_to_xlsx_bytes([s], [empty_sheet_formats()]))
+        same("예산표", x[0].sheet.name)
+        same(sheet_to_csv(s), sheet_to_csv(x[0].sheet))
+        val c = parse_csv_sheet(sheet_to_csv(s), "x")
+        same(sheet_to_csv(s), sheet_to_csv(c))
+        var deck = parse_deck("# 분기 발표 자료\n\n부제목 한국어 설명입니다\n\n---\n\n# 두 번째 슬라이드\n\n- 첫 항목 설명\n- 둘째 항목 설명\n\n---\n\n# 마지막 슬라이드\n\n- 끝 항목 가나다라마바사\n")
+        same("3", deck.len().to_text())
+        same(deck_to_text(deck), deck_to_text(parse_deck(deck_to_text(deck))))
+        same(deck_to_text(deck), deck_to_text(pptx_bytes_to_deck(deck_to_pptx_bytes(deck))))

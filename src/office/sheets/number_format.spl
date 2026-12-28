@@ -163,7 +163,7 @@ fn _nf_looks_numeric(s: text) -> bool:
     detect a formula cell's cached_display holding a numeric result before
     re-formatting it. Text results ("hello") and error markers ("#ERR: ...")
     are rejected."""
-    if s.len() == 0:
+    if s.byte_len() == 0:
         return false
     var i = 0
     if s.substring(0, 1) == "-":

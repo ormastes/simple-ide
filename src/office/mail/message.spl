@@ -7,7 +7,7 @@ use app.common.text_preview.{text_preview}
 # Core Structs and Enums
 # =========================================================================
 
-struct EmailAddress:
+pub struct EmailAddress:
     name: text
     address: text
 
@@ -16,7 +16,7 @@ struct Attachment:
     mime_type: text
     size: i64
 
-struct Email:
+pub struct Email:
     id: text
     from_addr: EmailAddress
     to: [EmailAddress]

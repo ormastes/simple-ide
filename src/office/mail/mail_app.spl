@@ -15,7 +15,7 @@ use common.office.number.{office_parse_non_negative_i32}
 # Application Class
 # =========================================================================
 
-class MailApp:
+pub class MailApp:
     emails: [Email]
     folders: [MailFolder]
     active_folder: MailFolder

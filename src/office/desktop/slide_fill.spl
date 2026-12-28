@@ -1,0 +1,244 @@
+#![allow(primitive_api)]
+# reason: pixels, colors and window coordinates
+# Slide backgrounds on the canvas, in thumbnails, in Present and on the web:
+# colors, gradients and pictures, plus the text colors that stay readable on
+# them.
+
+use std.io_runtime.{file_exists, file_read_bytes, home, env_get, mkdir_p}
+use std.nogc_sync_mut.io.file_ops.{file_atomic_write_bytes_durable}
+use std.common.crypto.crc32.{crc32_init, crc32_update, crc32_finalize}
+use std.common.image.image_decode.{DecodedImage, decode_image_to_argb_bounded, image_signature_valid}
+use app.office.desktop.ui.{Ui, argb, hex_color, color_is_dark}
+use app.office.slides.slide.{Slide}
+use app.office.slides.deck_templates.{TemplateSide, deck_template, template_side, slide_fill, picture_of, gradient_stops, gradient_angle}
+
+val MAX_PICTURE: i64 = 40000000
+
+pub struct SlideLook:
+    ink: text
+    dim: text
+    accent: text
+    dark: bool
+
+pub fn office_dir() -> text:
+    val dir = env_get("SIMPLE_OFFICE_HOME")
+    if dir != "": dir else: home() + "/.simple/office"
+
+# "png", "jpeg", or "" for anything Slides cannot draw.
+pub fn picture_format(bytes: [u8]) -> text:
+    if image_signature_valid("png", bytes): "png" elif image_signature_valid("jpeg", bytes): "jpeg" else: ""
+
+pub fn keep_picture(bytes: [u8]) -> text:
+    """Store a picture for backgrounds and return its fill, or "" when it is
+    not one Slides can draw. The deck keeps working when the source goes.
+    ponytail: copies are never removed; add a sweep if the folder grows."""
+    val format = picture_format(bytes)
+    if format == "" or decode_image_to_argb_bounded(format, bytes, MAX_PICTURE).is_err():
+        return ""
+    val dir = office_dir() + "/media"
+    val path = dir + "/" + crc32_finalize(crc32_update(crc32_init(), bytes)).to_i64().to_text() + "-" + bytes.len().to_text() + "." + format
+    if not file_exists(path):
+        mkdir_p(dir)
+        if not file_atomic_write_bytes_durable(path, bytes):
+            return ""
+    "picture:" + path
+
+struct Picture:
+    path: text
+    image: DecodedImage
+    dark: bool
+
+struct Scaled:
+    key: text
+    pixels: [u32]
+
+var _pictures: [Picture] = []
+var _scaled: [Scaled] = []
+
+fn channel(p: u32, shift: u32) -> i64:
+    ((p >> shift) & 255u32).to_i64()
+
+# A decoded picture; width 0 when the file cannot be read.
+fn picture_at(path: text) -> Picture:
+    for p in _pictures:
+        if p.path == path:
+            return p
+    var image = DecodedImage(pixels: [], width: 0, height: 0)
+    if file_exists(path):
+        val bytes = file_read_bytes(path)
+        match decode_image_to_argb_bounded(picture_format(bytes), bytes, MAX_PICTURE):
+            Ok(got): image = premultiplied(got)
+            Err(_): pass_do_nothing
+    var light: i64 = 0
+    var n: i64 = 0
+    var i: i64 = 0
+    val step = image.pixels.len() / 4096 + 1
+    while i < image.pixels.len():
+        val c = image.pixels[i]
+        light = light + channel(c, 16u32) * 299 + channel(c, 8u32) * 587 + channel(c, 0u32) * 114
+        n = n + 1
+        i = i + step
+    val made = Picture(path: path, image: image, dark: n > 0 and light / n < 128000)
+    _pictures = (if _pictures.len() < 8: _pictures else: _pictures[1:8]) + [made]
+    made
+
+# The picture cropped to fill w x h, averaged when it shrinks.
+pub fn cover_pixels(path: text, w: i64, h: i64) -> [u32]:
+    scaled_pixels(path, w, h, false)
+
+# Color times alpha, so averaging does not bleed the color of clear pixels.
+fn premultiplied(image: DecodedImage) -> DecodedImage:
+    var clear = false
+    for c in image.pixels:
+        if c < 4278190080u32:
+            clear = true
+            break
+    if not clear:
+        return image
+    var out: [u32] = []
+    for c in image.pixels:
+        val a = channel(c, 24u32)
+        out.push(argb(channel(c, 16u32) * a / 255, channel(c, 8u32) * a / 255, channel(c, 0u32) * a / 255, a))
+    DecodedImage(pixels: out, width: image.width, height: image.height)
+
+pub fn picture_size(path: text) -> (i64, i64):
+    """Width and height in pixels, (0, 0) when it cannot be read."""
+    val image = picture_at(path).image
+    (image.width.to_i64(), image.height.to_i64())
+
+pub fn draw_picture(ui: Ui, path: text, x: i64, y: i64, w: i64, h: i64) -> bool:
+    """Draw the whole picture into the box; false when it cannot be read."""
+    val pixels = scaled_pixels(path, ui.px(w), ui.px(h), true)
+    if pixels.len() > 0:
+        ui.eng.draw_image_blend(ui.i(x), ui.i(y), ui.i(w), ui.i(h), pixels)
+    pixels.len() > 0
+
+pub fn scaled_pixels(path: text, w: i64, h: i64, whole: bool) -> [u32]:
+    val key = (if whole: "=" else: "") + path + "|" + w.to_text() + "x" + h.to_text()
+    for s in _scaled:
+        if s.key == key:
+            return s.pixels
+    val image = picture_at(path).image
+    val iw = image.width.to_i64()
+    val ih = image.height.to_i64()
+    var out: [u32] = []
+    if iw > 0 and ih > 0 and w > 0 and h > 0:
+        # Source size of the visible part, and its corner, in 1/1024 pixels.
+        val wide = iw * h > ih * w
+        val sw = if whole: iw * 1024 elif wide: ih * w * 1024 / h else: iw * 1024
+        val sh = if whole: ih * 1024 elif wide: ih * 1024 else: iw * h * 1024 / w
+        val left = (iw * 1024 - sw) / 2
+        val top = (ih * 1024 - sh) / 2
+        val per = sw / w
+        val n = if per > 3072: 4 elif per > 1024: 2 else: 1
+        var y: i64 = 0
+        while y < h:
+            var x: i64 = 0
+            while x < w:
+                var r: i64 = 0
+                var g: i64 = 0
+                var b: i64 = 0
+                var a: i64 = 0
+                var j: i64 = 0
+                while j < n * n:
+                    val sx = left + (x * n + j % n) * sw / (w * n)
+                    val sy = top + (y * n + j / n) * sh / (h * n)
+                    val px = if sx / 1024 < iw: sx / 1024 else: iw - 1
+                    val py = if sy / 1024 < ih: sy / 1024 else: ih - 1
+                    if n > 1:
+                        val c = image.pixels[py * iw + px]
+                        r = r + channel(c, 16u32)
+                        g = g + channel(c, 8u32)
+                        b = b + channel(c, 0u32)
+                        a = a + channel(c, 24u32)
+                    else:
+                        # Between four neighbors, so a small picture is smooth.
+                        val x1 = if px + 1 < iw: px + 1 else: px
+                        val y1 = if py + 1 < ih: py + 1 else: py
+                        val fx = sx % 1024
+                        val fy = sy % 1024
+                        val c00 = image.pixels[py * iw + px]
+                        val c10 = image.pixels[py * iw + x1]
+                        val c01 = image.pixels[y1 * iw + px]
+                        val c11 = image.pixels[y1 * iw + x1]
+                        r = blend4(channel(c00, 16u32), channel(c10, 16u32), channel(c01, 16u32), channel(c11, 16u32), fx, fy)
+                        g = blend4(channel(c00, 8u32), channel(c10, 8u32), channel(c01, 8u32), channel(c11, 8u32), fx, fy)
+                        a = blend4(channel(c00, 24u32), channel(c10, 24u32), channel(c01, 24u32), channel(c11, 24u32), fx, fy)
+                        b = blend4(channel(c00, 0u32), channel(c10, 0u32), channel(c01, 0u32), channel(c11, 0u32), fx, fy)
+                    j = j + 1
+                val m = n * n
+                if a == 255 * m or not whole:
+                    # A background shows its clear parts on white.
+                    val rest = 255 - a / m
+                    out.push(argb(r / m + rest, g / m + rest, b / m + rest, 255))
+                elif a == 0:
+                    out.push(0u32)
+                else:
+                    out.push(argb(r * 255 / a, g * 255 / a, b * 255 / a, a / m))
+                x = x + 1
+            y = y + 1
+    _scaled = (if _scaled.len() < 32: _scaled else: _scaled[1:32]) + [Scaled(key: key, pixels: out)]
+    out
+
+fn blend4(a: i64, b: i64, c: i64, d: i64, fx: i64, fy: i64) -> i64:
+    ((a * (1024 - fx) + b * fx) * (1024 - fy) + (c * (1024 - fx) + d * fx) * fy) / 1048576
+
+pub fn picture_crop(path: text) -> (i64, i64):
+    """How far the picture reaches past the slide at each side and at top
+    and bottom, in thousandths of a percent of the slide."""
+    val image = picture_at(path).image
+    val iw = image.width.to_i64()
+    val ih = image.height.to_i64()
+    if iw <= 0 or ih <= 0:
+        return (0, 0)
+    if iw * 9 > ih * 16: ((iw * 9 - ih * 16) * 50000 / (ih * 16), 0) else: (0, (ih * 16 - iw * 9) * 50000 / (iw * 9))
+
+pub fn fill_is_dark(fill: text) -> bool:
+    val path = picture_of(fill)
+    if path != "":
+        return picture_at(path).dark
+    val stops = gradient_stops(fill)
+    if stops.len() == 0:
+        return color_is_dark(hex_color(fill, argb(255, 255, 255, 255)))
+    var dark: i64 = 0
+    for s in stops:
+        if color_is_dark(hex_color(s.color, argb(255, 255, 255, 255))):
+            dark = dark + 1
+    dark * 2 > stops.len()
+
+pub fn slide_look(slide: Slide) -> SlideLook:
+    """Text colors for a slide: its template's, or readable stand-ins when
+    the slide's own background is the other way round."""
+    val side = template_side(slide)
+    val dark = fill_is_dark(slide_fill(slide))
+    if dark == fill_is_dark(side.fill):
+        return SlideLook(ink: side.ink, dim: side.dim, accent: side.accent, dark: dark)
+    if dark: SlideLook(ink: "#f5f7fa", dim: "#c4ccd8", accent: "#ffa884", dark: true) else: SlideLook(ink: "#181c24", dim: "#4a525e", accent: "#be461c", dark: false)
+
+pub fn draw_slide_fill(ui: Ui, slide: Slide, x: i64, y: i64, w: i64):
+    """Background and template artwork at window position x, y, width w."""
+    val fill = slide_fill(slide)
+    val h = w * 9 / 16
+    val white = argb(255, 255, 255, 255)
+    val stops = gradient_stops(fill)
+    val path = picture_of(fill)
+    if stops.len() > 1:
+        var colors: [u32] = []
+        var at: [i32] = []
+        for s in stops:
+            colors.push(hex_color(s.color, white))
+            at.push(s.at.to_i32())
+        ui.eng.draw_gradient_rect_stops(ui.i(x), ui.i(y), ui.i(w), ui.i(h), colors, at, gradient_angle(fill).to_i32())
+    else:
+        ui.rect(x, y, w, h, hex_color(fill, white))
+        if path != "":
+            val pixels = cover_pixels(path, ui.px(w), ui.px(h))
+            if pixels.len() > 0:
+                ui.eng.draw_image(ui.i(x), ui.i(y), ui.i(w), ui.i(h), pixels)
+    for b in template_side(slide).bars:
+        # Edges, not sizes, are rounded: a bar at the border reaches it.
+        val x0 = x + b.x * w / 960
+        val y0 = y + b.y * h / 540
+        # A thin rule keeps one pixel in a thumbnail.
+        val bh = y + (b.y + b.h) * h / 540 - y0
+        ui.rect(x0, y0, x + (b.x + b.w) * w / 960 - x0, if bh < 1: 1 else: bh, hex_color(b.color, white))

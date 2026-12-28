@@ -11,7 +11,8 @@ use common.office.number.{office_parse_signed_decimal_f64}
 # Sort Range
 # =========================================================================
 
-fn sheet_sort_range(sheet: Sheet, range_a1: text, key_col: i32, ascending: bool, has_header: bool) -> Sheet:
+@allow(primitive_api)  # reason: shared with the desktop views, which pass cell text and indexes
+pub fn sheet_sort_range(sheet: Sheet, range_a1: text, key_col: i32, ascending: bool, has_header: bool) -> Sheet:
     """Sort rows in a range by a key column.
 
     Args:
@@ -143,7 +144,8 @@ fn sheet_filter_rows(sheet: Sheet, range_a1: text, col: i32, criteria: text) -> 
 # AutoFilter
 # =========================================================================
 
-fn sheet_autofilter(sheet: Sheet, header_row: i64, col_letter: text, criteria_text: text) -> Sheet:
+@allow(primitive_api)  # reason: shared with the desktop views, which pass cell text and indexes
+pub fn sheet_autofilter(sheet: Sheet, header_row: i64, col_letter: text, criteria_text: text) -> Sheet:
     """Excel-style AutoFilter over one column. header_row is the 1-based row
     holding the column headers (never hidden). Every data row below it whose
     cell in col_letter does not match criteria_text is hidden via
@@ -178,7 +180,7 @@ fn sheet_autofilter(sheet: Sheet, header_row: i64, col_letter: text, criteria_te
             r = r + 1
     sheet
 
-fn sheet_clear_filter(sheet: Sheet) -> Sheet:
+pub fn sheet_clear_filter(sheet: Sheet) -> Sheet:
     """Unhide every row — clears any AutoFilter (or manual hide_row/
     hide_rows) applied to the sheet."""
     sheet.unhide_all_rows()
@@ -406,7 +408,7 @@ fn _ci_replace_all(haystack: text, needle: text, replacement: text) -> text:
             i = i + 1
     result
 
-fn sheet_find(sheet: Sheet, needle: text, match_case: bool) -> [text]:
+pub fn sheet_find(sheet: Sheet, needle: text, match_case: bool) -> [text]:
     """A1 refs (row-major over the used range) whose display text contains
     needle. Case-insensitive unless match_case is true. Empty needle → []."""
     if needle.len() == 0:
@@ -481,7 +483,7 @@ fn _parse_col_index(s: text) -> i32:
         i = i + 1
     value
 
-fn sheet_remove_duplicates(sheet: Sheet, range_a1: text, key_cols: text, has_header: bool) -> Sheet:
+pub fn sheet_remove_duplicates(sheet: Sheet, range_a1: text, key_cols: text, has_header: bool) -> Sheet:
     """Remove duplicate rows in a range, keeping the FIRST occurrence of each
     key combination (Excel Remove Duplicates).
 
@@ -729,7 +731,7 @@ fn sheet_subtotals(sheet: Sheet, range_a1: text, group_col: i32, value_col: i32)
     lines.push("Grand Total: {grand_text}")
     lines
 
-fn sheet_replace(sheet: Sheet, needle: text, replacement: text, match_case: bool) -> Sheet:
+pub fn sheet_replace(sheet: Sheet, needle: text, replacement: text, match_case: bool) -> Sheet:
     """Replace needle with replacement in the display value of every non-formula
     cell in the used range (formula cells are left untouched). Returns the
     mutated sheet (Sheet is a class, but the return preserves the codebase's

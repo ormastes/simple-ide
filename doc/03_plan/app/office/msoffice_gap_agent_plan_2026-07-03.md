@@ -437,3 +437,14 @@ real API — it goes green the moment the renderer fix lands.
 Spec green under the COORDINATOR's own run (not just the agent's report) →
 pathspec commit → `git show HEAD:<file> | grep <symbol>` nonzero → memory
 file line appended → honest gap-count decrement in this doc.
+
+### CARD 16 closed by the native desktop (2026-12-28)
+`src/office/desktop/` replaces the UITree pilot for screen output: all five apps
+and the launcher paint through Engine2D (Metal on macOS) in one winit window,
+and Web preview renders their HTML with the Simple web engine. Checked in a real
+macOS window on Metal and on software: 22 of 22 scripted steps each, covering
+editing, undo, save and reopen per app. See `doc/07_guide/app/office/desktop.md`.
+
+CARD 15 stays open: files were not checked in Excel, Word or LibreOffice.
+Also open: sending mail, saving charts and cell alignment, a self-hosted native
+binary.

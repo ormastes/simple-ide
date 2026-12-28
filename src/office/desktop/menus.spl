@@ -1,0 +1,166 @@
+#![allow(primitive_api)]
+# reason: these modules pass pixels, colours, text offsets and command ids to each other.
+# Menu bar and shortcut tables. An item is "Label|command|keys"; "-" is a
+# separator. The menus, the toolbar, the keyboard and the UI access port all
+# run the same command ids.
+
+use common.ui.key_code.{CANON_A, CANON_B, CANON_C, CANON_D, CANON_E, CANON_F, CANON_I, CANON_K, CANON_N, CANON_O, CANON_P, CANON_Q, CANON_R, CANON_S, CANON_U, CANON_V, CANON_X, CANON_Y, CANON_Z, CANON_0, CANON_1, CANON_2, CANON_3, CANON_7, CANON_8, CANON_EQUALS, CANON_MINUS}
+use app.office.slides.deck_templates.{deck_templates}
+
+pub fn menu_names(app: text) -> [text]:
+    match app:
+        "word" => ["File", "Edit", "View", "Insert", "Format", "Help"]
+        "sheets" => ["File", "Edit", "View", "Insert", "Format", "Data", "Help"]
+        "slides" => ["File", "Edit", "View", "Insert", "Slide", "Design", "Help"]
+        "mail" => ["File", "Edit", "View", "Message", "Help"]
+        "planner" => ["File", "Edit", "View", "Task", "Help"]
+        _ => ["File", "View", "Help"]
+
+pub fn menu_items(app: text, name: text) -> [text]:
+    match name:
+        "File" => file_menu(app)
+        "Edit" => edit_menu(app)
+        "View" => view_menu(app)
+        "Help" => ["Keyboard shortcuts|shortcuts|", "About Simple Office|about|"]
+        "Insert" => insert_menu(app)
+        "Format" => format_menu(app)
+        "Data" => [
+            "Sort A to Z|sort-asc|", "Sort Z to A|sort-desc|", "-",
+            "Filter by value...|filter|", "Clear filter|filter-clear|", "-",
+            "Fill down|fill-down|Cmd D", "Fill right|fill-right|Cmd R", "-",
+            "Remove duplicate rows|dedupe|"
+        ]
+        "Slide" => [
+            "Duplicate slide|slide-dup|Cmd D", "Delete slide|slide-del|", "-",
+            "Move up|slide-up|", "Move down|slide-down|", "-",
+            "No transition|tr:|", "Fade|tr:fade|", "Wipe|tr:wipe|", "Push|tr:push|"
+        ]
+        "Design" => design_menu()
+        "Message" => [
+            "New message|compose|Cmd N", "Reply|reply|Cmd R", "Forward|forward|", "-",
+            "Get mail|mail-get|", "Send Outbox|mail-flush|", "Mail account...|mail-account|", "-",
+            "Star|star|", "Mark as unread|unread|", "-", "Move to Inbox|mail-inbox|", "Delete|mail-del|Del"
+        ]
+        "Task" => [
+            "New task|task-new|Cmd N", "Delete task|task-del|Del", "-",
+            "Move to next column|task-right|", "Move to previous column|task-left|", "-",
+            "Priority: Low|pri:Low|", "Priority: Medium|pri:Medium|", "Priority: High|pri:High|", "Priority: Urgent|pri:Urgent|"
+        ]
+        _ => []
+
+fn file_menu(app: text) -> [text]:
+    var out: [text] = []
+    if app == "launcher" or app == "counter":
+        out = ["New document|new:word|", "New spreadsheet|new:sheets|", "New presentation|new:slides|", "New plan|new:planner|", "-", "Open...|open|Cmd O", "-"]
+    else:
+        if app == "mail":
+            out = ["New message|compose|Cmd N"]
+        else:
+            out = ["New|new|Cmd N"]
+        out = out + ["Open...|open|Cmd O", "-", "Save|save|Cmd S", "Save as...|saveas|Shift Cmd S", "-"]
+        if app != "mail":
+            out = out + ["Web preview|preview|Cmd P", "-"]
+        out = out + ["Office home|home|"]
+    out + ["Quit|quit|Cmd Q"]
+
+fn edit_menu(app: text) -> [text]:
+    var out = ["Undo|undo|Cmd Z", "Redo|redo|Shift Cmd Z", "-", "Cut|cut|Cmd X", "Copy|copy|Cmd C", "Paste|paste|Cmd V", "Select all|select-all|Cmd A"]
+    if app == "word" or app == "sheets":
+        out = out + ["-", "Find and replace...|find|Cmd F"]
+    if app == "mail":
+        out = out + ["-", "Search mail|search|Cmd F"]
+    if app == "sheets" or app == "slides":
+        out = out + ["Delete contents|delete|Del"]
+    out
+
+fn view_menu(app: text) -> [text]:
+    var out: [text] = []
+    if app == "word":
+        out = ["Zoom in|zoom-in|Cmd +", "Zoom out|zoom-out|Cmd -", "Actual size|zoom-reset|Cmd 0", "-"]
+    if app == "slides":
+        out = ["Present|present|F5", "-"]
+    if app == "planner":
+        out = ["Board|view:board|", "List|view:list|", "Calendar|view:calendar|", "-"]
+    out + ["Aqua Light|theme:aqua_light|", "Aqua Dark|theme:aqua_dark|", "Liquid Light|theme:liquid_light|", "Liquid Dark|theme:liquid_dark|"]
+
+fn design_menu() -> [text]:
+    var out: [text] = []
+    for t in deck_templates():
+        out.push(t.label + " template|template:" + t.id + "|")
+    out + [
+        "-", "Template background|bg:|", "White background|bg:#ffffff|", "Navy background|bg:#14213d|", "Slate background|bg:#263238|", "Sand background|bg:#f6f0e4|",
+        "Dusk gradient|bg:linear-gradient(135deg,#1f2a56 0%,#6a3d78 100%)|", "Sky gradient|bg:linear-gradient(180deg,#dcebfb 0%,#ffffff 100%)|",
+        "Picture background...|bg-picture|", "-", "Use this background on all slides|bg-all|"
+    ]
+
+fn insert_menu(app: text) -> [text]:
+    match app:
+        "word" => ["Link...|link|Cmd K", "Table|table|", "Table row below|table-row|", "Table of contents|toc|"]
+        "sheets" => [
+            "Row above|row-ins|", "Column left|col-ins|", "Delete rows|row-del|", "Delete columns|col-del|", "-",
+            "Sum|fn:SUM|", "Average|fn:AVERAGE|", "Count|fn:COUNT|", "Maximum|fn:MAX|", "-",
+            "Bar chart|chart:bar|", "Line chart|chart:line|", "Pie chart|chart:pie|", "-",
+            "New sheet|sheet-new|", "Rename sheet...|sheet-rename|", "Delete sheet|sheet-del|"
+        ]
+        "slides" => [
+            "Title slide|slide:title_slide|", "Title and content|slide:title_content|", "Two columns|slide:two_column|",
+            "Section header|slide:section_header|", "Blank slide|slide:blank|", "-",
+            "Text box|textbox|", "Picture...|picture|", "Table|slide-table|"
+        ]
+        _ => []
+
+fn format_menu(app: text) -> [text]:
+    if app == "sheets":
+        return [
+            "Bold|bold|Cmd B", "-",
+            "General|num:|", "Number|num:#,##0.00|", "Currency|num:$#,##0.00|", "Percent|num:0.0%|", "Date|num:yyyy-mm-dd|", "-",
+            "Align left|al:start|", "Align center|al:center|", "Align right|al:right|", "-",
+            "Green fill|bg:#dff3e6|", "Yellow fill|bg:#fff3c4|", "Red fill|bg:#fde2e1|", "Blue fill|bg:#dfeafc|", "No fill|bg:|", "-",
+            "Red text|fg:#b42318|", "Default text|fg:|", "Clear formatting|fmt-clear|"
+        ]
+    [
+        "Bold|bold|Cmd B", "Italic|italic|Cmd I", "Underline|underline|Cmd U", "Strikethrough|strike|", "Code|code|Cmd E", "-",
+        "Body text|kind:0|", "Heading 1|kind:1|Shift Cmd 1", "Heading 2|kind:2|Shift Cmd 2", "Heading 3|kind:3|Shift Cmd 3", "-",
+        "Bulleted list|kind:4|Shift Cmd 8", "Numbered list|kind:5|Shift Cmd 7", "Quote|kind:7|", "Code block|kind:6|"
+    ]
+
+pub fn shortcut_command(app: text, canon: i64, shift: bool) -> text:
+    """Command for a Cmd/Ctrl chord, "" when the chord is not bound."""
+    if canon == CANON_S:
+        return if shift: "saveas" else: "save"
+    if canon == CANON_Z:
+        return if shift: "redo" else: "undo"
+    if canon == CANON_Y: return "redo"
+    if canon == CANON_O: return "open"
+    if canon == CANON_Q: return "quit"
+    if canon == CANON_A: return "select-all"
+    if canon == CANON_C: return "copy"
+    if canon == CANON_X: return "cut"
+    if canon == CANON_V: return "paste"
+    if canon == CANON_N:
+        return if app == "mail": "compose" elif app == "planner": "task-new" elif app == "launcher": "new:word" else: "new"
+    if canon == CANON_P and app != "mail" and app != "launcher": return "preview"
+    if canon == CANON_F:
+        return if app == "mail": "search" elif app == "word" or app == "sheets": "find" else: ""
+    if canon == CANON_B and (app == "word" or app == "sheets"): return "bold"
+    if canon == CANON_D: return if app == "sheets": "fill-down" elif app == "slides": "slide-dup" else: ""
+    if canon == CANON_R: return if app == "sheets": "fill-right" elif app == "mail": "reply" else: ""
+    if app == "word":
+        if canon == CANON_I: return "italic"
+        if canon == CANON_U: return "underline"
+        if canon == CANON_E: return "code"
+        if canon == CANON_K: return "link"
+        if canon == CANON_EQUALS: return "zoom-in"
+        if canon == CANON_MINUS: return "zoom-out"
+        if canon == CANON_0: return "zoom-reset"
+        if shift and canon == CANON_1: return "kind:1"
+        if shift and canon == CANON_2: return "kind:2"
+        if shift and canon == CANON_3: return "kind:3"
+        if shift and canon == CANON_8: return "kind:4"
+        if shift and canon == CANON_7: return "kind:5"
+    ""
+
+pub fn item_part(item: text, i: i64) -> text:
+    # Number formats never hold "|", so a plain split is exact.
+    val parts = item.split("|")
+    if i < parts.len(): parts[i] else: ""
