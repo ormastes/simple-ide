@@ -329,3 +329,18 @@ Optional preview work runs under the document owner, drops stale results and
 activates providers outside the input path.
 
 [Simply shared infrastructure](https://github.com/ormastes/simply/blob/main/doc/plan/shared_infrastructure_api_and_repository_plan.md) · [Simple Media Editor plan](https://github.com/ormastes/simple-media-editor/blob/main/doc/03_plan/simple_media_editor_research_and_implementation_plan.md)
+
+### 3D workspace minimum
+
+Simple IDE mounts an optional 3D viewport and provides the scene/layer tree,
+material palette, inspector, viewport tools and accessible command routes.
+The Simple SDK owns rendering, physics, render targets and input capture.
+Drawable binds document revisions, object IDs, 3D strokes and view state to
+these interfaces.
+
+The first installed Object Workbench and Game Studio workflow must edit,
+undo and reopen a mesh/material revision, attach and retrace a layered
+stroke, and verify a resize in isolated Play Here. Rejected or canceled
+edits preserve both visible and collider state. Verify CPU-reference picks,
+one accelerated provider, stale pick-result rejection, render-target
+disposal and zero 3D/physics work at normal editor and Caret startup.
