@@ -82,5 +82,7 @@ dialog menu { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5
 }
 /* Landscape phone with the keyboard up: keep room for the text. */
 @media (max-height: 420px) {
-  .work footer, .work.slides:not(:has(.present)) .slide { display: none; }
+  .work footer { display: none; }
+  /* Apart: a web view that does not know :has drops the whole rule. */
+  .work.slides:not(:has(.present)) .slide { display: none; }
 }

@@ -26,6 +26,7 @@ sh_() { "$ADB" -s "$SERIAL" shell "$@" </dev/null; }
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/office-gui.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT INT TERM
 CHECKS=0
+API=$(sh_ getprop ro.build.version.sdk | tr -d '\r')
 STEP=start
 
 die() {
@@ -44,6 +45,11 @@ screen() {
         d = $0; sub(/.*content-desc="/, "", d); sub(/".*/, "", d)
         # Fields of a web page carry their label as the hint.
         if (d == "" && $0 ~ / hint="/) { d = $0; sub(/.* hint="/, "", d); sub(/".*/, "", d) }
+        # Android 10 and older dump no hint: use the id of the field. The cell
+        # field is then only known as "Cell", so its reference is not checked.
+        if (d == "" && $0 ~ /resource-id="search"/) d = "Search documents"
+        if (d == "" && $0 ~ /resource-id="editor"/) d = "Document text"
+        if (d == "" && $0 ~ /resource-id="cell"/) d = "Cell"
         b = $0; sub(/.*bounds="\[/, "", b); sub(/".*/, "", b); gsub(/[^0-9]+/, " ", b); split(b, p, " ")
         f = ($0 ~ /enabled="false"/ ? "off" : "on") ($0 ~ /focused="true"/ ? ",focus" : "")
         if (p[3] > p[1] && p[4] > p[2]) printf "%d %d\t%s\t%s\t%s\n", (p[1]+p[3])/2, (p[2]+p[4])/2, t, d, f
@@ -78,7 +84,8 @@ type_() { sh_ input text "'$(printf %s "$1" | sed 's/ /%s/g')'"; sleep 1; }
 key() { sh_ input keyevent "$1"; sleep 1; }
 shot() { [ -z "$SHOTS" ] || { sleep 1; "$ADB" -s "$SERIAL" exec-out screencap -p > "$SHOTS/$1.png"; }; }
 launch() { sh_ am start -W -n "$PKG/.MainActivity" >/dev/null; }
-cell() { tap "$1"; see "Cell $1"; type_ "$2"; key KEYCODE_ENTER; }
+cell_ready() { has "Cell $1" || { [ "$API" -le 29 ] && find_ Cell >/dev/null; }; }
+cell() { tap "$1"; until_ cell_ready "$1" || die "no field for $1"; CHECKS=$((CHECKS + 1)); type_ "$2"; key KEYCODE_ENTER; }
 
 rename_() {
     tap "Rename Untitled"; see "Cancel"; key KEYCODE_MOVE_END
