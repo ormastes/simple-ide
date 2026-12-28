@@ -3,8 +3,8 @@
 # painted controls and window key events. Each app edits, undoes, saves to disk
 # and reads the file back.
 use std.spec.{describe, it, expect}
-use std.io_runtime.{dir_create_all, file_exists}
-use app.office.gui_native_host.{office_native_state_new, office_native_click, office_native_mouse_down, office_native_mouse_move, office_native_mouse_up, office_native_type, office_native_handle_key_with_mods}
+use std.io_runtime.{dir_create_all, file_exists, env_set}
+use app.office.gui_native_host.{office_native_state_new, office_native_click, office_native_mouse_down, office_native_mouse_move, office_native_mouse_up, office_native_type, office_native_set_ime_preedit, office_native_flush_ime_preedit, office_native_handle_key_with_mods}
 use app.office.desktop.state.{OfficeNativeState, slide_text_of, doc_dirty, field_get, with_pending}
 use app.office.desktop.render.{render}
 use app.office.desktop.commands.{run_command, paste_cmd}
@@ -73,6 +73,9 @@ fn save_and_open(s: OfficeNativeState, name: text) -> OfficeNativeState:
     val opened = render(run_command(office_native_state_new("launcher", "software"), "openfile:" + path).0)
     expect(opened.active_app).to_equal(s.active_app)
     opened
+
+# Never touch the settings and pictures of the person running this.
+env_set("SIMPLE_OFFICE_HOME", "build/test_office_home")
 
 describe "Office desktop shell":
     it "opens each app from its launcher card and returns home":
@@ -239,6 +242,16 @@ describe "Word typing styles":
         expect(word_style_at(s.word, 10)).to_equal("bi")
         expect(word_style_at(s.word, 11)).to_equal("i")
 
+    it "keeps the styles for text composed by an input method":
+        var s = run_command(run_command(start("word"), "new!").0, "bold").0
+        s = office_native_set_ime_preedit(s, "하", 3, 3)
+        s = office_native_set_ime_preedit(s, "한", 3, 3)
+        s = office_native_flush_ime_preedit(s).0
+        s = office_native_set_ime_preedit(s, "글", 3, 3)
+        s = office_native_flush_ime_preedit(s).0
+        expect(s.word_text).to_equal("한글")
+        expect(word_style_at(s.word, 1) + word_style_at(s.word, 2)).to_equal("bb")
+
 describe "Sheets across sheets":
     it "reads another sheet, follows its new name and refuses a taken one":
         var s = run_command(start("sheets"), "tab:1").0
@@ -252,6 +265,9 @@ describe "Sheets across sheets":
         s = run_command(run_command(s, "tab:1").0, "goto:A1").0
         expect(cell_display_text(s.sheets[1].get_cell("A1"))).to_equal(total)
         expect(sheet_raw(s.sheets[1], "A1")).to_equal("='Plan B'!D3")
+        val back = save_and_open(s, "links.xlsx")
+        expect(sheet_raw(back.sheets[1], "A1")).to_equal("='Plan B'!D3")
+        expect(cell_display_text(back.sheets[1].get_cell("A1"))).to_equal(total)
 
 describe "Slides workflow":
     it "adds, edits, moves, undoes, presents, and keeps slides in a PPTX file":

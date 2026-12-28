@@ -1,5 +1,6 @@
 # Mail over the network: what goes on the wire, what comes back, and what the
 # app does when a server cannot be reached.
+use std.io_runtime.{env_set}
 use std.spec
 use app.office.mail.transport.{MailAccount, account_problem, message_text, message_from_wire, mail_date}
 use app.office.mail.message.{Email, EmailAddress}
@@ -22,6 +23,9 @@ fn with_account(port: text) -> OfficeNativeState:
     s = field_set(s, "acct_imap", "127.0.0.1")
     s = field_set(s, "acct_sport", port)
     field_set(s, "acct_iport", port)
+
+# Never touch the settings and pictures of the person running this.
+env_set("SIMPLE_OFFICE_HOME", "build/test_office_home")
 
 describe "Mail transport":
     it "says what is wrong with an account":

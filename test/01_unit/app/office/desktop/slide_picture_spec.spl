@@ -6,7 +6,7 @@ use app.office.desktop.input.{move_element}
 use app.office.desktop.state.{OfficeNativeState}
 use app.office.desktop.files.{save_losses}
 use app.office.desktop.geometry.{slide_canvas}
-use std.io_runtime.{file_read_bytes}
+use std.io_runtime.{file_read_bytes, env_set}
 use app.office.desktop.pptx_deck.{deck_file_bytes, deck_from_file}
 use app.office.desktop.slide_fill.{picture_size, scaled_pixels}
 use app.office.slides.slide.{SlideElement, SlideElementKind}
@@ -25,6 +25,9 @@ fn source(e: SlideElement) -> text:
     match e.kind:
         SlideElementKind.ImageEl(src, _): src
         _: ""
+
+# Never touch the settings and pictures of the person running this.
+env_set("SIMPLE_OFFICE_HOME", "build/test_office_home")
 
 describe "Pictures on slides":
     it "are inserted at their own size and undone":

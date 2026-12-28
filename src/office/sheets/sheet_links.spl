@@ -150,6 +150,8 @@ fn solve(sheets: [Sheet], at: i64) -> Sheet:
     work = recalculate_formula_cells(work)
     var done = Sheet.new(own.name)
     done.hidden_rows = own.hidden_rows
+    done.row_count = own.row_count
+    done.col_count = own.col_count
     for key in own.cells.keys():
         val c = own.get_cell(key)
         val expr = formula_of(c)
@@ -195,6 +197,8 @@ pub fn rename_links(sheets: [Sheet], old: text, name: text) -> [Sheet]:
         if linked(list[i]):
             var next = Sheet.new(list[i].name)
             next.hidden_rows = list[i].hidden_rows
+            next.row_count = list[i].row_count
+            next.col_count = list[i].col_count
             for key in list[i].cells.keys():
                 val c = list[i].get_cell(key)
                 match c.value:

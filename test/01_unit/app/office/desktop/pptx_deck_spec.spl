@@ -1,5 +1,6 @@
 # Slides saved as PPTX keep what the canvas shows; other programs' files come
 # in with their own geometry, colors and text.
+use std.io_runtime.{env_set}
 use std.spec
 use app.office.slides.slide.{Slide, SlideElement, SlideElementKind, SlideLayout, title_slide, content_slide}
 use app.office.desktop.pptx_deck.{deck_file_bytes, deck_from_file}
@@ -28,6 +29,9 @@ val REL: text = "http://schemas.openxmlformats.org/officeDocument/2006/relations
 
 fn rel(kind: text, target: text) -> text:
     "<Relationships><Relationship Id=\"rId1\" Type=\"" + REL + kind + "\" Target=\"" + target + "\"/></Relationships>"
+
+# Never touch the settings and pictures of the person running this.
+env_set("SIMPLE_OFFICE_HOME", "build/test_office_home")
 
 describe "Slides as PPTX":
     it "keep text, geometry, shapes, tables, colors, notes and transition":
