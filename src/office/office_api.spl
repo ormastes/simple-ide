@@ -101,7 +101,7 @@ fn macro_save_document(doc: RichDocument, path: text) -> bool:
 # cannot carry and refuses the save unless the caller opts in.
 # -------------------------------------------------------------------------
 
-enum WriterSaveError:
+pub enum WriterSaveError:
     LossySave(dropped: [text])
     UnsupportedFormat(format: text)
     WriteFailed(path: text)
@@ -223,7 +223,7 @@ fn writer_document_combinations(doc: RichDocument) -> [text]:
         out.push("styled_code_block")
     out
 
-fn writer_dropped_features(doc: RichDocument, format: text) -> [text]:
+pub fn writer_dropped_features(doc: RichDocument, format: text) -> [text]:
     """Features `doc` uses that `format` cannot represent, then the span
     combinations it flattens (see `writer_lost_combinations`)."""
     val supported = writer_format_features(format)
@@ -255,7 +255,7 @@ fn _writer_write(doc: RichDocument, path: text, format: text) -> bool:
         content = document_to_txt(doc)
     file_atomic_write_status(path, content) == 0
 
-fn writer_save_as(doc: RichDocument, path: text, format: text, allow_lossy: bool) -> Result<[text], WriterSaveError>:
+pub fn writer_save_as(doc: RichDocument, path: text, format: text, allow_lossy: bool) -> Result<[text], WriterSaveError>:
     """Export `doc` to `path` as `format`. Returns Ok(dropped) — the features
     lost in the export, [] for a lossless save. A lossy export is refused with
     Err(LossySave(dropped)) and NOTHING is written unless `allow_lossy` is
@@ -421,7 +421,7 @@ fn calc_workbook_features(workbook: Workbook, path: text) -> [text]:
             out.push(f)
     out
 
-fn calc_dropped_features(workbook: Workbook, format: text, path: text) -> [text]:
+pub fn calc_dropped_features(workbook: Workbook, format: text, path: text) -> [text]:
     val supported = calc_format_features(format)
     var dropped: [text] = []
     for f in calc_workbook_features(workbook, path):
@@ -443,7 +443,7 @@ fn _calc_write(workbook: Workbook, path: text, format: text) -> bool:
         return file_atomic_write_status(path, sheet_to_fods(sheet)) == 0
     file_atomic_write_status(path, sheet_to_csv(sheet)) == 0
 
-fn calc_save_as(workbook: Workbook, path: text, format: text, allow_lossy: bool) -> Result<[text], WriterSaveError>:
+pub fn calc_save_as(workbook: Workbook, path: text, format: text, allow_lossy: bool) -> Result<[text], WriterSaveError>:
     """Export `workbook` to `path` as `format`; same contract as
     `writer_save_as`: Ok(dropped) ([] = lossless), Err(LossySave(dropped))
     with nothing written unless `allow_lossy`, UnsupportedFormat for formats
@@ -541,7 +541,7 @@ fn slides_deck_features(deck: [Slide]) -> [text]:
             out.push(f)
     out
 
-fn slides_dropped_features(deck: [Slide], format: text) -> [text]:
+pub fn slides_dropped_features(deck: [Slide], format: text) -> [text]:
     val supported = slides_format_features(format)
     var dropped: [text] = []
     for f in slides_deck_features(deck):
@@ -549,7 +549,7 @@ fn slides_dropped_features(deck: [Slide], format: text) -> [text]:
             dropped.push(f)
     dropped
 
-fn slides_save_as(deck: [Slide], path: text, format: text, allow_lossy: bool) -> Result<[text], WriterSaveError>:
+pub fn slides_save_as(deck: [Slide], path: text, format: text, allow_lossy: bool) -> Result<[text], WriterSaveError>:
     """Export `deck` to `path` as `format`; same contract as
     `writer_save_as` (LossySave refusal writes nothing unless
     `allow_lossy`; odp/pdf have no exporter -> UnsupportedFormat)."""

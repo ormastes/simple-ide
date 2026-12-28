@@ -125,17 +125,17 @@ fn _odf_count_decimals(fmt: text) -> i32:
     """Zeros after the decimal point in an Excel format ('0.00' -> 2)."""
     var i = 0
     var dot = -1
-    while i < fmt.len():
+    while i < fmt.byte_len():
         if fmt.slice(i, i + 1) == ".":
             dot = i
-            i = fmt.len()
+            i = fmt.byte_len()
         else:
             i = i + 1
     if dot < 0:
         return 0
     var n = 0
     var j = dot + 1
-    while j < fmt.len() and fmt.slice(j, j + 1) == "0":
+    while j < fmt.byte_len() and fmt.slice(j, j + 1) == "0":
         n = n + 1
         j = j + 1
     n

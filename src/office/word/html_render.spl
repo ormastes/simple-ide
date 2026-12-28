@@ -74,16 +74,32 @@ fn render_spans_html_with_comments(spans: [TextSpan], comments: [CommentDef]) ->
         out = "{out}{_render_span_html(span, comments)}"
     out
 
+fn _inline_css(css: text, kind: BlockKind) -> text:
+    """The block's CSS, safe inside style="...": a quoted font name ended the
+    attribute and dropped every style after it. The theme's font is for
+    code; other blocks take the page's font."""
+    var out: [text] = []
+    for rule in css.split(";"):
+        val r = rule.trim()
+        if r != "" and (kind == BlockKind.CodeBlock or not r.starts_with("font-family")):
+            out.push(r.replace("\"", "'"))
+    if kind == BlockKind.BulletItem:
+        out.push("margin-top: 0")
+        out.push("margin-bottom: 0")
+    out.join("; ") + ";"
+
 fn _render_block_html_with_comments(block: DocBlock, comments: [CommentDef]) -> text:
     val tag = _block_style_tag(block.kind)
     val content = render_spans_html_with_comments(block.spans, comments)
     val style = resolve_style(tag, [])
-    val css = style_to_css_text(style)
+    val css = _inline_css(style_to_css_text(style), block.kind)
     match block.kind:
         case Quote:
             return "<blockquote class=\"{tag}\" style=\"{css}\">{content}</blockquote>"
         case CodeBlock:
             return "<pre class=\"{tag}\" style=\"{css}\"><code>{content}</code></pre>"
+        case BulletItem:
+            return "<ul class=\"{tag}\" style=\"{css}\"><li>{content}</li></ul>"
         _:
             return "<div class=\"{tag}\" style=\"{css}\">{content}</div>"
 
@@ -180,7 +196,7 @@ fn _footnote_def_li_html(block: DocBlock) -> text:
     val content = _html_escape(spans_to_plain_text(block.spans))
     "<li id=\"fn{fid}\">{content}</li>"
 
-fn render_document_html(doc: RichDocument) -> text:
+pub fn render_document_html(doc: RichDocument) -> text:
     """Render a whole rich-text document as a styled HTML article."""
     var out = "<article class=\"document\">"
     var table_rows: [text] = []

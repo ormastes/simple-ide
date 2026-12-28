@@ -20,7 +20,7 @@ struct ComposeDraft:
 # Draft Constructors
 # =========================================================================
 
-fn new_draft() -> ComposeDraft:
+pub fn new_draft() -> ComposeDraft:
     """Create an empty compose draft."""
     return ComposeDraft(
         to: "",
@@ -29,7 +29,7 @@ fn new_draft() -> ComposeDraft:
         body: ""
     )
 
-fn reply_draft(email: Email) -> ComposeDraft:
+pub fn reply_draft(email: Email) -> ComposeDraft:
     """Create a reply draft pre-filled with sender and quoted body."""
     val from_display = email_address_display(email.from_addr)
     val quoted_body = "\n\n--- Original Message ---\nFrom: {from_display}\n\n{email.body}"
@@ -41,7 +41,7 @@ fn reply_draft(email: Email) -> ComposeDraft:
         body: quoted_body
     )
 
-fn forward_draft(email: Email) -> ComposeDraft:
+pub fn forward_draft(email: Email) -> ComposeDraft:
     """Create a forward draft pre-filled with original body."""
     val from_display = email_address_display(email.from_addr)
     val fwd_body = "\n\n--- Forwarded Message ---\nFrom: {from_display}\nSubject: {email.subject}\n\n{email.body}"

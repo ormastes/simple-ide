@@ -1,0 +1,119 @@
+#![allow(primitive_api)]
+# reason: these modules pass pixels, colours, text offsets and command ids to each other.
+# One frame of the Office desktop: state in, pixels and hit boxes out.
+
+use app.office.desktop.state.{OfficeNativeState, OfficeNativeFrame, office_native_ime_allowed}
+use app.office.desktop.ui.{ui_create, office_pal, hit_at}
+use app.office.desktop.geometry.{caret_box, word_flow, word_pages}
+use app.office.desktop.view_shell.{draw_menu_bar, draw_open_menu, draw_toolbar, draw_status, draw_dialog, hint_for}
+use app.office.desktop.view_docs.{draw_word, draw_sheets, draw_slides, short_num}
+use app.office.desktop.view_home.{draw_home, draw_counter, draw_mail, draw_planner, draw_preview}
+use app.office.desktop.sheet_ops.{area_stats, area_text}
+use app.office.desktop.commands.{selected_area}
+use std.gc_async_mut.gpu.engine2d.engine.{Engine2D}
+
+# The live engine. Creating a GPU device per frame costs more than the frame.
+var _engine: [Engine2D] = []
+var _engine_key: text = ""
+
+fn engine_for(w: i64, h: i64, backend: text) -> Engine2D:
+    val key = backend + ":" + w.to_text() + "x" + h.to_text()
+    if key != _engine_key:
+        if _engine.len() > 0:
+            var old = _engine[0]
+            old.shutdown()
+        # On Metal this draws on the GPU only, without a second CPU copy.
+        _engine = [Engine2D.create_with_backend_fast(w.to_i32(), h.to_i32(), backend)]
+        _engine_key = key
+    _engine[0]
+
+pub fn word_count(s: text) -> i64:
+    var n: i64 = 0
+    var in_word = false
+    for b in s.bytes():
+        val c = b.to_i64()
+        # Table pipes and rules are markup, not words.
+        val gap = c == 32 or c == 10 or c == 9 or c == 13 or c == 124 or c == 45
+        if not gap and not in_word:
+            n = n + 1
+        in_word = not gap
+    n
+
+pub fn status_detail(s: OfficeNativeState) -> text:
+    match s.active_app:
+        "word":
+            val pages = word_pages(word_flow(s, s.word_text))
+            pages.to_text() + (if pages == 1: " page" else: " pages") + "     " + word_count(s.word_text).to_text() + " words     " + s.word_zoom.to_text() + "%"
+        "sheets":
+            val a = selected_area(s)
+            val st = area_stats(s.sheet_session.sheet, a)
+            if a.c0 == a.c1 and a.r0 == a.r1:
+                "Sheet " + (s.sheet_idx + 1).to_text() + " of " + s.sheets.len().to_text()
+            elif st.0 == 0:
+                area_text(a) + "     Count " + st.1.to_text()
+            else:
+                area_text(a) + "     Average " + short_num(st.2 / st.0.to_f64()) + "     Count " + st.1.to_text() + "     Sum " + short_num(st.2)
+        "slides": "Slide " + (s.slide_index + 1).to_text() + " of " + s.deck.len().to_text()
+        "mail":
+            var n: i64 = 0
+            for m in s.emails:
+                if not m.read and m.folder == "Inbox":
+                    n = n + 1
+            n.to_text() + " unread     Local mailbox"
+        "planner":
+            var done: i64 = 0
+            for t in s.project.tasks:
+                if t.column == "Done":
+                    done = done + 1
+            s.project.title + "     " + done.to_text() + " of " + s.project.tasks.len().to_text() + " done"
+        _: ""
+
+pub fn render(state: OfficeNativeState) -> OfficeNativeState:
+    """Paint `state` and return it with the new frame, hit boxes and caret."""
+    var s = state
+    val dw = s.win_w * s.scale / 1000
+    val dh = s.win_h * s.scale / 1000
+    var eng = engine_for(dw, dh, s.backend)
+    val pal = office_pal(s.theme_id, s.active_app)
+    var ui = ui_create(eng, s.scale, s.win_w, s.win_h, pal, s.mouse_x, s.mouse_y)
+    eng.clear(pal.desk)
+    if s.presenting and s.active_app == "slides":
+        draw_slides(ui, s)
+    else:
+        # Toolbar hover text needs the previous frame's boxes.
+        val hint = if s.dlg == "" and s.menu_open < 0: hint_for(s, hit_at(s.hits, s.mouse_x, s.mouse_y).id) else: ""
+        if s.preview:
+            draw_preview(ui, s)
+        else:
+            match s.active_app:
+                "word": draw_word(ui, s)
+                "sheets": draw_sheets(ui, s)
+                "slides": draw_slides(ui, s)
+                "mail": draw_mail(ui, s)
+                "planner": draw_planner(ui, s)
+                "counter": draw_counter(ui, s)
+                _: draw_home(ui, s)
+            if s.active_app != "launcher" and s.active_app != "counter":
+                draw_toolbar(ui, s)
+        draw_menu_bar(ui, s)
+        var shown = s
+        if hint != "":
+            shown.status = hint
+        draw_status(ui, shown, status_detail(s))
+        draw_open_menu(ui, s)
+        draw_dialog(ui, s)
+    val rb = eng.read_pixels_with_source()
+    eng.present()
+    s.last_frame = OfficeNativeFrame(
+        pixels: rb.pixels, width: dw.to_i32(), height: dh.to_i32(), checksum: rb.checksum,
+        resolved_backend: eng.backend_name(), readback_source: rb.source
+    )
+    s.hits = ui.hits
+    s.render_count = s.render_count + 1
+    s.ime_allowed = office_native_ime_allowed(s)
+    val box = caret_box(s)
+    s.ime_cursor_x = box.0
+    s.ime_cursor_y = box.1
+    s.ime_cursor_w = box.2
+    s.ime_cursor_h = box.3
+    s

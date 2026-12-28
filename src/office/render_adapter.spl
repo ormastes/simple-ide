@@ -246,7 +246,7 @@ fn _sheet_cell_html_formatted(sheet: Sheet, formats: SheetFormats, ref_str: text
         return "<td style=\"border: 1px solid #d0d7de; padding: 6px 12px;\">{display}</td>"
     "<td style=\"border: 1px solid #d0d7de; padding: 6px 12px; {extra_css}\">{display}</td>"
 
-fn render_sheet_html_formatted(sheet: Sheet, formats: SheetFormats, rules: [CondRule]) -> text:
+pub fn render_sheet_html_formatted(sheet: Sheet, formats: SheetFormats, rules: [CondRule]) -> text:
     """Like `render_sheet_html_with_rules`, but also applies per-cell number
     formats and static bold/bg/fg styling from `formats`. Conditional-format
     rule CSS from `rules` is merged in after the static format CSS, so it

@@ -19,6 +19,9 @@ use app.office.gui_native_host.{
     office_native_ime_cursor_area,
     office_native_selected_text
 }
+use app.office.desktop.geometry.{hit_box, col_x, row_y}
+use app.office.desktop.state.{slide_text_of}
+use app.office.desktop.commands.{run_command}
 use nogc_sync_mut.ui.gui_renderer.{
     GuiWindowEvent,
     GUI_EVT_UNFOCUSED,
@@ -110,6 +113,21 @@ fn _off_move(x: f64, y: f64) -> GuiWindowEvent:
         y: y
     )
 
+# Centre of a painted control.
+fn _mid(st: OfficeNativeState, id: text) -> (f64, f64):
+    val b = hit_box(st.hits, id)
+    ((b.x + b.w / 2).to_f64(), (b.y + b.h / 2).to_f64())
+
+# Where the caret stands when it is at a codepoint of the active text.
+fn _caret_at(st: OfficeNativeState, cp: i64) -> (f64, f64):
+    var s = st
+    s.text_cursor_cp = cp
+    val b = office_native_ime_cursor_area(s)
+    (b.0.to_f64(), (b.1 + b.3 / 2).to_f64())
+
+fn _title(st: OfficeNativeState) -> text:
+    slide_text_of(st)
+
 describe "Office native host: IME allowed & cursor area tracking":
 
     it "enables IME on Word/Sheets/Slides and disables it on Launcher/Counter":
@@ -151,11 +169,13 @@ describe "Office native host: Sheets IME flush on cell change, Enter, Tab & blur
         expect(st.sheet_session.selected_ref).to_equal("C2")
         expect(cell_display_text(st.sheet_session.sheet.get_cell("B2"))).to_equal("합계")
 
-        # Compose CJK in C2 and click cell A4 (x = 18+52+20=90, y = 138+4*34+10=284)
+        # Compose CJK in C2 and click cell A4
+        val a4_x = (col_x(st, 0) + 20).to_f64()
+        val a4_y = (row_y(st, 3) + 10).to_f64()
         st = office_native_apply_event(st, _off_ime("日本語", 0, 9), "").0
         expect(st.ime_preedit).to_equal("日本語")
-        st = office_native_apply_event(st, _off_mouse(90.0, 284.0, true), "").0
-        st = office_native_apply_event(st, _off_mouse(90.0, 284.0, false), "").0
+        st = office_native_apply_event(st, _off_mouse(a4_x, a4_y, true), "").0
+        st = office_native_apply_event(st, _off_mouse(a4_x, a4_y, false), "").0
         expect(st.ime_preedit).to_equal("")
         expect(st.sheet_session.selected_ref).to_equal("A4")
         expect(cell_display_text(st.sheet_session.sheet.get_cell("C2"))).to_equal("日本語")
@@ -182,13 +202,14 @@ describe "Office native host: Word & Slides drag selection, Delete/Backspace & c
         st = office_native_apply_event(st, _off_text("hello world"), "").0
         expect(st.word_text).to_equal("hello world")
 
-        # Word canvas text starts at x = 278, y = 184, char width = 8
-        # Drag cols 6..11 (x = 326..366) -> selects "world"
-        st = office_native_apply_event(st, _off_mouse(326.0, 190.0, true), "").0
+        # Drag from before "world" to its end.
+        val from = _caret_at(st, 6)
+        val to = _caret_at(st, 11)
+        st = office_native_apply_event(st, _off_mouse(from.0, from.1, true), "").0
         expect(st.text_dragging).to_equal(true)
-        st = office_native_apply_event(st, _off_move(366.0, 190.0), "").0
+        st = office_native_apply_event(st, _off_move(to.0, to.1), "").0
         expect(office_native_selected_text(st)).to_equal("world")
-        st = office_native_apply_event(st, _off_mouse(366.0, 190.0, false), "").0
+        st = office_native_apply_event(st, _off_mouse(to.0, to.1, false), "").0
         expect(st.text_dragging).to_equal(false)
 
         # Type-to-replace "world" with Korean "세계"
@@ -210,10 +231,11 @@ describe "Office native host: Word & Slides drag selection, Delete/Backspace & c
 
     it "wires OS clipboard Cmd/Ctrl+C/X/V on Word and Slides without double-firing TEXT_INPUT":
         var st = office_native_state_new("slides", "software")
-        # Focus slide title (stage_x + 36 = 260, y = 156)
-        st = office_native_apply_event(st, _off_mouse(260.0, 156.0, true), "").0
-        st = office_native_apply_event(st, _off_mouse(260.0, 156.0, false), "").0
-        expect(st.slide_focus_field).to_equal("title")
+        # The first slide opens with its title selected; click inside it.
+        val title_at = _caret_at(st, 3)
+        st = office_native_apply_event(st, _off_mouse(title_at.0, title_at.1, true), "").0
+        st = office_native_apply_event(st, _off_mouse(title_at.0, title_at.1, false), "").0
+        expect(st.slide_el).to_equal(0)
 
         # Select all + Copy
         st = office_native_apply_event(st, _off_key(CANON_A, 2), "").0
@@ -222,25 +244,25 @@ describe "Office native host: Word & Slides drag selection, Delete/Backspace & c
         expect(cp_res.2).to_equal("Quarterly Architecture")
         # Paired TEXT_INPUT "c" suppressed
         st = office_native_apply_event(st, _off_text("c"), "").0
-        expect(st.slide_titles[0]).to_equal("Quarterly Architecture")
+        expect(_title(st)).to_equal("Quarterly Architecture")
 
         # Cut selection
         val cut_res = office_native_apply_event(st, _off_key(CANON_X, 2), "")
         st = cut_res.0
         expect(cut_res.2).to_equal("Quarterly Architecture")
-        expect(st.slide_titles[0]).to_equal("")
+        expect(_title(st)).to_equal("")
 
         # Paste OS clipboard UTF-8 text (multilingual)
         st = office_native_apply_event(st, _off_key(CANON_V, 2), "슬라이드 日本語 العربية").0
-        expect(st.slide_titles[0]).to_equal("슬라이드 日本語 العربية")
+        expect(_title(st)).to_equal("슬라이드 日本語 العربية")
         # Paired TEXT_INPUT "v" suppressed
         st = office_native_apply_event(st, _off_text("v"), "").0
-        expect(st.slide_titles[0]).to_equal("슬라이드 日本語 العربية")
+        expect(_title(st)).to_equal("슬라이드 日本語 العربية")
 
         # Delete selection forward after Cmd+A
         st = office_native_apply_event(st, _off_key(CANON_A, 8), "").0
         st = office_native_apply_event(st, _off_key(CANON_DELETE), "").0
-        expect(st.slide_titles[0]).to_equal("")
+        expect(_title(st)).to_equal("")
 
 describe "Office native host: Carbon review regressions (undo/redo, IME flush, Up/Down, KeyUp suppress)":
 
@@ -300,6 +322,9 @@ describe "Office native host: Carbon review regressions (undo/redo, IME flush, U
         var w = office_native_state_new("word", "software")
         w = office_native_apply_event(w, _off_key(CANON_A, 8), "").0
         w = office_native_apply_event(w, _off_key(CANON_BACKSPACE), "").0
+        # The emptied first line is still a heading; both lines need one size
+        # for the caret to keep its column.
+        w = run_command(w, "kind:0").0
         w = office_native_apply_event(w, _off_text("hello\nworld"), "").0
         # Caret is at end of line 1 ("world", cp 11, col 5); preedit "한" -> flush on UP -> "hello\nworld한", move to line 0 end (cp 5)
         w = office_native_apply_event(w, _off_ime("한", 0, 3), "").0
@@ -308,10 +333,11 @@ describe "Office native host: Carbon review regressions (undo/redo, IME flush, U
         expect(w.word_text).to_equal("hello\nworld한")
         expect(w.text_cursor_cp).to_equal(5)
 
-        # Shift+Down extends selection from line 0 col 5 to line 1 col 5
+        # Shift+Down extends the selection to the caret stop nearest below;
+        # letters differ in width, so only the line is fixed.
         w = office_native_apply_event(w, _off_key(CANON_DOWN, 1), "").0
-        expect(w.text_cursor_cp).to_equal(11)
-        expect(office_native_selected_text(w)).to_equal("\nworld")
+        expect(w.text_cursor_cp >= 9 and w.text_cursor_cp <= 12).to_equal(true)
+        expect(office_native_selected_text(w).starts_with("\nwor")).to_equal(true)
 
         # Sheets: CANON_DOWN moves B2 -> B3, CANON_UP moves B3 -> B2 (flushing IME + committing pending)
         var sh = office_native_state_new("sheets", "software")

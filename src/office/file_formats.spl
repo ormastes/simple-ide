@@ -186,11 +186,11 @@ fn _ordered_marker_len(line: text) -> i32:
     """Length of a leading `<digits>. ` ordered-list marker (e.g. "1. ",
     "10. "), or -1 if the line doesn't start with one."""
     var i = 0
-    while i < line.len() and _ff_is_digit(line.slice(i, i + 1)):
+    while i < line.byte_len() and _ff_is_digit(line.slice(i, i + 1)):
         i = i + 1
     if i == 0:
         return -1
-    if i + 1 < line.len() and line.slice(i, i + 1) == "." and line.slice(i + 1, i + 2) == " ":
+    if i + 1 < line.byte_len() and line.slice(i, i + 1) == "." and line.slice(i + 1, i + 2) == " ":
         return i + 2
     -1
 
@@ -240,7 +240,7 @@ fn _md_block(line: text, comment_start: i32) -> MdBlockResult:
     val r = parse_inline_spans(line.trim(), comment_start)
     MdBlockResult(block: DocBlock(kind: BlockKind.Paragraph, spans: r.spans), comments: r.comments)
 
-fn parse_markdown_document(content: text, title: text) -> RichDocument:
+pub fn parse_markdown_document(content: text, title: text) -> RichDocument:
     """Parse a markdown subset (#/##/### headings, -/* bullets, > quote, ``` code
     fences, paragraphs) into a RichDocument the HTML renderer can style."""
     var doc = RichDocument.new(title)
@@ -366,7 +366,7 @@ fn _csv_store_field(sheet: Sheet, col: i32, row: i32, field: text, quoted: bool)
         s.set_value("{col_to_letter(col)}{row + 1}", value)
     s
 
-fn parse_csv_sheet(content: text, name: text) -> Sheet:
+pub fn parse_csv_sheet(content: text, name: text) -> Sheet:
     """Parse RFC 4180 CSV text into a Sheet, records top-to-bottom, fields
     left-to-right from A1. A field that STARTS with a double quote is quoted:
     it may hold commas, line breaks and `""` (one literal quote). A quote
@@ -544,7 +544,7 @@ fn _ff_strip_dollars(s: text) -> text:
     """Drop `$` absolute-reference markers so `$A$1` scans as `A1`."""
     var out = ""
     var i = 0
-    while i < s.len():
+    while i < s.byte_len():
         val c = s.slice(i, i + 1)
         if c != "$":
             out = out + c
@@ -561,7 +561,7 @@ fn _ff_formula_ref_tokens(expr: text) -> [text]:
     for the only caller — `_ff_dep_plan` keeps an edge only when the
     named cell actually exists AND holds a formula."""
     val src = _ff_strip_dollars(expr)
-    val n = src.len()
+    val n = src.byte_len()
     var out: [text] = []
     var in_str = false
     var i = 0
@@ -619,11 +619,11 @@ fn _ff_is_numeric_display(s: text) -> bool:
     """Whether a cached display is a plain number, so it can stand in for the
     formula during this pass. Error strings (`#CIRC!`, `#SPILL!`, `#DIV/0!`) and
     text results deliberately fail this test and are left as formulas."""
-    if s.len() == 0:
+    if s.byte_len() == 0:
         return false
     var i = 0
     var digits = 0
-    while i < s.len():
+    while i < s.byte_len():
         val c = s.slice(i, i + 1)
         if _ff_is_digit_ch(c):
             digits = digits + 1
@@ -704,7 +704,7 @@ fn _ff_dep_plan(sheet: Sheet, keys: [text]) -> FfDepPlan:
         b = b + 1
     FfDepPlan(order: order, circular: bad)
 
-fn recalculate_formula_cells(sheet: Sheet) -> Sheet:
+pub fn recalculate_formula_cells(sheet: Sheet) -> Sheet:
     """Recalculate every formula cell, caching its display value, so `=A1+B1`
     shows its computed result instead of the raw formula text. Returns the
     recalculated sheet — callers must use the return value, because the
@@ -851,7 +851,7 @@ fn _csv_field(value: text) -> text:
     val escaped = value.replace(q, "{q}{q}")
     "{q}{escaped}{q}"
 
-fn sheet_to_csv(sheet: Sheet) -> text:
+pub fn sheet_to_csv(sheet: Sheet) -> text:
     """Serialize a Sheet to CSV text from A1 through the used range's
     bottom-right corner, so leading empty rows/columns keep cell positions
     on reload. Fields are quoted per RFC 4180."""

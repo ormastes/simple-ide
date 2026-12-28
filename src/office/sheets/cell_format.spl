@@ -25,7 +25,7 @@ use app.office.sheets.cell.{Cell, CellValue, cell_display_text}
 # Format Spec
 # =========================================================================
 
-struct FormatSpec:
+pub struct FormatSpec:
     """A single cell's display format and styling.
 
     Fields:
@@ -50,17 +50,17 @@ fn default_format_spec() -> FormatSpec:
 # Sheet Formats Container
 # =========================================================================
 
-struct SheetFormats:
+pub struct SheetFormats:
     """A1-ref -> FormatSpec mapping, stored as parallel arrays (see module
     docstring for why this is not a `Dict<text, FormatSpec>` field)."""
     keys: [text]
     specs: [FormatSpec]
 
-fn empty_sheet_formats() -> SheetFormats:
+pub fn empty_sheet_formats() -> SheetFormats:
     """An empty format container with no per-cell overrides."""
     SheetFormats(keys: [], specs: [])
 
-fn formats_set(formats: SheetFormats, cell_a1: text, spec: FormatSpec) -> SheetFormats:
+pub fn formats_set(formats: SheetFormats, cell_a1: text, spec: FormatSpec) -> SheetFormats:
     """Set (or replace) the format for one cell. Returns a new SheetFormats;
     aggregates in this language copy on assignment, so callers must use the
     returned container."""
@@ -80,7 +80,7 @@ fn formats_set(formats: SheetFormats, cell_a1: text, spec: FormatSpec) -> SheetF
         specs.push(spec)
     SheetFormats(keys: keys, specs: specs)
 
-fn formats_get(formats: SheetFormats, cell_a1: text) -> FormatSpec:
+pub fn formats_get(formats: SheetFormats, cell_a1: text) -> FormatSpec:
     """Look up a cell's format, or the general/default spec if unset."""
     val key = cell_a1.upper()
     var i = 0
@@ -106,7 +106,7 @@ fn sheet_set_number_format(formats: SheetFormats, cell_a1: text, code: text) -> 
 # Display / CSS
 # =========================================================================
 
-fn format_cell_display(sheet: Sheet, formats: SheetFormats, cell_a1: text) -> text:
+pub fn format_cell_display(sheet: Sheet, formats: SheetFormats, cell_a1: text) -> text:
     """Display text for a cell honoring its number format, if any.
 
     Non-numeric cells (and numeric cells with num_fmt == "") fall back to the
@@ -117,9 +117,23 @@ fn format_cell_display(sheet: Sheet, formats: SheetFormats, cell_a1: text) -> te
         match cell.value:
             CellValue.NumberVal(v):
                 return _cf_excel_format(v, spec.num_fmt)
+            CellValue.FormulaVal(_, cached):
+                if text_is_number(cached):
+                    return _cf_excel_format(cached.to_f64(), spec.num_fmt)
             _:
                 pass
     cell_display_text(cell)
+
+pub fn text_is_number(s: text) -> bool:
+    """True for a plain decimal such as a formula's cached "-12.5" or "1e6"."""
+    var digits = false
+    for b in s.bytes():
+        val c = b.to_i64()
+        if c >= 48 and c <= 57:
+            digits = true
+        elif c != 46 and c != 45 and c != 43 and c != 101 and c != 69:
+            return false
+    digits
 
 fn format_cell_css(formats: SheetFormats, cell_a1: text) -> text:
     """Inline CSS fragment for a cell's bold/bg/fg overrides, e.g.
@@ -156,7 +170,7 @@ fn _cf_find_marker(s: text, marker: text, from: i32) -> i32:
     """Index of the next occurrence of marker at or after `from`, or -1."""
     var i = from
     val mlen = marker.byte_len()
-    while i + mlen <= s.len():
+    while i + mlen <= s.byte_len():
         if s.slice(i, i + mlen) == marker:
             return i
         i = i + 1
@@ -169,7 +183,7 @@ fn _cf_count_decimals_in_fmt(fmt: text) -> i32:
         return 0
     var n = 0
     var i = dot + 1
-    while i < fmt.len() and fmt.slice(i, i + 1) == "0":
+    while i < fmt.byte_len() and fmt.slice(i, i + 1) == "0":
         n = n + 1
         i = i + 1
     n

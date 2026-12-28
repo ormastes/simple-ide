@@ -74,7 +74,8 @@ fn build_calendar_view(project: Project, year: i32, month: i32) -> WidgetNode:
 # Date Calculation
 # =========================================================================
 
-fn days_in_month(year: i32, month: i32) -> i32:
+@allow(primitive_api)  # reason: shared with the desktop views, which pass cell text and indexes
+pub fn days_in_month(year: i32, month: i32) -> i32:
     """Return the number of days in the given month of the given year."""
     match month:
         1: return 31
@@ -94,7 +95,8 @@ fn days_in_month(year: i32, month: i32) -> i32:
         12: return 31
         _: return 30
 
-fn first_day_of_week(year: i32, month: i32) -> i32:
+@allow(primitive_api)  # reason: shared with the desktop views, which pass cell text and indexes
+pub fn first_day_of_week(year: i32, month: i32) -> i32:
     """Return the day of week for the first of the month. 0=Mon, 6=Sun.
 
     Uses Zeller-like formula adapted for Monday-start weeks.

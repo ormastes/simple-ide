@@ -1017,14 +1017,14 @@ fn pivot_gui_step(session: PivotGuiSession, key: text) -> PivotGuiStepResult:
 val SHEET_GUI_CELL_WIDTH: i32 = 18
 val SHEET_GUI_ROWHDR_WIDTH: i32 = 10
 
-struct SheetGuiSession:
+pub struct SheetGuiSession:
     sheet: Sheet
     selected_ref: text
     pending_input: text   # uncommitted typed buffer for selected_ref; "" = none
     view_top_row: i32     # 1-based first GRID row of the current viewport window
     view_left_col: i32    # 1-based first GRID column of the window (1 = column A)
 
-fn session_new(sheet: Sheet, selected_ref: text) -> SheetGuiSession:
+pub fn session_new(sheet: Sheet, selected_ref: text) -> SheetGuiSession:
     """Start a GUI session over `sheet` with `selected_ref` (e.g. "D2")
     already selected, and the viewport window anchored at the top-left
     corner (view_top_row=1, view_left_col=1 -- column A). That default
@@ -1034,7 +1034,8 @@ fn session_new(sheet: Sheet, selected_ref: text) -> SheetGuiSession:
     whole sheet, no scroll ever triggers."""
     SheetGuiSession(sheet: sheet, selected_ref: selected_ref, pending_input: "", view_top_row: 1, view_left_col: 1)
 
-fn session_select(session: SheetGuiSession, ref_str: text, view_rows: i32, view_cols: i32) -> SheetGuiSession:
+@allow(primitive_api)  # reason: shared with the desktop views, which pass cell text and indexes
+pub fn session_select(session: SheetGuiSession, ref_str: text, view_rows: i32, view_cols: i32) -> SheetGuiSession:
     """Move the selection to `ref_str`. Discards any uncommitted pending
     buffer (a selection change abandons in-progress typing, same as an
     arrow-key move via session_key -- only "enter" commits). `view_rows`/
@@ -1054,7 +1055,7 @@ fn session_select(session: SheetGuiSession, ref_str: text, view_rows: i32, view_
         new_left = new_left0 + 1
     SheetGuiSession(sheet: session.sheet, selected_ref: ref_str, pending_input: "", view_top_row: new_top, view_left_col: new_left)
 
-fn session_edit(session: SheetGuiSession, ref_str: text, new_text: text) -> SheetGuiSession:
+pub fn session_edit(session: SheetGuiSession, ref_str: text, new_text: text) -> SheetGuiSession:
     """Set `ref_str`'s raw content to `new_text` (replacing whatever was
     there before, formula or literal), recalculate every formula cell in the
     sheet, and return a NEW session with the recalculated sheet. The

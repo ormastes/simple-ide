@@ -11,12 +11,13 @@
 # ponytail: character-run styling (bold/italic spans) imports as plain text;
 # add run-property scanning when styled import matters.
 
-use std.nogc_sync_mut.archive.zip.{zip_extract, zip_extract_text, zip_write_stored, zip_text_file, ZipFile}
+use std.nogc_sync_mut.archive.zip.{zip_extract, zip_write_stored, ZipFile}
+use app.office.zip_text.{zip_extract_text, zip_text_file}
 use common.rich_text.attributed_text.{RichDocument, DocBlock, BlockKind, TextSpan, InlineStyle, CommentDef, RevisionDef, revision_def_for, spans_to_plain_text}
 use app.office.odf_export.{document_to_fodt, sheet_to_fods}
 use app.office.file_formats.{parse_inline_spans, recalculate_formula_cells}
 use app.office.sheets.spreadsheet.{Sheet}
-use app.office.sheets.cell.{col_to_letter, parse_cell_ref, CellValue}
+use app.office.sheets.cell.{col_to_letter, parse_cell_ref, Cell, CellValue, default_style}
 use app.office.sheets.cell_format.{FormatSpec, SheetFormats, empty_sheet_formats, formats_get, formats_set}
 
 # rt_file_* externs already back the compiler's own file IO (see
@@ -45,7 +46,7 @@ fn _strip_tags(s: text) -> text:
     var out = ""
     var i = 0
     var in_tag = false
-    while i < s.len():
+    while i < s.byte_len():
         val ch = s.slice(i, i + 1)
         if ch == "<":
             in_tag = true
@@ -86,7 +87,7 @@ fn odt_content_to_document(content_xml: text, title: text) -> RichDocument:
     """Parse ODF content.xml into a RichDocument (headings, paragraphs, lists)."""
     var doc = RichDocument.new(title)
     var i = 0
-    while i < content_xml.len():
+    while i < content_xml.byte_len():
         val h = _find_from(content_xml, "<text:h", i)
         val p = _find_from(content_xml, "<text:p", i)
         if h < 0 and p < 0:
@@ -117,7 +118,8 @@ fn _max0(v: i32) -> i32:
         return 0
     v
 
-fn odt_bytes_to_document(zip_bytes: [u8], title: text) -> RichDocument:
+@allow(primitive_api)  # reason: shared with the desktop views, which pass cell text and indexes
+pub fn odt_bytes_to_document(zip_bytes: [u8], title: text) -> RichDocument:
     """Import a real .odt file (zip container) into a RichDocument."""
     odt_content_to_document(zip_extract_text(zip_bytes, "content.xml"), title)
 
@@ -212,7 +214,7 @@ fn _docx_runs_in(region: text) -> [TextSpan]:
     skipped, same as any other run with no extractable content."""
     var spans: [TextSpan] = []
     var i = 0
-    while i < region.len():
+    while i < region.byte_len():
         val r = _find_from(region, "<w:r>", i)
         val r2 = _find_from(region, "<w:r ", i)
         val start = if r >= 0 and (r2 < 0 or r < r2): r else: r2
@@ -294,7 +296,7 @@ fn _docx_para_spans_in(para_xml: text, rels: [_DocxRelEntry], start_id: i32) -> 
     var revisions: [RevisionDef] = []
     var next_id = start_id
     var i = 0
-    while i < para_xml.len():
+    while i < para_xml.byte_len():
         val h = _find_from(para_xml, "<w:hyperlink", i)
         val cs = _find_from(para_xml, "<w:commentRangeStart", i)
         val ins_s = _find_from(para_xml, "<w:ins ", i)
@@ -311,7 +313,7 @@ fn _docx_para_spans_in(para_xml: text, rels: [_DocxRelEntry], start_id: i32) -> 
         if marker < 0:
             for sp in _docx_runs_in(para_xml.slice(i, para_xml.byte_len())):
                 spans.push(sp)
-            i = para_xml.len()
+            i = para_xml.byte_len()
             continue
         for sp in _docx_runs_in(para_xml.slice(i, marker)):
             spans.push(sp)
@@ -331,7 +333,7 @@ fn _docx_para_spans_in(para_xml: text, rels: [_DocxRelEntry], start_id: i32) -> 
             if mark_tag_end < 0:
                 for sp in _docx_runs_in(para_xml.slice(marker, para_xml.byte_len())):
                     spans.push(sp)
-                i = para_xml.len()
+                i = para_xml.byte_len()
                 continue
             val open_tag = para_xml.slice(mark_start, mark_tag_end + 1)
             val author = _xml_unescape(_xml_attr(open_tag, "w:author"))
@@ -364,7 +366,7 @@ fn _docx_para_spans_in(para_xml: text, rels: [_DocxRelEntry], start_id: i32) -> 
             if cs_tag_end < 0:
                 for sp in _docx_runs_in(para_xml.slice(marker, para_xml.byte_len())):
                     spans.push(sp)
-                i = para_xml.len()
+                i = para_xml.byte_len()
                 continue
             val cid = _xml_attr(para_xml.slice(cs, cs_tag_end + 2), "w:id")
             val range_end_tag = "<w:commentRangeEnd w:id=\"{cid}\"/>"
@@ -383,7 +385,7 @@ fn _docx_para_spans_in(para_xml: text, rels: [_DocxRelEntry], start_id: i32) -> 
                 revisions.push(rd)
             var after = comment_end + range_end_tag.len()
             val cr_run = _docx_comment_reference_run(cid)
-            if after + cr_run.byte_len() <= para_xml.len() and para_xml.slice(after, after + cr_run.byte_len()) == cr_run:
+            if after + cr_run.byte_len() <= para_xml.byte_len() and para_xml.slice(after, after + cr_run.byte_len()) == cr_run:
                 after = after + cr_run.byte_len()
             i = after
             continue
@@ -392,7 +394,7 @@ fn _docx_para_spans_in(para_xml: text, rels: [_DocxRelEntry], start_id: i32) -> 
         if tag_end < 0:
             for sp in _docx_runs_in(para_xml.slice(marker, para_xml.byte_len())):
                 spans.push(sp)
-            i = para_xml.len()
+            i = para_xml.byte_len()
             continue
         if hclose < 0:
             i = tag_end + 1
@@ -479,7 +481,7 @@ fn _docx_document_xml_to_document_with_rels(document_xml: text, rels: [_DocxRelE
     var doc = RichDocument.new(title)
     var next_rev_id = 1
     var i = 0
-    while i < document_xml.len():
+    while i < document_xml.byte_len():
         val p = _find_from(document_xml, "<w:p ", i)
         val p2 = _find_from(document_xml, "<w:p>", i)
         val start = if p >= 0 and (p2 < 0 or p < p2): p else: p2
@@ -571,7 +573,8 @@ fn _parse_comments_xml(comments_xml: text) -> [CommentDef]:
         i = e + 12
     out
 
-fn docx_bytes_to_document(zip_bytes: [u8], title: text) -> RichDocument:
+@allow(primitive_api)  # reason: shared with the desktop views, which pass cell text and indexes
+pub fn docx_bytes_to_document(zip_bytes: [u8], title: text) -> RichDocument:
     """Import a real .docx file (zip container) into a RichDocument. Resolves
     w:hyperlink r:id -> external URL and w:drawing r:embed -> media bytes via
     word/_rels/document.xml.rels, word/footnotes.xml (if present) into
@@ -654,7 +657,7 @@ fn ods_content_to_sheet(content_xml: text, name: text) -> Sheet:
     var sheet = Sheet.new(name)
     var row = 0
     var i = 0
-    while i < content_xml.len():
+    while i < content_xml.byte_len():
         val r = _find_from(content_xml, "<table:table-row", i)
         if r < 0:
             break
@@ -664,7 +667,7 @@ fn ods_content_to_sheet(content_xml: text, name: text) -> Sheet:
         val row_xml = content_xml.slice(r, r_end)
         var col = 0
         var j = 0
-        while j < row_xml.len():
+        while j < row_xml.byte_len():
             val c = _find_from(row_xml, "<table:table-cell", j)
             if c < 0:
                 break
@@ -689,7 +692,8 @@ fn ods_content_to_sheet(content_xml: text, name: text) -> Sheet:
         i = r_end + 18
     recalculate_formula_cells(sheet)
 
-fn ods_bytes_to_sheet(zip_bytes: [u8], name: text) -> Sheet:
+@allow(primitive_api)  # reason: shared with the desktop views, which pass cell text and indexes
+pub fn ods_bytes_to_sheet(zip_bytes: [u8], name: text) -> Sheet:
     """Import a real .ods file (zip container) into a Sheet."""
     ods_content_to_sheet(zip_extract_text(zip_bytes, "content.xml"), name)
 
@@ -701,7 +705,7 @@ fn _xlsx_shared_strings(shared_xml: text) -> [text]:
     """Collect each <si>'s concatenated <t> runs from sharedStrings.xml."""
     var strings: [text] = []
     var i = 0
-    while i < shared_xml.len():
+    while i < shared_xml.byte_len():
         val s = _find_from(shared_xml, "<si>", i)
         if s < 0:
             break
@@ -711,7 +715,7 @@ fn _xlsx_shared_strings(shared_xml: text) -> [text]:
         val si = shared_xml.slice(s, e)
         var out = ""
         var j = 0
-        while j < si.len():
+        while j < si.byte_len():
             val t = _find_from(si, "<t", j)
             if t < 0:
                 break
@@ -729,7 +733,7 @@ fn xlsx_sheet_xml_to_sheet(sheet_xml: text, shared: [text], name: text) -> Sheet
     """Parse one OOXML worksheet: <c r="A1" t="s"><v>idx</v></c> cells."""
     var sheet = Sheet.new(name)
     var i = 0
-    while i < sheet_xml.len():
+    while i < sheet_xml.byte_len():
         val c = _find_from(sheet_xml, "<c ", i)
         if c < 0:
             break
@@ -942,7 +946,16 @@ fn _xlsx_num_fmt_code(id: i32, num_fmts: [_XlsxNumFmt]) -> text:
         if num_fmts[i].id == id:
             return num_fmts[i].code
         i = i + 1
-    ""
+    # Built-in ids carry no <numFmt> entry.
+    match id:
+        1: "0"
+        2: "0.00"
+        3: "#,##0"
+        4: "#,##0.00"
+        9: "0%"
+        10: "0.00%"
+        14: "yyyy-mm-dd"
+        _: ""
 
 fn _xlsx_distinct_fonts(specs: [FormatSpec]) -> [_XlsxFont]:
     """Font table; index 0 is always the plain default font (bold=false,
@@ -1021,7 +1034,7 @@ fn _xlsx_argb(color: text) -> text:
 
 fn _xlsx_from_argb(argb: text) -> text:
     """Inverse of `_xlsx_argb`: "FFrrggbb" -> "#rrggbb"."""
-    if argb.len() >= 8:
+    if argb.byte_len() >= 8:
         return "#{argb.slice(2, 8)}"
     "#{argb}"
 
@@ -1132,43 +1145,124 @@ fn sheet_to_xlsx_bytes_formatted(sheet: Sheet, formats: SheetFormats) -> [u8]:
     carrying per-cell number formats and bold/bg/fg, referenced from cells via
     `s="<xf idx>"`. `sheet_to_xlsx_bytes` itself is untouched and stays
     byte-identical for callers that don't need styling."""
-    val range_str = sheet.used_range()
-    val parts = range_str.split(":")
+    sheets_to_xlsx_bytes([sheet], [formats])
+
+fn _xlsx_worksheet_xml(sheet: Sheet, formats: SheetFormats, distinct_specs: [FormatSpec]) -> text:
+    val parts = sheet.used_range().split(":")
     val start = parse_cell_ref(parts[0])
     val end_ref = parse_cell_ref(parts[1])
-    val distinct_specs = _xlsx_distinct_specs(formats)
+    # A formatted blank can sit outside the used range.
+    var max_row = if end_ref.is_some(): end_ref.row else: 0
+    var max_col = if end_ref.is_some(): end_ref.col else: 0
+    for key in formats.keys:
+        val p = parse_cell_ref(key)
+        if p.is_some():
+            max_row = if p.row > max_row: p.row else: max_row
+            max_col = if p.col > max_col: p.col else: max_col
+    var rows: [text] = []
+    if start.is_some():
+        var r = 0
+        while r <= max_row:
+            var cells: [text] = []
+            var c = 0
+            while c <= max_col:
+                val ref_str = "{col_to_letter(c)}{r + 1}"
+                val xf_idx = _xlsx_xf_index_for(distinct_specs, formats_get(formats, ref_str))
+                val xml = _xlsx_cell_xml_styled(sheet, ref_str, xf_idx)
+                if xml != "":
+                    cells.push(xml)
+                c = c + 1
+            if cells.len() > 0:
+                val joined = cells.join("")
+                rows.push("<row r=\"{r + 1}\">{joined}</row>")
+            r = r + 1
+    val body = rows.join("")
+    "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData>{body}</sheetData></worksheet>"
+
+@allow(primitive_api)  # reason: shared with the desktop views, which pass cell text and indexes
+pub fn sheets_to_xlsx_bytes(sheets: [Sheet], formats: [SheetFormats]) -> [u8]:
+    """Build a genuine .xlsx workbook: one worksheet per sheet, one shared
+    styles.xml. `formats[i]` belongs to `sheets[i]`."""
+    var merged = empty_sheet_formats()
+    var specs: [FormatSpec] = []
+    for f in formats:
+        for spec in f.specs:
+            specs.push(spec)
+    merged.specs = specs
+    val distinct_specs = _xlsx_distinct_specs(merged)
     val num_fmts = _xlsx_distinct_num_fmts(distinct_specs)
     val fonts = _xlsx_distinct_fonts(distinct_specs)
     val fills = _xlsx_distinct_fills(distinct_specs)
-    var rows = ""
-    if start.is_some() and end_ref.is_some():
-        var r = start.row
-        while r <= end_ref.row:
-            var cells = ""
-            var c = start.col
-            while c <= end_ref.col:
-                val ref_str = "{col_to_letter(c)}{r + 1}"
-                val spec = formats_get(formats, ref_str)
-                val xf_idx = _xlsx_xf_index_for(distinct_specs, spec)
-                cells = "{cells}{_xlsx_cell_xml_styled(sheet, ref_str, xf_idx)}"
-                c = c + 1
-            rows = "{rows}<row r=\"{r + 1}\">{cells}</row>"
-            r = r + 1
-    val ws = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData>{rows}</sheetData></worksheet>"
-    val name = _xml_escape_x(sheet.name)
-    val wb = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><sheets><sheet name=\"{name}\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>"
-    val wb_rels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/><Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/></Relationships>"
-    val root_rels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\"><Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>"
-    val types = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/><Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/><Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/></Types>"
-    val styles_xml = _xlsx_styles_xml(num_fmts, fonts, fills, distinct_specs)
+    val head = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
+    val rel_ns = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    var wb_sheets = ""
+    var wb_rels = ""
+    var overrides = ""
     var files: [ZipFile] = []
-    files.push(zip_text_file("[Content_Types].xml", types))
-    files.push(zip_text_file("_rels/.rels", root_rels))
-    files.push(zip_text_file("xl/workbook.xml", wb))
-    files.push(zip_text_file("xl/_rels/workbook.xml.rels", wb_rels))
-    files.push(zip_text_file("xl/worksheets/sheet1.xml", ws))
-    files.push(zip_text_file("xl/styles.xml", styles_xml))
-    zip_write_stored(files)
+    var i = 0
+    while i < sheets.len():
+        val n = i + 1
+        wb_sheets = "{wb_sheets}<sheet name=\"{_xml_escape_x(sheets[i].name)}\" sheetId=\"{n}\" r:id=\"rId{n}\"/>"
+        wb_rels = "{wb_rels}<Relationship Id=\"rId{n}\" Type=\"{rel_ns}/worksheet\" Target=\"worksheets/sheet{n}.xml\"/>"
+        overrides = "{overrides}<Override PartName=\"/xl/worksheets/sheet{n}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>"
+        files.push(zip_text_file("xl/worksheets/sheet{n}.xml", _xlsx_worksheet_xml(sheets[i], formats[i], distinct_specs)))
+        i = i + 1
+    wb_rels = "{wb_rels}<Relationship Id=\"rId{i + 1}\" Type=\"{rel_ns}/styles\" Target=\"styles.xml\"/>"
+    val pkg_ns = "http://schemas.openxmlformats.org/package/2006"
+    val wb = "{head}<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"{rel_ns}\"><sheets>{wb_sheets}</sheets></workbook>"
+    val types = "{head}<Types xmlns=\"{pkg_ns}/content-types\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/><Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/>{overrides}<Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/></Types>"
+    var out: [ZipFile] = []
+    out.push(zip_text_file("[Content_Types].xml", types))
+    out.push(zip_text_file("_rels/.rels", "{head}<Relationships xmlns=\"{pkg_ns}/relationships\"><Relationship Id=\"rId1\" Type=\"{rel_ns}/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>"))
+    out.push(zip_text_file("xl/workbook.xml", wb))
+    out.push(zip_text_file("xl/_rels/workbook.xml.rels", "{head}<Relationships xmlns=\"{pkg_ns}/relationships\">{wb_rels}</Relationships>"))
+    for f in files:
+        out.push(f)
+    out.push(zip_text_file("xl/styles.xml", _xlsx_styles_xml(num_fmts, fonts, fills, distinct_specs)))
+    zip_write_stored(out)
+
+@allow(primitive_api)  # reason: shared with the desktop views, which pass cell text and indexes
+pub fn xlsx_bytes_to_sheets(zip_bytes: [u8]) -> [SheetWithFormats]:
+    """Every worksheet of an .xlsx in tab order, with formulas and formats.
+    [] when the bytes are not a workbook."""
+    val wb = zip_extract_text(zip_bytes, "xl/workbook.xml")
+    val rels = zip_extract_text(zip_bytes, "xl/_rels/workbook.xml.rels")
+    val shared = _xlsx_shared_strings(zip_extract_text(zip_bytes, "xl/sharedStrings.xml"))
+    val styles_xml = zip_extract_text(zip_bytes, "xl/styles.xml")
+    val num_fmts = _xlsx_parse_num_fmts(styles_xml)
+    val fonts = _xlsx_parse_fonts(styles_xml)
+    val fills = _xlsx_parse_fills(styles_xml)
+    val xfs = _xlsx_parse_cell_xfs(styles_xml)
+    var out: [SheetWithFormats] = []
+    var i = 0
+    while true:
+        val s = _find_from(wb, "<sheet ", i)
+        if s < 0:
+            break
+        val e = _find_from(wb, ">", s)
+        if e < 0:
+            break
+        val tag = wb.slice(s, e)
+        val rid = _xml_attr(tag, "r:id")
+        var target = ""
+        var j = 0
+        while rid != "":
+            val rs = _find_from(rels, "<Relationship ", j)
+            if rs < 0:
+                break
+            val re = _find_from(rels, ">", rs)
+            if re < 0:
+                break
+            val rel = rels.slice(rs, re)
+            if _xml_attr(rel, "Id") == rid:
+                target = _xml_attr(rel, "Target")
+            j = re
+        val path = if target.starts_with("/"): target.slice(1, target.byte_len()) else: "xl/{target}"
+        val xml = if target == "": "" else: zip_extract_text(zip_bytes, path)
+        if xml != "":
+            out.push(xlsx_sheet_xml_to_sheet_and_formats(xml, shared, _xml_unescape(_xml_attr(tag, "name")), xfs, num_fmts, fonts, fills))
+        i = e
+    out
 
 # =========================================================================
 # XLSX styles import: styles.xml -> SheetFormats
@@ -1278,6 +1372,18 @@ fn _xlsx_spec_for_xf(xf: _XlsxXf, num_fmts: [_XlsxNumFmt], fonts: [_XlsxFont], f
         bg = fills[xf.fill_id - 2]
     FormatSpec(num_fmt: num_fmt, bold: bold, bg: bg, fg: fg)
 
+fn _xlsx_cell_formula(cell_xml: text) -> text:
+    """The cell's own formula text, "" for a value or for a follower of a
+    shared formula (which keeps its stored value)."""
+    val f = _find_from(cell_xml, "<f", 0)
+    if f < 0:
+        return ""
+    val open_end = _find_from(cell_xml, ">", f)
+    val close = _find_from(cell_xml, "</f>", f)
+    if open_end < 0 or close < open_end:
+        return ""
+    _xml_unescape(cell_xml.slice(open_end + 1, close))
+
 fn xlsx_sheet_xml_to_sheet_and_formats(sheet_xml: text, shared: [text], name: text, xfs: [_XlsxXf], num_fmts: [_XlsxNumFmt], fonts: [_XlsxFont], fills: [text]) -> SheetWithFormats:
     """Like `xlsx_sheet_xml_to_sheet`, plus reading each cell's `s="<xf idx>"`
     attribute back into a SheetFormats. Handles self-closing `<c .../>` cells
@@ -1285,7 +1391,7 @@ fn xlsx_sheet_xml_to_sheet_and_formats(sheet_xml: text, shared: [text], name: te
     var sheet = Sheet.new(name)
     var formats = empty_sheet_formats()
     var i = 0
-    while i < sheet_xml.len():
+    while i < sheet_xml.byte_len():
         val c = _find_from(sheet_xml, "<c ", i)
         if c < 0:
             break
@@ -1328,7 +1434,11 @@ fn xlsx_sheet_xml_to_sheet_and_formats(sheet_xml: text, shared: [text], name: te
                             val idx = value.to_i64().to_i32()
                             if idx >= 0 and idx < shared.len():
                                 value = shared[idx]
-                        sheet.set_value(ref_str, value)
+                        val formula = _xlsx_cell_formula(sheet_xml.slice(tag_end + 1, c_end))
+                        if formula != "":
+                            sheet.set_cell(ref_str, Cell(value: CellValue.FormulaVal(expr: formula, cached_display: value), style: default_style()))
+                        else:
+                            sheet.set_value(ref_str, value)
         if ref_str != "" and s_str != "" and s_str != "0":
             val xf_idx = s_str.to_i64().to_i32()
             if xf_idx > 0 and xf_idx < xfs.len():
@@ -1772,7 +1882,8 @@ fn _document_to_docx_bytes_core(doc: RichDocument, header_text: text, footer_tex
         files.push(m)
     zip_write_stored(files)
 
-fn document_to_docx_bytes(doc: RichDocument) -> [u8]:
+@allow(primitive_api)  # reason: shared with the desktop views, which pass cell text and indexes
+pub fn document_to_docx_bytes(doc: RichDocument) -> [u8]:
     """Build a genuine .docx: content types, rels, styles (Heading1-3 +
     ListParagraph), and word/document.xml with styled runs (w:b/w:i),
     hyperlinks (w:hyperlink r:id + external rels), inline PNG images

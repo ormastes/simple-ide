@@ -26,10 +26,10 @@ fn _is_hex_char(ch: text) -> bool:
     (ch >= "0" and ch <= "9") or (ch >= "a" and ch <= "f") or (ch >= "A" and ch <= "F")
 
 fn _safe_hex_color(color: text) -> text:
-    if color.len() != 7 or not color.starts_with("#"):
+    if color.byte_len() != 7 or not color.starts_with("#"):
         return "#ffffff"
     var i = 1
-    while i < color.len():
+    while i < color.byte_len():
         if not _is_hex_char(color.slice(i, i + 1)):
             return "#ffffff"
         i = i + 1
@@ -106,7 +106,7 @@ fn _slide_element_style_tag(layout: SlideLayout, index: i32) -> text:
         _:
             return "slide_body"
 
-fn render_slide_html(slide: Slide) -> text:
+pub fn render_slide_html(slide: Slide) -> text:
     """Render a slide as a styled HTML fragment using the shared office style
     resolver's slide theme, so the PPT surface renders with Word-level
     typography (centered bold title, subtitle, body) rather than primitive

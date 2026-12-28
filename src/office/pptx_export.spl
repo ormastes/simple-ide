@@ -27,7 +27,8 @@
 # reader round-trips every part; slide text lands in a:t runs. Full
 # PowerPoint-desktop rendering is untested locally — recorded ceiling.
 
-use std.nogc_sync_mut.archive.zip.{zip_write_stored, zip_text_file, ZipFile, zip_extract_text}
+use std.nogc_sync_mut.archive.zip.{zip_write_stored, ZipFile}
+use app.office.zip_text.{zip_extract_text, zip_text_file}
 use app.office.slides.slide.{Slide, SlideElement, SlideElementKind, SlideLayout, blank_slide, add_text_box, add_slide_element}
 use app.office.slides.deck_format.{bullet_id_level, table_row_cells, is_table_separator_line}
 
@@ -458,7 +459,8 @@ fn _notes_slide_text(notes_xml: text) -> text:
             out = "{out}\n{t}"
     out
 
-fn pptx_bytes_to_deck(zip_bytes: [u8]) -> [Slide]:
+@allow(primitive_api)  # reason: shared with the desktop views, which pass cell text and indexes
+pub fn pptx_bytes_to_deck(zip_bytes: [u8]) -> [Slide]:
     """Import a real .pptx: each slide part's paragraphs become a slide with a
     title box (first paragraph) and body/bullet boxes — the same shape
     parse_deck builds. Bullet paragraphs (marked by `<a:buChar>`) read their
@@ -588,7 +590,8 @@ fn _any_slide_embeds_image(slides: [Slide]) -> bool:
                     pass_do_nothing("text/shape elements carry no media")
     false
 
-fn deck_to_pptx_bytes(slides: [Slide]) -> [u8]:
+@allow(primitive_api)  # reason: shared with the desktop views, which pass cell text and indexes
+pub fn deck_to_pptx_bytes(slides: [Slide]) -> [u8]:
     """Build a genuine .pptx package from a deck. Text boxes plus embedded
     PNG images (`![alt](path)` deck lines; missing/non-png files degrade to
     alt-text textboxes). Slides with non-empty `notes` get a notesSlide part

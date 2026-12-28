@@ -8,7 +8,8 @@ use common.office.number.{office_parse_non_negative_i32, office_pow10_f64}
 # Cell Value Types
 # =========================================================================
 
-enum CellValue:
+@allow(primitive_api)  # reason: a cell holds a plain number, text or flag
+pub enum CellValue:
     Empty
     TextVal(value: text)
     NumberVal(value: f64)
@@ -16,17 +17,17 @@ enum CellValue:
     FormulaVal(expr: text, cached_display: text)
     ErrorVal(message: text)
 
-struct CellStyle:
+pub struct CellStyle:
     bold: bool
     italic: bool
     align: text        # "left", "center", "right"
     format: text       # "general", "number:2", "currency:$:2", "percent:1", "date"
 
-struct Cell:
+pub struct Cell:
     value: CellValue
     style: CellStyle
 
-struct CellRef:
+pub struct CellRef:
     col: i32    # 0-based (A=0, B=1, ...)
     row: i32    # 0-based
 
@@ -51,6 +52,7 @@ pub fn text_cell(value: text) -> Cell:
     """Create a cell containing a text value."""
     Cell(value: CellValue.TextVal(value: value), style: default_style())
 
+@allow(primitive_api)  # reason: shared with the desktop views, which pass cell text and indexes
 pub fn number_cell(value: f64) -> Cell:
     """Create a cell containing a numeric value."""
     Cell(value: CellValue.NumberVal(value: value), style: default_style())
@@ -121,6 +123,8 @@ fn _format_general(value: f64) -> text:
 
 fn _format_fixed(value: f64, decimals: i32) -> text:
     """Format a number to a fixed number of decimal places."""
+    if value < 0.0:
+        return "-" + _format_fixed(0.0 - value, decimals)
     if decimals <= 0:
         val rounded = (value + 0.5).to_i64()
         return "{rounded}"
@@ -139,6 +143,7 @@ fn _format_fixed(value: f64, decimals: i32) -> text:
 # Column / Reference Conversion
 # =========================================================================
 
+@allow(primitive_api)  # reason: shared with the desktop views, which pass cell text and indexes
 pub fn col_to_letter(col: i32) -> text:
     """Convert 0-based column index to letter(s). 0->A, 1->B, 25->Z, 26->AA."""
     if col < 0:
@@ -161,6 +166,7 @@ fn _chr_upper(index: i32) -> text:
         return letters.char_at(index)
     return "A"
 
+@allow(primitive_api)  # reason: shared with the desktop views, which pass cell text and indexes
 pub fn letter_to_col(letter: text) -> i32:
     """Convert column letter(s) to 0-based index. A->0, AA->26."""
     val upper = letter.upper()

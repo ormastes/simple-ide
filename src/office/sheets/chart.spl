@@ -35,7 +35,7 @@ fn _cell_number(sheet: Sheet, ref_str: text) -> f64:
         _:
             return 0.0
 
-fn chart_series_from_ranges(sheet: Sheet, label_range: text, value_range: text) -> ChartSeries:
+pub fn chart_series_from_ranges(sheet: Sheet, label_range: text, value_range: text) -> ChartSeries:
     """Collect labels and numeric values from two same-length cell ranges."""
     var labels: [text] = []
     var values: [f64] = []

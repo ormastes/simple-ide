@@ -71,7 +71,8 @@ fn _set_counter(counters: [i32], index: i32, value: i32) -> [i32]:
 # TOC Entry Generation
 # =========================================================================
 
-fn toc_entries(doc: RichDocument, max_depth: i32) -> [text]:
+@allow(primitive_api)  # reason: shared with the desktop views, which pass cell text and indexes
+pub fn toc_entries(doc: RichDocument, max_depth: i32) -> [text]:
     """Extract heading blocks from document and return formatted TOC entries.
     Each entry is "1 Title", "1.1 Subtitle", etc., with hierarchical numbering.
     Only includes headings at level <= max_depth."""

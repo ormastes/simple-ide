@@ -92,7 +92,7 @@ fn _bullet_indent(level: i32) -> text:
 
 fn _leading_spaces(line: text) -> i32:
     var n = 0
-    while n < line.len() and line.slice(n, n + 1) == " ":
+    while n < line.byte_len() and line.slice(n, n + 1) == " ":
         n = n + 1
     n
 
@@ -140,7 +140,7 @@ fn is_table_row_line(line: text) -> bool:
         return false
     t.starts_with("|") and t.ends_with("|")
 
-fn is_table_separator_line(line: text) -> bool:
+pub fn is_table_separator_line(line: text) -> bool:
     """True for a table separator row (`|---|---|`-style: only pipes,
     dashes, colons, and spaces) — mirrors word/table_ops.spl."""
     val t = line.trim()
@@ -158,7 +158,7 @@ fn is_table_separator_line(line: text) -> bool:
         i = i + 1
     dashes > 0
 
-fn table_row_cells(line: text) -> [text]:
+pub fn table_row_cells(line: text) -> [text]:
     """Cells of a markdown table row, trimmed. [] for a non-row line."""
     var cells: [text] = []
     val t = line.trim()
@@ -241,7 +241,7 @@ fn _split_slide_sections(content: text) -> [text]:
     sections.push(current)
     sections
 
-fn parse_deck(content: text) -> [Slide]:
+pub fn parse_deck(content: text) -> [Slide]:
     """Parse deck text format into a list of Slides.
 
     Format:

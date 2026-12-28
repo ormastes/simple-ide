@@ -183,7 +183,8 @@ fn fill_series_value(pattern: FillPattern, seed: [Cell], index: i32) -> Cell:
 # Sheet Fill
 # =========================================================================
 
-fn sheet_fill_series(sheet: Sheet, source_a1: text, target_a1: text) -> i32:
+@allow(primitive_api)  # reason: shared with the desktop views, which pass cell text and indexes
+pub fn sheet_fill_series(sheet: Sheet, source_a1: text, target_a1: text) -> i32:
     """Fill `target_a1` by extending the series seeded by `source_a1`.
 
     Both ranges must lie on the same single column or single row, and the
@@ -285,12 +286,12 @@ fn _split_trailing_digits(s: text) -> _NumberedText?:
     val digits = s.substring(start, n)
     var value: i64 = 0
     var i = 0
-    while i < digits.len():
+    while i < digits.byte_len():
         value = value * 10 + _digit_val(digits.substring(i, i + 1)).to_i64()
         i = i + 1
     var pad = 0
-    if digits.len() > 1 and digits.substring(0, 1) == "0":
-        pad = digits.len().to_i32()
+    if digits.byte_len() > 1 and digits.substring(0, 1) == "0":
+        pad = digits.byte_len().to_i32()
     _NumberedText(prefix: s.substring(0, start), number: value, pad: pad)
 
 fn _pad_number(n: i64, pad: i32) -> text:
