@@ -836,6 +836,7 @@ fn add_chart(state: OfficeNativeState, kind: text) -> OfficeNativeState:
         sheet_idx: s.sheet_idx, x: 620 + n * 24, y: 190 + n * 24
     ))
     s.charts = list
+    s.status = "Chart added"
     set_dirty(s, true)
 
 # ---------------------------------------------------------------- Slides

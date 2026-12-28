@@ -219,6 +219,7 @@ describe "Sheets workflow":
         s = drag_to(s, col_x(s, 0) + 10, row_y(s, 0) + 8, col_x(s, 1) + 10, row_y(s, 6) + 8)
         s = tap(s, "cmd:chart:bar")
         expect(s.charts.len()).to_equal(1)
+        expect(s.status).to_equal("Chart added")
         expect(has(s, "chart:0")).to_equal(true)
 
     it "resizes a column by its header edge":
