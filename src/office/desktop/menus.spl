@@ -5,12 +5,13 @@
 # run the same command ids.
 
 use common.ui.key_code.{CANON_A, CANON_B, CANON_C, CANON_D, CANON_E, CANON_F, CANON_I, CANON_K, CANON_N, CANON_O, CANON_P, CANON_Q, CANON_R, CANON_S, CANON_U, CANON_V, CANON_X, CANON_Y, CANON_Z, CANON_0, CANON_1, CANON_2, CANON_3, CANON_7, CANON_8, CANON_EQUALS, CANON_MINUS}
+use app.office.slides.deck_templates.{deck_templates}
 
 pub fn menu_names(app: text) -> [text]:
     match app:
         "word" => ["File", "Edit", "View", "Insert", "Format", "Help"]
         "sheets" => ["File", "Edit", "View", "Insert", "Format", "Data", "Help"]
-        "slides" => ["File", "Edit", "View", "Insert", "Slide", "Help"]
+        "slides" => ["File", "Edit", "View", "Insert", "Slide", "Design", "Help"]
         "mail" => ["File", "Edit", "View", "Message", "Help"]
         "planner" => ["File", "Edit", "View", "Task", "Help"]
         _ => ["File", "View", "Help"]
@@ -32,11 +33,12 @@ pub fn menu_items(app: text, name: text) -> [text]:
         "Slide" => [
             "Duplicate slide|slide-dup|Cmd D", "Delete slide|slide-del|", "-",
             "Move up|slide-up|", "Move down|slide-down|", "-",
-            "White background|bg:#ffffff|", "Navy background|bg:#14213d|", "Slate background|bg:#263238|", "Sand background|bg:#f6f0e4|", "-",
             "No transition|tr:|", "Fade|tr:fade|", "Wipe|tr:wipe|", "Push|tr:push|"
         ]
+        "Design" => design_menu()
         "Message" => [
             "New message|compose|Cmd N", "Reply|reply|Cmd R", "Forward|forward|", "-",
+            "Get mail|mail-get|", "Send Outbox|mail-flush|", "Mail account...|mail-account|", "-",
             "Star|star|", "Mark as unread|unread|", "-", "Move to Inbox|mail-inbox|", "Delete|mail-del|Del"
         ]
         "Task" => [
@@ -81,6 +83,16 @@ fn view_menu(app: text) -> [text]:
         out = ["Board|view:board|", "List|view:list|", "Calendar|view:calendar|", "-"]
     out + ["Aqua Light|theme:aqua_light|", "Aqua Dark|theme:aqua_dark|", "Liquid Light|theme:liquid_light|", "Liquid Dark|theme:liquid_dark|"]
 
+fn design_menu() -> [text]:
+    var out: [text] = []
+    for t in deck_templates():
+        out.push(t.label + " template|template:" + t.id + "|")
+    out + [
+        "-", "Template background|bg:|", "White background|bg:#ffffff|", "Navy background|bg:#14213d|", "Slate background|bg:#263238|", "Sand background|bg:#f6f0e4|",
+        "Dusk gradient|bg:linear-gradient(135deg,#1f2a56 0%,#6a3d78 100%)|", "Sky gradient|bg:linear-gradient(180deg,#dcebfb 0%,#ffffff 100%)|",
+        "Picture background...|bg-picture|", "-", "Use this background on all slides|bg-all|"
+    ]
+
 fn insert_menu(app: text) -> [text]:
     match app:
         "word" => ["Link...|link|Cmd K", "Table|table|", "Table row below|table-row|", "Table of contents|toc|"]
@@ -93,7 +105,7 @@ fn insert_menu(app: text) -> [text]:
         "slides" => [
             "Title slide|slide:title_slide|", "Title and content|slide:title_content|", "Two columns|slide:two_column|",
             "Section header|slide:section_header|", "Blank slide|slide:blank|", "-",
-            "Text box|textbox|", "Table|slide-table|"
+            "Text box|textbox|", "Picture...|picture|", "Table|slide-table|"
         ]
         _ => []
 

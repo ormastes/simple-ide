@@ -340,6 +340,11 @@ impl Ui:
                 self.line(x + size - 4, y + 2, x + 5, y + size - 6, c, 1)
                 self.eng.draw_circle_thick(self.i(x + 4), self.i(y + size - 4), self.i(2), c, self.i1(1))
                 self.eng.draw_circle_thick(self.i(x + size - 4), self.i(y + size - 4), self.i(2), c, self.i1(1))
+            "download":
+                self.rect(x + size / 2 - 1, y + 2, 2, size - 8, c)
+                self.rect(x + size / 2 - 3, y + size - 8, 6, 1, c)
+                self.rect(x + size / 2 - 2, y + size - 7, 4, 1, c)
+                self.rect(x + 2, y + size - 3, size - 4, 1, c)
             "trash":
                 self.rect(x + 2, y + 3, size - 4, 1, c)
                 self.rect(x + 6, y + 1, size - 12, 1, c)

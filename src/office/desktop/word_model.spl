@@ -6,7 +6,7 @@
 # style index per codepoint. A style is a whole `TextSpan` prototype, so links,
 # footnotes, comments and tracked changes survive edits and round trips.
 
-use std.common.rich_text.attributed_text.{RichDocument, DocBlock, BlockKind, TextSpan, InlineStyle, CommentDef, RevisionDef}
+use std.common.rich_text.attributed_text.{span_styles, span_restyled, RichDocument, DocBlock, BlockKind, TextSpan, InlineStyle, CommentDef, RevisionDef}
 use nogc_sync_mut.ui.studio_text_buffer.{StudioTextBuffer, stb_cp_len}
 
 pub struct WordDoc:
@@ -21,23 +21,6 @@ pub fn plain_span(s: text, style: InlineStyle) -> TextSpan:
 
 pub fn empty_word_doc() -> WordDoc:
     WordDoc(marks: [], kinds: [0], styles: [plain_span("", InlineStyle.Normal)], comments: [], revisions: [])
-
-pub fn style_code(s: InlineStyle) -> i64:
-    match s:
-        InlineStyle.Bold: 1
-        InlineStyle.Italic: 2
-        InlineStyle.Underline: 3
-        InlineStyle.Code: 4
-        InlineStyle.Strike: 5
-        _: 0
-
-fn code_style(c: i64) -> InlineStyle:
-    if c == 1: InlineStyle.Bold
-    elif c == 2: InlineStyle.Italic
-    elif c == 3: InlineStyle.Underline
-    elif c == 4: InlineStyle.Code
-    elif c == 5: InlineStyle.Strike
-    else: InlineStyle.Normal
 
 fn kind_code(b: BlockKind) -> i64:
     match b:
@@ -63,7 +46,7 @@ fn code_kind(c: i64) -> BlockKind:
     else: BlockKind.Paragraph
 
 fn span_key(s: TextSpan) -> text:
-    "{style_code(s.style)}\t{s.link_url}\t{s.footnote_id}\t{s.comment_id}\t{s.revision_id}"
+    "{span_styles(s)}\t{s.link_url}\t{s.footnote_id}\t{s.comment_id}\t{s.revision_id}"
 
 # Index of `proto` in the style table, appended when new.
 fn intern_style(styles: [TextSpan], proto: TextSpan) -> (i64, [TextSpan]):
@@ -74,7 +57,7 @@ fn intern_style(styles: [TextSpan], proto: TextSpan) -> (i64, [TextSpan]):
             return (i, styles)
         i = i + 1
     var out = styles
-    out.push(TextSpan(text: "", style: proto.style, link_url: proto.link_url, footnote_id: proto.footnote_id, comment_id: proto.comment_id, revision_id: proto.revision_id))
+    out.push(TextSpan(text: "", style: proto.style, link_url: proto.link_url, footnote_id: proto.footnote_id, comment_id: proto.comment_id, revision_id: proto.revision_id, also: proto.also))
     (out.len() - 1, out)
 
 pub fn word_from_document(doc: RichDocument) -> (text, WordDoc):
@@ -124,7 +107,7 @@ pub fn word_to_document(title: text, content: text, w: WordDoc) -> RichDocument:
             while b < s1 and b < w.marks.len() and w.marks[b] == m:
                 b = b + 1
             val st = w.styles[m]
-            spans.push(TextSpan(text: stb.slice_cp(a, b), style: st.style, link_url: st.link_url, footnote_id: st.footnote_id, comment_id: st.comment_id, revision_id: st.revision_id))
+            spans.push(TextSpan(text: stb.slice_cp(a, b), style: st.style, link_url: st.link_url, footnote_id: st.footnote_id, comment_id: st.comment_id, revision_id: st.revision_id, also: st.also))
             a = b
         if spans.len() == 0:
             spans.push(plain_span("", InlineStyle.Normal))
@@ -177,28 +160,35 @@ pub fn word_splice(before: text, w: WordDoc, s0: i64, s1: i64, rep: text) -> Wor
         i = i + 1
     WordDoc(marks: marks, kinds: kinds, styles: w.styles, comments: w.comments, revisions: w.revisions)
 
-pub fn word_style_at(w: WordDoc, cp: i64) -> i64:
+# The styles of the character before the caret, letters of "biusc".
+pub fn word_style_at(w: WordDoc, cp: i64) -> text:
     val at = if cp > 0: cp - 1 else: 0
-    if at < w.marks.len(): style_code(w.styles[w.marks[at]].style) else: 0
+    if at < w.marks.len(): span_styles(w.styles[w.marks[at]]) else: ""
 
-pub fn word_set_style(w: WordDoc, s0: i64, s1: i64, code: i64) -> WordDoc:
-    """Apply inline style `code` to [s0, s1); when the whole range has it
-    already, clear it instead."""
-    # ponytail: the shared RichDocument model holds one inline style per span,
-    # so Bold then Italic replaces Bold. Lift when TextSpan carries a set.
+pub fn toggled(styles: text, letter: text) -> text:
+    if styles.contains(letter): styles.replace(letter, "") else: styles + letter
+
+pub fn word_set_style(w: WordDoc, s0: i64, s1: i64, letter: text) -> WordDoc:
+    """Add the style to [s0, s1); when the whole range has it already, take
+    it away instead. Other styles stay."""
     var all = s1 > s0
     var i = s0
     while i < s1 and i < w.marks.len():
-        if style_code(w.styles[w.marks[i]].style) != code:
-            all = false
+        all = all and span_styles(w.styles[w.marks[i]]).contains(letter)
         i = i + 1
-    val target = code_style(if all: 0 else: code)
+    restyle(w, s0, s1, \have: if all: have.replace(letter, "") else: have + letter)
+
+pub fn word_put_styles(w: WordDoc, s0: i64, s1: i64, styles: text) -> WordDoc:
+    """Give [s0, s1) exactly these styles."""
+    restyle(w, s0, s1, \have: styles)
+
+fn restyle(w: WordDoc, s0: i64, s1: i64, change: fn(text) -> text) -> WordDoc:
     var marks = w.marks
     var styles = w.styles
-    i = s0
+    var i = s0
     while i < s1 and i < marks.len():
         val o = styles[marks[i]]
-        val res = intern_style(styles, TextSpan(text: "", style: target, link_url: o.link_url, footnote_id: o.footnote_id, comment_id: o.comment_id, revision_id: o.revision_id))
+        val res = intern_style(styles, span_restyled(o, change(span_styles(o))))
         styles = res.1
         marks[i] = res.0
         i = i + 1
@@ -210,7 +200,7 @@ pub fn word_set_link(w: WordDoc, s0: i64, s1: i64, url: text) -> WordDoc:
     var i = s0
     while i < s1 and i < marks.len():
         val o = styles[marks[i]]
-        val res = intern_style(styles, TextSpan(text: "", style: o.style, link_url: url, footnote_id: o.footnote_id, comment_id: o.comment_id, revision_id: o.revision_id))
+        val res = intern_style(styles, TextSpan(text: "", style: o.style, link_url: url, footnote_id: o.footnote_id, comment_id: o.comment_id, revision_id: o.revision_id, also: o.also))
         styles = res.1
         marks[i] = res.0
         i = i + 1

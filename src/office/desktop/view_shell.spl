@@ -4,12 +4,12 @@
 # text fields, menus and dialogs.
 
 use app.office.desktop.ui.{Ui, argb, with_alpha}
-use app.office.desktop.state.{OfficeNativeState, doc_name, doc_dirty, doc_path, app_slot, office_title, field_get, office_native_ime_allowed}
+use app.office.desktop.state.{OfficeNativeState, doc_name, doc_dirty, doc_path, app_slot, office_title, field_get, office_native_ime_allowed, typing_styles}
 use app.office.desktop.menus.{menu_names, menu_items, item_part}
 use app.office.desktop.flow.{flow_selection, flow_caret, flow_underline}
 use app.office.desktop.geometry.{MENU_H, TOOL_H, STAT_H, BODY_Y, field_shown, field_lines, field_offset, field_origin}
 use app.office.desktop.word_model.{word_style_at}
-use app.office.desktop.files.{app_formats, file_ext}
+use app.office.desktop.files.{app_formats, file_ext, mail_account}
 use app.office.sheets.cell_format.{formats_get}
 use nogc_sync_mut.ui.studio_text_buffer.{StudioTextBuffer}
 
@@ -157,13 +157,15 @@ pub fn command_on(s: OfficeNativeState, cmd: text) -> bool:
             return cmd == "tr:" + s.deck[s.slide_index].transition
         if cmd.starts_with("bg:"):
             return cmd == "bg:" + s.deck[s.slide_index].background.lower()
+        if cmd.starts_with("template:"):
+            return cmd == "template:" + s.deck[s.slide_index].template
     if s.active_app == "word":
         if cmd.starts_with("kind:"):
             val p = StudioTextBuffer.create(s.word_text).line_col_for_cp(s.text_cursor_cp).0
             return cmd == "kind:" + (if p < s.word.kinds.len(): s.word.kinds[p] else: 0).to_text()
         val at = if s.text_sel_anchor_cp < s.text_cursor_cp: s.text_cursor_cp elif s.text_sel_anchor_cp > s.text_cursor_cp: s.text_cursor_cp + 1 else: s.text_cursor_cp
-        val st = word_style_at(s.word, at)
-        return (cmd == "bold" and st == 1) or (cmd == "italic" and st == 2) or (cmd == "underline" and st == 3) or (cmd == "code" and st == 4) or (cmd == "strike" and st == 5)
+        val st = if s.text_sel_anchor_cp == s.text_cursor_cp: typing_styles(s) else: word_style_at(s.word, at)
+        return (cmd == "bold" and st.contains("b")) or (cmd == "italic" and st.contains("i")) or (cmd == "underline" and st.contains("u")) or (cmd == "code" and st.contains("c")) or (cmd == "strike" and st.contains("s"))
     if s.active_app == "sheets":
         val spec = formats_get(s.formats[s.sheet_idx], s.sheet_session.selected_ref)
         if cmd == "bold":
@@ -192,7 +194,7 @@ fn toolbar_items(app: text) -> [text]:
             "save save", "undo undo", "redo redo", "-", "slide:title_content plus", "slide-dup copy", "slide-del trash", "-",
             "textbox textbox", "slide-table table", "-", "present play"
         ]
-        "mail" => ["save save", "undo undo", "redo redo", "-", "reply reply", "forward forward-mail", "star star", "mail-del trash"]
+        "mail" => ["save save", "undo undo", "redo redo", "-", "mail-get download", "reply reply", "forward forward-mail", "star star", "mail-del trash"]
         "planner" => ["save save", "undo undo", "redo redo", "-", "view:board board", "view:list bullets", "view:calendar calendar", "-", "task-del trash"]
         _ => []
 
@@ -295,6 +297,9 @@ pub fn draw_dialog(ui: Ui, s: OfficeNativeState):
     if s.dlg == "shortcuts":
         draw_shortcuts(ui, s)
         return
+    if s.dlg == "account":
+        draw_account(ui, s)
+        return
     val w: i64 = 440
     val body = if s.dlg == "about": "Word, Sheets, Slides, Mail and Planner. Built in Simple on Engine2D and Simple Web. Drawing with " + s.last_frame.resolved_backend + "." else: s.dlg_note
     val rows = wrap_words(ui, body, w - 48, 13).len()
@@ -323,6 +328,33 @@ pub fn draw_dialog(ui: Ui, s: OfficeNativeState):
             ui.button("cmd:dlg:ok", "OK", x + w - 110, by, 86, 32, true)
             ui.button("cmd:dlg:cancel", "Cancel", x + w - 206, by, 86, 32, false)
         _: ui.button("cmd:dlg:ok", "OK", x + w - 110, by, 86, 32, true)
+
+fn draw_account(ui: Ui, s: OfficeNativeState):
+    val pal = ui.pal
+    val w: i64 = 520
+    val note = wrap_words(ui, s.dlg_note, w - 48, 13).len() * 20
+    val h = 376 + note
+    val x = (s.win_w - w) / 2
+    val y = (s.win_h - h) / 3
+    ui.card(x, y, w, h, 12, pal.card)
+    ui.strong(x + 24, y + 18, 24, s.dlg_title, pal.ink, 16)
+    val top = draw_note(ui, s.dlg_note, x + 24, y + 48, w - 48) + 10
+    val typed = mail_account(s)
+    val has = field_get(s, "acct_addr").contains("@")
+    val labels = ["Your name", "E-mail", "User name", "Password", "Outgoing (SMTP)", "Incoming (IMAP)"]
+    val names = ["acct_name", "acct_addr", "acct_user", "acct_pass", "acct_smtp", "acct_imap"]
+    val hints = ["Shown to people you write to", "name@example.com", if has: typed.address else: "Same as e-mail", "", if has: typed.smtp_host else: "smtp.example.com", if has: typed.imap_host else: "imap.example.com"]
+    var i: i64 = 0
+    while i < 6:
+        val fy = top + i * 40
+        ui.label(x + 24, fy, 32, labels[i], pal.dim, 13)
+        draw_field(ui, s, names[i], x + 152, fy, if i < 4: w - 176 else: w - 264, 32, hints[i])
+        if i >= 4:
+            draw_field(ui, s, if i == 4: "acct_sport" else: "acct_iport", x + w - 104, fy, 80, 32, if i == 4: "465" else: "993")
+        i = i + 1
+    val by = y + h - 50
+    ui.button("cmd:dlg:ok", "Connect", x + w - 118, by, 94, 32, true)
+    ui.button("cmd:dlg:cancel", "Cancel", x + w - 214, by, 86, 32, false)
 
 fn draw_file_dialog(ui: Ui, s: OfficeNativeState):
     val pal = ui.pal

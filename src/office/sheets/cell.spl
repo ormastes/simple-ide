@@ -80,6 +80,11 @@ pub fn cell_display_text(cell: Cell) -> text:
                 return "TRUE"
             return "FALSE"
         CellValue.FormulaVal(expr, cached_display):
+            # A raw result keeps every digit; only what is shown is rounded.
+            if cached_display.byte_len() > 16 and cached_display.contains("."):
+                val raw = cached_display.to_f64()
+                if "{raw}" == cached_display:
+                    return _format_general(raw)
             if cached_display != "":
                 return cached_display
             return "={expr}"
@@ -115,11 +120,23 @@ fn _format_number_by_style(value: f64, fmt: text) -> text:
 
 fn _format_general(value: f64) -> text:
     """Format a number in general mode: show integer form if no fraction."""
-    val int_val = value.to_i64()
-    val diff = value - int_val.to_f64()
-    if diff == 0.0:
+    val shown = _round_shown(value)
+    val int_val = shown.to_i64()
+    if shown - int_val.to_f64() == 0.0:
         return "{int_val}"
-    return "{value}"
+    return "{shown}"
+
+fn _round_shown(value: f64) -> f64:
+    """Round to 15 significant digits, as spreadsheets show numbers, so
+    0.1 + 0.2 reads 0.3 and not 0.30000000000000004."""
+    val size = if value < 0.0: 0.0 - value else: value
+    if size >= 1000000000000000.0 or size < 0.000001:
+        return value
+    var scale = 1.0
+    while size * scale < 100000000000000.0:
+        scale = scale * 10.0
+    val scaled = (size * scale + 0.5).to_i64().to_f64() / scale
+    if value < 0.0: 0.0 - scaled else: scaled
 
 fn _format_fixed(value: f64, decimals: i32) -> text:
     """Format a number to a fixed number of decimal places."""

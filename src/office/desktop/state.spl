@@ -5,14 +5,16 @@
 # state and return the next one, so the same code runs interpreted and native.
 
 use app.office.desktop.ui.{UiHit}
-use app.office.desktop.word_model.{WordDoc, word_from_document, word_splice}
+use app.office.desktop.word_model.{WordDoc, word_from_document, word_splice, word_style_at, word_put_styles}
 use app.office.desktop.samples.{sample_document, sample_workbook_sheets, sample_deck, sample_project}
+use app.office.sheets.sheet_links.{link_sheets}
 use app.office.sheets.spreadsheet.{Sheet}
 use app.office.sheets.cell.{CellValue, cell_display_text}
 use app.office.sheets.cell_format.{SheetFormats}
 use app.office.gui.{SheetGuiSession, session_new, session_edit}
 use app.office.slides.slide.{Slide, SlideElement, SlideElementKind}
 use app.office.mail.mail_app.{MailApp}
+use app.office.sheets.chart.{ChartView}
 use app.office.mail.message.{Email}
 use app.office.planner.board.{Project}
 use app.office.planner.task.{Task}
@@ -39,15 +41,6 @@ pub struct OfficeUndo:
     focus: text
     cursor_cp: i64
     sel_cp: i64
-
-pub struct ChartView:
-    kind: text          # "bar", "line" or "pie"
-    title: text
-    labels: text        # A1 ranges on the owning sheet
-    values: text
-    sheet_idx: i64
-    x: i64
-    y: i64
 
 # reason: native Office rendered frame buffer shared with host and spec
 @allow(primitive_api)
@@ -278,6 +271,10 @@ pub fn field_set(state: OfficeNativeState, name: text, value: text) -> OfficeNat
     s.field_vals = vals
     s
 
+# Drawn as dots, never copied and never written to disk.
+pub fn field_is_secret(name: text) -> bool:
+    name == "acct_pass"
+
 pub fn field_multiline(name: text) -> bool:
     name == "body" or name == "notes" or name == "task_desc"
 
@@ -293,7 +290,7 @@ pub fn selected_task(s: OfficeNativeState) -> Task?:
 
 pub fn slide_with(o: Slide, elements: [SlideElement], notes: text) -> Slide:
     Slide(
-        id: o.id, layout: o.layout, elements: elements, notes: notes, background: o.background,
+        id: o.id, layout: o.layout, elements: elements, notes: notes, background: o.background, template: o.template,
         transition: o.transition, builds: o.builds, transition_timing: o.transition_timing
     )
 
@@ -550,7 +547,11 @@ pub fn splice(state: OfficeNativeState, a: i64, b: i64, rep: text) -> OfficeNati
     var s = state
     val before = active_text(s)
     if s.focus == "" and s.active_app == "word":
+        val styles = typing_styles(s)
         s.word = word_splice(before, s.word, a, b, rep)
+        if rep != "" and a == b and field_get(s, "type_style").starts_with(a.to_text() + ":"):
+            s.word = word_put_styles(s.word, a, a + stb_cp_len(rep), styles)
+        s = field_set(s, "type_style", "")
     var stb = StudioTextBuffer.create(before)
     val after = stb.replace_cp_range(a, b, rep)
     s = set_active_text(s, stb.text)
@@ -559,6 +560,12 @@ pub fn splice(state: OfficeNativeState, a: i64, b: i64, rep: text) -> OfficeNati
     if s.focus == "" or field_is_document(s.focus):
         s = set_dirty(s, true)
     s
+
+# Styles for the next typed character: what the user just switched on at the
+# caret, else those of the character before it.
+pub fn typing_styles(s: OfficeNativeState) -> text:
+    val set = field_get(s, "type_style").split(":")
+    if set.len() == 2 and set[0] == s.text_cursor_cp.to_text(): set[1] else: word_style_at(s.word, s.text_cursor_cp)
 
 pub fn insert_text(state: OfficeNativeState, raw: text) -> OfficeNativeState:
     """Replace the selection with `raw`."""
@@ -616,7 +623,10 @@ pub fn sync_sheet(state: OfficeNativeState) -> OfficeNativeState:
     if s.sheet_idx < s.sheets.len():
         var list = s.sheets
         list[s.sheet_idx] = s.sheet_session.sheet
-        s.sheets = list
+        s.sheets = link_sheets(list)
+        var sess = s.sheet_session
+        sess.sheet = s.sheets[s.sheet_idx]
+        s.sheet_session = sess
     s
 
 pub fn new_state(app: text, backend: text) -> OfficeNativeState:

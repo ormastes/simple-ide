@@ -1,0 +1,74 @@
+# Mail over the network: what goes on the wire, what comes back, and what the
+# app does when a server cannot be reached.
+use std.spec
+use app.office.mail.transport.{MailAccount, account_problem, message_text, message_from_wire, mail_date}
+use app.office.mail.message.{Email, EmailAddress}
+use app.office.desktop.state.{OfficeNativeState, field_get, field_set}
+use app.office.desktop.geometry.{field_shown}
+use app.office.desktop.commands.{run_command, run_mail_job, select_all_of}
+use app.office.desktop.files.{save_account, load_account, mail_account}
+use app.office.gui_native_host.{office_native_state_new, office_native_type}
+
+val CRLF: text = "\r\n"
+
+fn account(address: text, port: i64) -> MailAccount:
+    MailAccount(name: "Kim", address: address, user: "kim", smtp_host: "mail.example.com", smtp_port: port, imap_host: "mail.example.com", imap_port: 993)
+
+fn with_account(port: text) -> OfficeNativeState:
+    var s = office_native_state_new("mail", "software")
+    s = field_set(s, "acct_addr", "kim@example.com")
+    s = field_set(s, "acct_pass", "top secret")
+    s = field_set(s, "acct_smtp", "127.0.0.1")
+    s = field_set(s, "acct_imap", "127.0.0.1")
+    s = field_set(s, "acct_sport", port)
+    field_set(s, "acct_iport", port)
+
+describe "Mail transport":
+    it "says what is wrong with an account":
+        expect(account_problem(account("kim@example.com", 465))).to_equal("")
+        expect(account_problem(account("kim", 465)).contains("e-mail address")).to_equal(true)
+        expect(account_problem(account("kim@example.com", 0)).contains("1 to 65535")).to_equal(true)
+
+    it "encodes headers and body so text cannot become protocol":
+        val m = Email(id: "m1", from_addr: EmailAddress(name: "", address: ""), to: [EmailAddress(name: "샘", address: "sam@example.com")], cc: [], subject: "Hi\r\nBcc: spy@example.com", body: "a\n.\nb", date: "", read: true, starred: false, thread_id: "", folder: "Outbox", attachments: [])
+        val wire = message_text(m, account("kim@example.com", 465), "2026-12-28", 1798423200000000)
+        expect(wire).to_contain("Date: Mon, 28 Dec 2026 02:00:00 +0000")
+        expect(wire.contains(CRLF + "Bcc:")).to_equal(false)
+        expect(wire.contains(CRLF + "." + CRLF)).to_equal(false)
+        expect(wire).to_contain("To: =?UTF-8?B?7IOY?= <sam@example.com>")
+        val back = message_from_wire(wire, "x", false, true)
+        expect(back.body).to_equal("a\n.\nb")
+        expect(back.to[0].name).to_equal("샘")
+        expect(back.date).to_equal("2026-12-28")
+
+    it "reads an HTML-only message and names what was not downloaded":
+        val raw = "From: \"Doe, Jo\" <jo@example.com>\r\nTo: a@example.com, \"B, C\" <b@example.com>\r\nSubject: s\r\nContent-Type: multipart/mixed; boundary=q\r\n\r\n--q\r\nContent-Type: text/html\r\n\r\n<style>x</style><p>Hello &amp; <b>bye</b></p>\r\n--q\r\nContent-Type: application/pdf; name=\"r.pdf\"\r\nContent-Disposition: attachment; filename=\"r.pdf\"\r\n\r\nzz\r\n--q--\r\n"
+        val m = message_from_wire(raw, "x", false, false)
+        expect(m.from_addr.name).to_equal("Doe, Jo")
+        expect(m.to.len()).to_equal(2)
+        expect(m.body).to_equal("Hello & bye\n\n[Attachment not downloaded: r.pdf]")
+
+    it "keeps a message in the Outbox when the server cannot be reached":
+        var s = with_account("1")
+        s = run_command(s, "compose").0
+        s = office_native_type(s, "sam@example.com")
+        s = run_command(s, "send").0
+        expect(s.status).to_equal("Sending...")
+        s = run_mail_job(s)
+        expect(s.dlg_note).to_contain("still in the Outbox")
+        expect(s.emails[0].folder).to_equal("Outbox")
+        expect(field_get(s, "mail_job")).to_equal("")
+
+    it "asks for an account before sending":
+        var s = run_command(office_native_state_new("mail", "software"), "compose").0
+        s = field_set(s, "acct_addr", "")
+        s = office_native_type(s, "sam@example.com")
+        s = run_command(s, "send").0
+        expect(s.dlg).to_equal("account")
+        expect(field_get(s, "mail_job")).to_equal("")
+
+    it "hides the password on screen and keeps it out of the clipboard":
+        var s = with_account("1")
+        s.focus = "acct_pass"
+        expect(field_shown(s, "acct_pass").content).to_equal("••••••••••")
+        expect(run_command(select_all_of(s), "copy").1).to_equal("")

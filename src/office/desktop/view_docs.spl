@@ -3,10 +3,12 @@
 # Word, Sheets and Slides views. Geometry comes from `geometry.spl`, so what
 # is painted here is what the mouse code hit-tests.
 
+use std.common.rich_text.attributed_text.{span_styles}
 use std.common.format.{format_fixed}
-use app.office.desktop.ui.{Ui, argb, with_alpha, hex_color, color_is_dark, ui_create, office_pal}
-use app.office.desktop.state.{OfficeNativeState, ChartView, sheet_raw}
-use app.office.desktop.word_model.{WordDoc, style_code}
+use app.office.desktop.ui.{Ui, argb, with_alpha, hex_color, ui_create, office_pal}
+use app.office.desktop.slide_fill.{draw_picture, draw_slide_fill, slide_look}
+use app.office.desktop.state.{OfficeNativeState, sheet_raw}
+use app.office.desktop.word_model.{WordDoc}
 use app.office.desktop.flow.{FlowLine, flow, flow_line_of, flow_x, flow_selection, flow_caret, flow_underline, PK_H1, PK_H3, PK_CODE, PK_QUOTE, PK_ROW}
 use app.office.desktop.geometry.{BODY_Y, SIDE_W, PAGE_W, PAGE_H, PAGE_M, PAGE_GAP, PAGE_TEXT_W, FBAR_H, COLH_H, ROWH_W, ROW_H, TABS_H, GRID_Y, MAX_COL, MAX_ROW, RAIL_W, NOTES_H, Shown, body_bottom, shown_active, word_flow, word_pages, word_origin, col_width, sheet_top, sheet_left, grid_bottom, col_x, row_y, row_is_hidden, slide_canvas, el_is_title, el_has_bullets, el_flow, el_line_x, slide_scale}
 use app.office.desktop.sheet_ops.{Area, a1, ref_col, ref_row}
@@ -14,7 +16,7 @@ use app.office.desktop.commands.{selected_area, word_find_range}
 use app.office.desktop.view_shell.{draw_field}
 use app.office.sheets.cell.{Cell, CellValue, cell_display_text, col_to_letter}
 use app.office.sheets.cell_format.{formats_get, format_cell_display, FormatSpec}
-use app.office.sheets.chart.{chart_series_from_ranges}
+use app.office.sheets.chart.{ChartView, chart_series_from_ranges}
 use app.office.slides.slide.{Slide, SlideElementKind}
 use app.office.slides.deck_format.{table_row_cells, is_table_separator_line}
 use nogc_sync_mut.ui.studio_text_buffer.{StudioTextBuffer}
@@ -107,7 +109,7 @@ fn draw_word_line(pg: Ui, w: WordDoc, stb: StudioTextBuffer, ln: FlowLine, ox: i
             b = b + 1
         if not bar:
             val st = w.styles[m]
-            val code = style_code(st.style)
+            val on = span_styles(st)
             val link = st.link_url != ""
             val c = if link: blue elif ln.kind == PK_QUOTE: dim else: ink
             var run = stb.slice_cp(a, b)
@@ -118,20 +120,22 @@ fn draw_word_line(pg: Ui, w: WordDoc, stb: StudioTextBuffer, ln: FlowLine, ox: i
             val rw = ox + flow_x(ln, b) - rx
             if st.revision_id != "" or st.comment_id != "":
                 pg.rect(rx, y, rw, ln.h, argb(255, 214, 10, 60))
-            if code == 4:
+            if on.contains("c"):
                 pg.rect(rx - 1, y + 2, rw + 2, ln.h - 4, argb(236, 239, 243, 255))
-            val bold = code == 1 or (ln.kind >= PK_H1 and ln.kind <= PK_H3) or (ln.kind == PK_ROW and ln.para + 1 < stb.line_count() and stb.line_text(ln.para + 1).contains("---"))
-            if code == 2:
+            val bold = on.contains("b") or (ln.kind >= PK_H1 and ln.kind <= PK_H3) or (ln.kind == PK_ROW and ln.para + 1 < stb.line_count() and stb.line_text(ln.para + 1).contains("---"))
+            if on.contains("i"):
                 pg.slanted(rx, y, ln.h, run, c, ln.size)
+                if bold:
+                    pg.slanted(rx + 1, y, ln.h, run, c, ln.size)
             elif ln.kind == PK_CODE:
                 draw_mono(pg, rx, y, ln.h, run, ink, ln.size)
             elif bold:
                 pg.strong(rx, y, ln.h, run, if ln.kind == PK_H1: argb(18, 52, 120, 255) else: c, ln.size)
             else:
                 pg.label(rx, y, ln.h, run, c, ln.size)
-            if code == 3 or link:
+            if on.contains("u") or link:
                 pg.rect(rx, y + ln.h * 4 / 5, rw, 1, c)
-            if code == 5:
+            if on.contains("s"):
                 pg.rect(rx, y + ln.h / 2, rw, 1, c)
         a = b
 
@@ -554,11 +558,12 @@ pub fn draw_slides(ui: Ui, s: OfficeNativeState):
 pub fn draw_slide(ui: Ui, s: OfficeNativeState, slide: Slide, x: i64, y: i64, w: i64, live: bool):
     """Draw a slide at any size. `live` adds selection, caret and handles."""
     val k = slide_scale(s, w)
-    val bg = hex_color(slide.background, argb(255, 255, 255, 255))
-    ui.rect(x, y, w, w * 9 / 16, bg)
-    val dark = color_is_dark(bg)
-    val ink = if dark: argb(245, 247, 250, 255) else: argb(24, 28, 36, 255)
-    val dim = if dark: argb(196, 204, 216, 255) else: argb(74, 82, 94, 255)
+    draw_slide_fill(ui, slide, x, y, w)
+    val look = slide_look(slide)
+    val dark = look.dark
+    val ink = hex_color(look.ink, argb(24, 28, 36, 255))
+    val dim = hex_color(look.dim, ink)
+    val accent = hex_color(look.accent, ink)
     # Slide space is 960 x 540; the inner surface scales everything at once.
     var sl = ui_create(ui.eng, k, 960, 540, ui.pal, -1, -1)
     val ox = x * 960 / w
@@ -587,7 +592,7 @@ pub fn draw_slide(ui: Ui, s: OfficeNativeState, slide: Slide, x: i64, y: i64, w:
                         flow_selection(sl, one, lx - ln.x, ey + 6, sh.a, sh.b, argb(46, 108, 230, 80))
                     val run = stb.slice_cp(ln.s, ln.e)
                     if bullets and ln.first and run.trim() != "":
-                        sl.disc(ox + e.x.to_i64() + 20, ly + ln.h / 2, 3, if dark: argb(255, 168, 132, 255) else: argb(190, 70, 28, 255))
+                        sl.disc(ox + e.x.to_i64() + 20, ly + ln.h / 2, 3, accent)
                     if title:
                         sl.strong(lx, ly, ln.h, run, c, ln.size)
                     else:
@@ -598,11 +603,12 @@ pub fn draw_slide(ui: Ui, s: OfficeNativeState, slide: Slide, x: i64, y: i64, w:
                     var one: [FlowLine] = [at]
                     flow_underline(sl, one, base, ey + 6, sh.u0, sh.u1, argb(46, 108, 230, 255))
                     flow_caret(sl, one, base, ey + 6, sh.caret, ink)
-            SlideElementKind.TableEl(rows): draw_slide_table(sl, rows, ex, ey, ew, ink, dark)
+            SlideElementKind.TableEl(rows): draw_slide_table(sl, rows, ex, ey, ew, ink, accent, dark)
             SlideElementKind.ImageEl(src, alt):
-                sl.rect(ex, ey, ew, eh, if dark: argb(255, 255, 255, 26) else: argb(236, 239, 243, 255))
-                sl.frame(ex, ey, ew, eh, 4, dim)
-                sl.centered(ex, ey, ew, eh, "Image: " + (if alt != "": alt else: src), dim, 18)
+                if not draw_picture(sl, src, ex, ey, ew, eh):
+                    sl.rect(ex, ey, ew, eh, if dark: argb(255, 255, 255, 26) else: argb(236, 239, 243, 255))
+                    sl.frame(ex, ey, ew, eh, 4, dim)
+                    sl.centered(ex, ey, ew, eh, "Image: " + (if alt != "": alt else: src), dim, 18)
             SlideElementKind.ShapeEl(shape, fill):
                 val fc = hex_color(fill, argb(66, 122, 232, 255))
                 if shape == "circle" or shape == "ellipse":
@@ -620,7 +626,7 @@ pub fn draw_slide(ui: Ui, s: OfficeNativeState, slide: Slide, x: i64, y: i64, w:
             ui.hit("handle", hx + hw - 8, hy + hh - 8, 16, 16)
         i = i + 1
 
-fn draw_slide_table(sl: Ui, rows: text, x: i64, y: i64, w: i64, ink: u32, dark: bool):
+fn draw_slide_table(sl: Ui, rows: text, x: i64, y: i64, w: i64, ink: u32, accent: u32, dark: bool):
     var ry = y
     var first = true
     for line in rows.split("\n"):
@@ -628,7 +634,7 @@ fn draw_slide_table(sl: Ui, rows: text, x: i64, y: i64, w: i64, ink: u32, dark: 
             val cells = table_row_cells(line)
             val cw = w / (if cells.len() > 0: cells.len() else: 1)
             if first:
-                sl.rect(x, ry, w, 44, if dark: argb(255, 255, 255, 40) else: argb(250, 232, 224, 255))
+                sl.rect(x, ry, w, 44, with_alpha(accent, if dark: 70 else: 34))
             var i: i64 = 0
             while i < cells.len():
                 if first:

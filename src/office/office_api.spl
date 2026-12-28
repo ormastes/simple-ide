@@ -21,7 +21,7 @@
 # interpreter can pass aggregates by copy).
 
 use std.io_runtime.{read_file, write_file, file_exists}
-use common.rich_text.attributed_text.{RichDocument, DocBlock, BlockKind, TextSpan, InlineStyle}
+use common.rich_text.attributed_text.{span_styles, RichDocument, DocBlock, BlockKind, TextSpan, InlineStyle}
 use app.office.file_formats.{parse_markdown_document, document_to_markdown, document_to_txt, parse_csv_sheet, sheet_to_csv, recalculate_formula_cells, parse_inline_spans}
 use app.office.sheets.spreadsheet.{Sheet, Workbook}
 use app.office.sheets.cell.{Cell, cell_display_text, CellValue, default_style}
@@ -45,7 +45,7 @@ use app.office.sheets.number_format.{cell_display_formatted}
 use app.office.sheets.validation.{ValidationRules, ValidationViolation, empty_validation_rules, validation_add, validation_check, validate_sheet}
 use app.office.odf_ooxml.{sheet_to_xlsx_bytes_formatted, sheet_to_xlsx_bytes, sheet_to_ods_bytes, document_to_docx_bytes, document_to_odt_bytes}
 use app.office.odf_export.{sheet_to_fods_formatted, sheet_to_fods, document_to_fodt}
-use app.office.word.html_render.{render_document_html}
+use app.office.word.html_render.{document_html_page}
 use std.nogc_sync_mut.sffi.io.{file_write_bytes}
 use std.nogc_sync_mut.io.file_ops.{file_atomic_write_status, file_atomic_write_bytes_durable}
 use app.office.erp_bridge.{erp_records_to_sheet, erp_invoice_from_sheet, default_invoice_template}
@@ -126,18 +126,15 @@ fn writer_format_features(format: text) -> [text]:
     if format == "html":
         return ["bold", "italic", "underline", "strike", "inline_code", "link", "footnote", "comment", "heading", "bullet_list", "ordered_list", "quote", "code_block"]
     if format == "odt" or format == "fodt":
-        return ["heading", "bullet_list"]
+        return ["bold", "italic", "underline", "strike", "inline_code", "link", "heading", "bullet_list", "ordered_list", "quote", "code_block"]
     []
 
 fn _writer_span_features(span: TextSpan) -> [text]:
     var out: [text] = []
-    match span.style:
-        case Bold: out.push("bold")
-        case Italic: out.push("italic")
-        case Underline: out.push("underline")
-        case Strike: out.push("strike")
-        case Code: out.push("inline_code")
-        case Normal: out.push("")
+    val styles = span_styles(span)
+    for f in [("b", "bold"), ("i", "italic"), ("u", "underline"), ("s", "strike"), ("c", "inline_code")]:
+        if styles.contains(f.0):
+            out.push(f.1)
     if span.link_url != "":
         out.push("link")
     if span.footnote_id != "":
@@ -250,7 +247,7 @@ fn _writer_write(doc: RichDocument, path: text, format: text) -> bool:
     elif format == "md":
         content = document_to_markdown(doc)
     elif format == "html":
-        content = render_document_html(doc)
+        content = document_html_page(doc)
     else:
         content = document_to_txt(doc)
     file_atomic_write_status(path, content) == 0

@@ -48,6 +48,9 @@ pub struct Slide:
     builds: AnimSequence = AnimSequence(steps: [])
     # Duration + CSS easing of `transition` (0 ms linear = complete at once).
     transition_timing: TransitionTiming = TransitionTiming(duration_ms: 0, easing: "linear")
+    # Deck template the slide follows (slides/deck_templates.spl). An empty
+    # `background` is the template's.
+    template: text = ""
 
 struct Presentation:
     title: text
@@ -244,6 +247,7 @@ pub fn add_slide_element(slide: Slide, el: SlideElement) -> Slide:
         elements: new_elements,
         notes: slide.notes,
         background: slide.background,
+        template: slide.template,
         transition: slide.transition,
         builds: slide.builds,
         transition_timing: slide.transition_timing
@@ -321,6 +325,7 @@ fn slide_update_text_checked(slide: Slide, element_id: text, expected: text, rep
         elements: new_elements,
         notes: slide.notes,
         background: slide.background,
+        template: slide.template,
         transition: slide.transition,
         builds: slide.builds,
         transition_timing: slide.transition_timing
@@ -344,6 +349,7 @@ fn set_slide_notes(slide: Slide, notes: text) -> Slide:
         elements: slide.elements,
         notes: notes,
         background: slide.background,
+        template: slide.template,
         transition: slide.transition,
         builds: slide.builds,
         transition_timing: slide.transition_timing
@@ -358,6 +364,7 @@ pub fn set_slide_transition(slide: Slide, transition: text) -> Slide:
         elements: slide.elements,
         notes: slide.notes,
         background: slide.background,
+        template: slide.template,
         transition: transition,
         builds: slide.builds,
         transition_timing: slide.transition_timing
@@ -371,6 +378,7 @@ fn set_slide_builds(slide: Slide, builds: AnimSequence) -> Slide:
         elements: slide.elements,
         notes: slide.notes,
         background: slide.background,
+        template: slide.template,
         transition: slide.transition,
         builds: builds,
         transition_timing: slide.transition_timing
@@ -389,6 +397,7 @@ fn set_slide_transition_timing(slide: Slide, timing: TransitionTiming) -> Slide:
         elements: slide.elements,
         notes: slide.notes,
         background: slide.background,
+        template: slide.template,
         transition: slide.transition,
         builds: slide.builds,
         transition_timing: timing

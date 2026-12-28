@@ -21,10 +21,37 @@ SIMPLE_GUI=1 simple run src/office/desktop/main.spl sheets budget.xlsx
 | App | Opens and saves | Not kept in the file |
 |---|---|---|
 | Word | docx, odt, md, txt; saves html | see the save prompt; it lists what a format drops |
-| Sheets | xlsx, ods, csv, swbk | charts, cell alignment |
-| Slides | pptx, deck | see the save prompt |
-| Mail | mbox | Send files the message in Outbox. No mail account can be set up yet, so nothing is sent. |
+| Sheets | xlsx, ods, csv, swbk | xlsx keeps charts, alignment and column widths; the save prompt lists what ods, csv and swbk drop |
+| Slides | pptx; still opens the older deck files | fonts, charts and animations from other programs, and pictures that are not PNG or JPEG; the app says so when it opens such a file |
+| Mail | mbox | |
 | Planner | splan | |
+
+Formulas can read other sheets: `=Budget!D3`, `=SUM('Q1 plan'!B2:B9)`.
+Renaming a sheet updates them. A sheet that does not exist gives `#REF!`.
+Cells show 15 significant digits and calculate with all of them.
+
+## Slides
+
+Design holds the templates (Boardroom, Horizon, Midnight, Paper, Forest,
+Plain) and the backgrounds: colors, gradients and pictures. A template keeps
+the text, and new slides follow it. Insert > Picture places a PNG or JPEG;
+dragging its corner keeps the proportions. Slides copies each picture to
+`~/.simple/office/media`, so a deck keeps working when the original moves.
+
+A new template is one entry in `src/office/slides/deck_templates.spl`.
+
+## Mail account
+
+Message > Mail account... takes the address, user name, password and the SMTP and
+IMAP servers. The window keeps the password in memory only and asks again in
+the next session. Get mail reads the newest 50 messages (the first 256 KB of
+each). A message that cannot be sent stays in Outbox.
+
+- Connections need TLS or STARTTLS with a certificate the system trusts.
+- There is no OAuth, so Gmail needs an app password; a provider that accepts
+  only OAuth cannot be used.
+- Attachments are neither sent nor downloaded.
+- The window waits while it talks to the server, up to 15 seconds per answer.
 
 ## Code
 

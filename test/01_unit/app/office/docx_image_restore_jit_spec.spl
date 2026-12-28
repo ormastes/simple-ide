@@ -37,4 +37,4 @@ describe "DOCX image restore under the JIT":
         val out = run_under_jit()
         expect(out).to_contain("exit=0;")
         expect(out).to_contain("restored=[PNGDATA]")
-        expect(out).not_to_contain("engine-demotion")
+        expect(out).to_not_contain("engine-demotion")

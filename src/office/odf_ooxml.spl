@@ -13,11 +13,15 @@
 
 use std.nogc_sync_mut.archive.zip.{zip_extract, zip_write_stored, ZipFile}
 use app.office.zip_text.{zip_extract_text, zip_text_file}
-use common.rich_text.attributed_text.{RichDocument, DocBlock, BlockKind, TextSpan, InlineStyle, CommentDef, RevisionDef, revision_def_for, spans_to_plain_text}
-use app.office.odf_export.{document_to_fodt, sheet_to_fods}
+use app.office.word.table_blocks.{is_row, is_rule, table_end, row_cells, row_block, rule_block}
+use app.office.xlsx_layout.{chart_parts, chart_overrides, cols_xml}
+use app.office.sheets.chart.{ChartView}
+use common.rich_text.attributed_text.{span_styles, span_restyled, RichDocument, DocBlock, BlockKind, TextSpan, InlineStyle, CommentDef, RevisionDef, revision_def_for, spans_to_plain_text}
+use app.office.odf_export.{document_to_fodt, sheet_to_fods, odf_content_xml}
+use app.office.odt_text.{odt_content_to_document}
 use app.office.file_formats.{parse_inline_spans, recalculate_formula_cells}
 use app.office.sheets.spreadsheet.{Sheet}
-use app.office.sheets.cell.{col_to_letter, parse_cell_ref, Cell, CellValue, default_style}
+use app.office.sheets.cell.{col_to_letter, parse_cell_ref, Cell, CellStyle, CellValue, default_style}
 use app.office.sheets.cell_format.{FormatSpec, SheetFormats, empty_sheet_formats, formats_get, formats_set}
 
 # rt_file_* externs already back the compiler's own file IO (see
@@ -34,12 +38,10 @@ use std.io_runtime.{file_write_bytes}
 # =========================================================================
 
 fn _find_from(s: text, needle: text, from: i32) -> i32:
-    var i = from
-    while i + needle.byte_len() <= s.byte_len():
-        if s.slice(i, i + needle.byte_len()) == needle:
-            return i
-        i = i + 1
-    -1
+    if from >= s.byte_len():
+        return -1
+    val at = s.slice(from, s.byte_len()).index_of(needle)
+    if at < 0: -1 else: from + at.to_i32()
 
 fn _strip_tags(s: text) -> text:
     """Remove every <...> span, keeping the character data."""
@@ -76,48 +78,6 @@ fn _plain_block(kind: BlockKind, content: text) -> DocBlock:
 # ODT import
 # =========================================================================
 
-fn _odf_heading_kind(level_attr: text) -> BlockKind:
-    if level_attr.contains("\"1\""):
-        return BlockKind.Heading1
-    if level_attr.contains("\"2\""):
-        return BlockKind.Heading2
-    BlockKind.Heading3
-
-fn odt_content_to_document(content_xml: text, title: text) -> RichDocument:
-    """Parse ODF content.xml into a RichDocument (headings, paragraphs, lists)."""
-    var doc = RichDocument.new(title)
-    var i = 0
-    while i < content_xml.byte_len():
-        val h = _find_from(content_xml, "<text:h", i)
-        val p = _find_from(content_xml, "<text:p", i)
-        if h < 0 and p < 0:
-            break
-        val is_heading = h >= 0 and (p < 0 or h < p)
-        val start = if is_heading: h else: p
-        val close = if is_heading: "</text:h>" else: "</text:p>"
-        val tag_end = _find_from(content_xml, ">", start)
-        val end_pos = _find_from(content_xml, close, start)
-        if tag_end < 0 or end_pos < 0:
-            break
-        val attrs = content_xml.slice(start, tag_end)
-        val inner = content_xml.slice(tag_end + 1, end_pos)
-        val content = _xml_unescape(_strip_tags(inner))
-        # A text:p inside a list item becomes a bullet
-        val before = content_xml.slice(_max0(start - 40), start)
-        if is_heading:
-            doc.blocks.push(_plain_block(_odf_heading_kind(attrs), content))
-        elif before.contains("<text:list-item>"):
-            doc.blocks.push(_plain_block(BlockKind.BulletItem, content))
-        elif content.trim() != "":
-            doc.blocks.push(_plain_block(BlockKind.Paragraph, content))
-        i = end_pos + close.len()
-    doc
-
-fn _max0(v: i32) -> i32:
-    if v < 0:
-        return 0
-    v
-
 @allow(primitive_api)  # reason: shared with the desktop views, which pass cell text and indexes
 pub fn odt_bytes_to_document(zip_bytes: [u8], title: text) -> RichDocument:
     """Import a real .odt file (zip container) into a RichDocument."""
@@ -134,15 +94,19 @@ fn _docx_para_kind(para_xml: text) -> BlockKind:
     w:pStyle at all — falls back to BlockKind.Paragraph rather than
     inventing a kind for a style it doesn't recognize (e.g. one authored by
     a different application)."""
-    if para_xml.contains("<w:numPr>") or para_xml.contains("<w:numPr "):
+    if para_xml.contains("<w:numId w:val=\"bullet\"/>") or para_xml.contains("w:val=\"ListBullet"):
+        return BlockKind.BulletItem
+    if para_xml.contains("<w:numPr>") or para_xml.contains("<w:numPr ") or para_xml.contains("w:val=\"ListNumber"):
         return BlockKind.OrderedItem
+    if para_xml.contains("<w:pStyle w:val=\"Title\"/>"):
+        return BlockKind.Heading1
     if para_xml.contains("w:val=\"Heading1\""):
         return BlockKind.Heading1
     if para_xml.contains("w:val=\"Heading2\""):
         return BlockKind.Heading2
-    if para_xml.contains("w:val=\"Heading3\""):
+    if para_xml.contains("<w:pStyle w:val=\"Heading"):
         return BlockKind.Heading3
-    if para_xml.contains("w:val=\"Quote\""):
+    if para_xml.contains("w:val=\"Quote\"") or para_xml.contains("w:val=\"IntenseQuote\""):
         return BlockKind.Quote
     if para_xml.contains("w:val=\"Code\""):
         return BlockKind.CodeBlock
@@ -233,18 +197,8 @@ fn _docx_runs_in(region: text) -> [TextSpan]:
             val te = _find_from(run, close_tag, text_start)
             if tag_end >= 0 and te > tag_end:
                 val content = _xml_unescape(run.slice(tag_end + 1, te))
-                var style = InlineStyle.Normal
-                if _docx_toggle_on(run, "w:b"):
-                    style = InlineStyle.Bold
-                elif _docx_toggle_on(run, "w:i"):
-                    style = InlineStyle.Italic
-                elif _docx_toggle_on(run, "w:u"):
-                    style = InlineStyle.Underline
-                elif _docx_toggle_on(run, "w:strike"):
-                    style = InlineStyle.Strike
-                elif run.contains("w:val=\"InlineCode\""):
-                    style = InlineStyle.Code
-                spans.push(TextSpan(text: content, style: style, link_url: "", footnote_id: "", comment_id: "", revision_id: ""))
+                val styles = (if _docx_toggle_on(run, "w:b"): "b" else: "") + (if _docx_toggle_on(run, "w:i"): "i" else: "") + (if _docx_toggle_on(run, "w:u"): "u" else: "") + (if _docx_toggle_on(run, "w:strike"): "s" else: "") + (if run.contains("w:val=\"InlineCode\""): "c" else: "")
+                spans.push(span_restyled(_span(content), styles))
         else:
             val fr = _find_from(run, "<w:footnoteReference", 0)
             if fr >= 0:
@@ -354,7 +308,7 @@ fn _docx_para_spans_in(para_xml: text, rels: [_DocxRelEntry], start_id: i32) -> 
             # orphan RevisionDef no span refers to.
             val nested = _docx_para_spans_in(inner, rels, next_id)
             for sp in nested.spans:
-                spans.push(TextSpan(text: sp.text, style: sp.style, link_url: sp.link_url, footnote_id: sp.footnote_id, comment_id: sp.comment_id, revision_id: rid))
+                spans.push(TextSpan(text: sp.text, style: sp.style, link_url: sp.link_url, footnote_id: sp.footnote_id, comment_id: sp.comment_id, revision_id: rid, also: sp.also))
             var kind_ = "insert"
             if is_del:
                 kind_ = "delete"
@@ -380,7 +334,7 @@ fn _docx_para_spans_in(para_xml: text, rels: [_DocxRelEntry], start_id: i32) -> 
             val nested = _docx_para_spans_in(inner, rels, next_id)
             next_id = nested.next_id
             for sp in nested.spans:
-                spans.push(TextSpan(text: sp.text, style: sp.style, link_url: sp.link_url, footnote_id: sp.footnote_id, comment_id: cid, revision_id: sp.revision_id))
+                spans.push(TextSpan(text: sp.text, style: sp.style, link_url: sp.link_url, footnote_id: sp.footnote_id, comment_id: cid, revision_id: sp.revision_id, also: sp.also))
             for rd in nested.revisions:
                 revisions.push(rd)
             var after = comment_end + range_end_tag.len()
@@ -403,7 +357,7 @@ fn _docx_para_spans_in(para_xml: text, rels: [_DocxRelEntry], start_id: i32) -> 
         val url = _docx_rel_target(rels, _xml_attr(attrs, "r:id"))
         val inner = para_xml.slice(tag_end + 1, hclose)
         for sp in _docx_runs_in(inner):
-            spans.push(TextSpan(text: sp.text, style: sp.style, link_url: url, footnote_id: sp.footnote_id, comment_id: sp.comment_id, revision_id: sp.revision_id))
+            spans.push(TextSpan(text: sp.text, style: sp.style, link_url: url, footnote_id: sp.footnote_id, comment_id: sp.comment_id, revision_id: sp.revision_id, also: sp.also))
         i = hclose + 14
     _DocxSpansResult(spans: spans, revisions: revisions, next_id: next_id)
 
@@ -477,14 +431,101 @@ fn _docx_drawing_image(para_xml: text, rels: [_DocxRelEntry], zip_bytes: [u8]) -
                     file_write_bytes(src, data)
     Some(_plain_block(BlockKind.Paragraph, "![{alt}]({src})"))
 
+fn _docx_next_table(xml: text, from: i32) -> i32:
+    val a = _find_from(xml, "<w:tbl>", from)
+    if a >= 0: a else: _find_from(xml, "<w:tbl ", from)
+
+fn _docx_next_para(xml: text, from: i32) -> i32:
+    """The next paragraph with content; Word writes empty ones as
+    `<w:p w:rsidR=".."/>`, which has no closing tag to look for."""
+    var i = from
+    while true:
+        val p = _find_from(xml, "<w:p ", i)
+        val p2 = _find_from(xml, "<w:p>", i)
+        if p < 0 or (p2 >= 0 and p2 < p):
+            return p2
+        val e = _find_from(xml, ">", p)
+        if e < 0 or xml.slice(e - 1, e) != "/":
+            return p
+        i = e + 1
+    -1
+
+struct _DocxTable:
+    blocks: [DocBlock]
+    revisions: [RevisionDef]
+    next_id: i32
+
+fn _docx_table_blocks(table_xml: text, rels: [_DocxRelEntry], start_id: i32) -> _DocxTable:
+    """A <w:tbl> as table rows; the first row becomes the header. Merged cells
+    come in as separate cells and pictures in cells are left out."""
+    var blocks: [DocBlock] = []
+    var revisions: [RevisionDef] = []
+    var next_id = start_id
+    for tr in table_xml.split("</w:tr>"):
+        var cells: [[TextSpan]] = []
+        val tcs = tr.split("</w:tc>")
+        for tc in tcs[0:tcs.len() - 1]:
+            var spans: [TextSpan] = []
+            var i = 0
+            while true:
+                val p = _docx_next_para(tc, i)
+                if p < 0:
+                    break
+                val e = _find_from(tc, "</w:p>", p)
+                if e < 0:
+                    break
+                val got = _docx_para_spans(tc.slice(p, e), rels, next_id)
+                if spans.len() > 0 and got.spans.len() > 0:
+                    spans.push(_span(" "))
+                for sp in got.spans:
+                    spans.push(sp)
+                for rd in got.revisions:
+                    revisions.push(rd)
+                next_id = got.next_id
+                i = e + 6
+            cells.push(spans)
+        if cells.len() > 0:
+            blocks.push(row_block(cells))
+            if blocks.len() == 1:
+                blocks.push(rule_block(cells.len()))
+    _DocxTable(blocks: blocks, revisions: revisions, next_id: next_id)
+
+fn _docx_mark_bullets(document_xml: text, numbering_xml: text) -> text:
+    """Rewrite the ids of bulleted lists to `bullet`, so a paragraph alone says
+    whether it is a bullet or a number."""
+    var bullets: [text] = []
+    for a in numbering_xml.split("<w:abstractNum "):
+        val fmt = _find_from(a, "<w:numFmt ", 0)
+        if fmt >= 0 and _xml_attr(a.slice(fmt, a.byte_len()).split(">")[0], "w:val") == "bullet":
+            bullets.push(_xml_attr(a.split(">")[0], "w:abstractNumId"))
+    var out = document_xml
+    for n in numbering_xml.split("<w:num "):
+        val ref = _find_from(n, "<w:abstractNumId ", 0)
+        if ref >= 0 and bullets.contains(_xml_attr(n.slice(ref, n.byte_len()).split(">")[0], "w:val")):
+            val id = _xml_attr(n.split(">")[0], "w:numId")
+            out = out.replace("<w:numId w:val=\"" + id + "\"/>", "<w:numId w:val=\"bullet\"/>")
+    out
+
 fn _docx_document_xml_to_document_with_rels(document_xml: text, rels: [_DocxRelEntry], zip_bytes: [u8], title: text) -> RichDocument:
     var doc = RichDocument.new(title)
     var next_rev_id = 1
     var i = 0
+    var tbl = _docx_next_table(document_xml, 0)
     while i < document_xml.byte_len():
-        val p = _find_from(document_xml, "<w:p ", i)
-        val p2 = _find_from(document_xml, "<w:p>", i)
-        val start = if p >= 0 and (p2 < 0 or p < p2): p else: p2
+        val start = _docx_next_para(document_xml, i)
+        if tbl >= 0 and (start < 0 or tbl < start):
+            val tbl_end = _find_from(document_xml, "</w:tbl>", tbl)
+            if tbl_end > 0:
+                val got = _docx_table_blocks(document_xml.slice(tbl, tbl_end), rels, next_rev_id)
+                for b in got.blocks:
+                    doc.blocks.push(b)
+                for rd in got.revisions:
+                    doc.revisions.push(rd)
+                next_rev_id = got.next_id
+                i = tbl_end + 8
+                tbl = _docx_next_table(document_xml, i)
+                continue
+            tbl = -1
         if start < 0:
             break
         val end_pos = _find_from(document_xml, "</w:p>", start)
@@ -591,7 +632,7 @@ pub fn docx_bytes_to_document(zip_bytes: [u8], title: text) -> RichDocument:
     w:date is read back verbatim as free text (RevisionDef.timestamp_text),
     no date-format validation or parsing."""
     val rels = _parse_docx_rels(zip_extract_text(zip_bytes, "word/_rels/document.xml.rels"))
-    var doc = _docx_document_xml_to_document_with_rels(zip_extract_text(zip_bytes, "word/document.xml"), rels, zip_bytes, title)
+    var doc = _docx_document_xml_to_document_with_rels(_docx_mark_bullets(zip_extract_text(zip_bytes, "word/document.xml"), zip_extract_text(zip_bytes, "word/numbering.xml")), rels, zip_bytes, title)
     val footnotes_xml = zip_extract_text(zip_bytes, "word/footnotes.xml")
     if footnotes_xml != "":
         for fd in _parse_footnotes_xml(footnotes_xml):
@@ -884,6 +925,7 @@ struct _XlsxXf:
     num_fmt_id: i32
     font_id: i32
     fill_id: i32
+    align: text
 
 fn _xlsx_spec_eq(a: FormatSpec, b: FormatSpec) -> bool:
     a.num_fmt == b.num_fmt and a.bold == b.bold and a.bg == b.bg and a.fg == b.fg
@@ -1066,7 +1108,27 @@ fn _xml_section(s: text, open_prefix: text, close_tag: text) -> text:
         return ""
     s.slice(tag_end + 1, end_pos)
 
-fn _xlsx_styles_xml(num_fmts: [text], fonts: [_XlsxFont], fills: [text], distinct_specs: [FormatSpec]) -> text:
+# Cell alignments a style can carry. An index into this list times the number
+# of plain styles is added to the style index of an aligned cell.
+val _XLSX_ALIGNS: [text] = ["", "left", "center", "right"]
+
+# "left" is the unset default in CellStyle; the desktop writes "start" when
+# someone asks for left.
+fn _xlsx_align_index(align: text) -> i32:
+    match align:
+        "start": 1
+        "center": 2
+        "right": 3
+        _: 0
+
+fn _xlsx_uses_alignment(sheets: [Sheet]) -> bool:
+    for sheet in sheets:
+        for key in sheet.cells.keys():
+            if _xlsx_align_index(sheet.get_cell(key).style.align) > 0:
+                return true
+    false
+
+fn _xlsx_styles_xml(num_fmts: [text], fonts: [_XlsxFont], fills: [text], distinct_specs: [FormatSpec], aligned: bool) -> text:
     """Build xl/styles.xml: custom numFmts (164+), fonts (default + bold/fg
     variants), fills (2 reserved defaults + custom bg solids), and cellXfs
     (xf 0 = default; xf 1..N one per distinct FormatSpec)."""
@@ -1095,7 +1157,7 @@ fn _xlsx_styles_xml(num_fmts: [text], fonts: [_XlsxFont], fills: [text], distinc
     fills_xml = "<fills count=\"{fills.len() + 2}\">{fills_xml}</fills>"
     val borders_xml = "<borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders>"
     val cell_style_xfs_xml = "<cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>"
-    var cell_xfs_xml = "<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/>"
+    var plain_xfs: [text] = ["<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/>"]
     var si = 0
     while si < distinct_specs.len():
         val spec = distinct_specs[si]
@@ -1105,9 +1167,15 @@ fn _xlsx_styles_xml(num_fmts: [text], fonts: [_XlsxFont], fills: [text], distinc
         val apply_num = if spec.num_fmt != "": " applyNumberFormat=\"1\"" else: ""
         val apply_font = if spec.bold or spec.fg != "": " applyFont=\"1\"" else: ""
         val apply_fill = if spec.bg != "": " applyFill=\"1\"" else: ""
-        cell_xfs_xml = "{cell_xfs_xml}<xf numFmtId=\"{num_fmt_id}\" fontId=\"{font_id}\" fillId=\"{fill_id}\" borderId=\"0\" xfId=\"0\"{apply_num}{apply_font}{apply_fill}/>"
+        plain_xfs.push("<xf numFmtId=\"{num_fmt_id}\" fontId=\"{font_id}\" fillId=\"{fill_id}\" borderId=\"0\" xfId=\"0\"{apply_num}{apply_font}{apply_fill}/>")
         si = si + 1
-    cell_xfs_xml = "<cellXfs count=\"{distinct_specs.len() + 1}\">{cell_xfs_xml}</cellXfs>"
+    var xfs = plain_xfs
+    if aligned:
+        for h in _XLSX_ALIGNS[1:_XLSX_ALIGNS.len()]:
+            for xf in plain_xfs:
+                xfs.push(xf.slice(0, xf.byte_len() - 2) + " applyAlignment=\"1\"><alignment horizontal=\"" + h + "\"/></xf>")
+    val joined_xfs = xfs.join("")
+    val cell_xfs_xml = "<cellXfs count=\"{xfs.len()}\">{joined_xfs}</cellXfs>"
     val cell_styles_xml = "<cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles>"
     "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">{num_fmts_xml}{fonts_xml}{fills_xml}{borders_xml}{cell_style_xfs_xml}{cell_xfs_xml}{cell_styles_xml}</styleSheet>"
 
@@ -1147,7 +1215,7 @@ fn sheet_to_xlsx_bytes_formatted(sheet: Sheet, formats: SheetFormats) -> [u8]:
     byte-identical for callers that don't need styling."""
     sheets_to_xlsx_bytes([sheet], [formats])
 
-fn _xlsx_worksheet_xml(sheet: Sheet, formats: SheetFormats, distinct_specs: [FormatSpec]) -> text:
+fn _xlsx_worksheet_xml(sheet: Sheet, formats: SheetFormats, distinct_specs: [FormatSpec], cols: text, has_charts: bool) -> text:
     val parts = sheet.used_range().split(":")
     val start = parse_cell_ref(parts[0])
     val end_ref = parse_cell_ref(parts[1])
@@ -1167,22 +1235,34 @@ fn _xlsx_worksheet_xml(sheet: Sheet, formats: SheetFormats, distinct_specs: [For
             var c = 0
             while c <= max_col:
                 val ref_str = "{col_to_letter(c)}{r + 1}"
-                val xf_idx = _xlsx_xf_index_for(distinct_specs, formats_get(formats, ref_str))
+                val align = _xlsx_align_index(sheet.get_cell(ref_str).style.align)
+                val xf_idx = _xlsx_xf_index_for(distinct_specs, formats_get(formats, ref_str)) + align * (distinct_specs.len().to_i32() + 1)
                 val xml = _xlsx_cell_xml_styled(sheet, ref_str, xf_idx)
                 if xml != "":
                     cells.push(xml)
                 c = c + 1
-            if cells.len() > 0:
+            val hidden = if sheet.hidden_rows.contains(r.to_i64() + 1): " hidden=\"1\"" else: ""
+            if cells.len() > 0 or hidden != "":
                 val joined = cells.join("")
-                rows.push("<row r=\"{r + 1}\">{joined}</row>")
+                rows.push("<row r=\"{r + 1}\"{hidden}>{joined}</row>")
             r = r + 1
     val body = rows.join("")
-    "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData>{body}</sheetData></worksheet>"
+    val drawing = if has_charts: "<drawing xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\" r:id=\"rId1\"/>" else: ""
+    "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">{cols}<sheetData>{body}</sheetData>{drawing}</worksheet>"
 
 @allow(primitive_api)  # reason: shared with the desktop views, which pass cell text and indexes
 pub fn sheets_to_xlsx_bytes(sheets: [Sheet], formats: [SheetFormats]) -> [u8]:
+    """An .xlsx without charts or column widths."""
+    workbook_to_xlsx_bytes(sheets, formats, [], [])
+
+@allow(primitive_api)  # reason: shared with the desktop views, which pass cell text and indexes
+pub fn workbook_to_xlsx_bytes(sheets: [Sheet], formats: [SheetFormats], col_widths: [i64], charts: [ChartView]) -> [u8]:
     """Build a genuine .xlsx workbook: one worksheet per sheet, one shared
-    styles.xml. `formats[i]` belongs to `sheets[i]`."""
+    styles.xml. `formats[i]` belongs to `sheets[i]`; column widths apply to
+    every sheet; chart positions are pixels from the grid's top-left cell."""
+    val aligned = _xlsx_uses_alignment(sheets)
+    val cols = cols_xml(col_widths)
+    var chart_no: i64 = 1
     var merged = empty_sheet_formats()
     var specs: [FormatSpec] = []
     for f in formats:
@@ -1205,7 +1285,12 @@ pub fn sheets_to_xlsx_bytes(sheets: [Sheet], formats: [SheetFormats]) -> [u8]:
         wb_sheets = "{wb_sheets}<sheet name=\"{_xml_escape_x(sheets[i].name)}\" sheetId=\"{n}\" r:id=\"rId{n}\"/>"
         wb_rels = "{wb_rels}<Relationship Id=\"rId{n}\" Type=\"{rel_ns}/worksheet\" Target=\"worksheets/sheet{n}.xml\"/>"
         overrides = "{overrides}<Override PartName=\"/xl/worksheets/sheet{n}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>"
-        files.push(zip_text_file("xl/worksheets/sheet{n}.xml", _xlsx_worksheet_xml(sheets[i], formats[i], distinct_specs)))
+        val parts = chart_parts(sheets[i], i.to_i64(), charts, chart_no)
+        overrides = overrides + chart_overrides(parts)
+        files.push(zip_text_file("xl/worksheets/sheet{n}.xml", _xlsx_worksheet_xml(sheets[i], formats[i], distinct_specs, cols, parts.len() > 0)))
+        for part in parts:
+            files.push(part)
+        chart_no = chart_no + charts.filter(\c: c.sheet_idx == i.to_i64()).len()
         i = i + 1
     wb_rels = "{wb_rels}<Relationship Id=\"rId{i + 1}\" Type=\"{rel_ns}/styles\" Target=\"styles.xml\"/>"
     val pkg_ns = "http://schemas.openxmlformats.org/package/2006"
@@ -1218,7 +1303,7 @@ pub fn sheets_to_xlsx_bytes(sheets: [Sheet], formats: [SheetFormats]) -> [u8]:
     out.push(zip_text_file("xl/_rels/workbook.xml.rels", "{head}<Relationships xmlns=\"{pkg_ns}/relationships\">{wb_rels}</Relationships>"))
     for f in files:
         out.push(f)
-    out.push(zip_text_file("xl/styles.xml", _xlsx_styles_xml(num_fmts, fonts, fills, distinct_specs)))
+    out.push(zip_text_file("xl/styles.xml", _xlsx_styles_xml(num_fmts, fonts, fills, distinct_specs, aligned)))
     zip_write_stored(out)
 
 @allow(primitive_api)  # reason: shared with the desktop views, which pass cell text and indexes
@@ -1356,7 +1441,7 @@ fn _xlsx_parse_cell_xfs(styles_xml: text) -> [_XlsxXf]:
         val num_fmt_id = _xml_attr(tag, "numFmtId")
         val font_id = _xml_attr(tag, "fontId")
         val fill_id = _xml_attr(tag, "fillId")
-        out.push(_XlsxXf(num_fmt_id: num_fmt_id.to_i64().to_i32(), font_id: font_id.to_i64().to_i32(), fill_id: fill_id.to_i64().to_i32()))
+        out.push(_XlsxXf(num_fmt_id: num_fmt_id.to_i64().to_i32(), font_id: font_id.to_i64().to_i32(), fill_id: fill_id.to_i64().to_i32(), align: _xml_attr(tag, "horizontal")))
         i = e + 2
     out
 
@@ -1444,7 +1529,15 @@ fn xlsx_sheet_xml_to_sheet_and_formats(sheet_xml: text, shared: [text], name: te
             if xf_idx > 0 and xf_idx < xfs.len():
                 val spec = _xlsx_spec_for_xf(xfs[xf_idx], num_fmts, fonts, fills)
                 formats = formats_set(formats, ref_str, spec)
+                val align = if xfs[xf_idx].align == "left": "start" else: xfs[xf_idx].align
+                if _xlsx_align_index(align) > 0:
+                    val o = sheet.get_cell(ref_str)
+                    sheet.set_cell(ref_str, Cell(value: o.value, style: CellStyle(bold: o.style.bold, italic: o.style.italic, align: align, format: o.style.format)))
         i = if self_closing: tag_end + 1 else: c_end + 4
+    for row in sheet_xml.split("<row "):
+        val tag = " " + row.split(">")[0]
+        if tag.contains(" hidden=\"1\""):
+            sheet.hide_row(_xml_attr(tag, " r").to_i64())
     SheetWithFormats(sheet: sheet, formats: formats)
 
 fn xlsx_bytes_to_sheet_formatted(zip_bytes: [u8], name: text) -> SheetWithFormats:
@@ -1468,7 +1561,7 @@ val _ODS_MANIFEST = "<?xml version=\"1.0\" encoding=\"UTF-8\"?><manifest:manifes
 fn sheet_to_ods_bytes(sheet: Sheet) -> [u8]:
     """Build a genuine zipped .ods from a Sheet, reusing the flat-ODF body."""
     val flat = sheet_to_fods(sheet)
-    val content = flat.replace("office:mimetype=\"application/vnd.oasis.opendocument.spreadsheet\"", "")
+    val content = odf_content_xml(flat)
     var files: [ZipFile] = []
     files.push(zip_text_file("mimetype", "application/vnd.oasis.opendocument.spreadsheet"))
     files.push(zip_text_file("META-INF/manifest.xml", _ODS_MANIFEST))
@@ -1589,14 +1682,10 @@ fn _xml_attr_escape(s: text) -> text:
     """Escape for use inside a double-quoted XML attribute value."""
     _xml_escape_d(s).replace("\"", "&quot;")
 
-fn _docx_styled_run(style: InlineStyle, content: text) -> text:
-    match style:
-        case Bold: return "<w:r><w:rPr><w:b/></w:rPr>{content}</w:r>"
-        case Italic: return "<w:r><w:rPr><w:i/></w:rPr>{content}</w:r>"
-        case Underline: return "<w:r><w:rPr><w:u w:val=\"single\"/></w:rPr>{content}</w:r>"
-        case Strike: return "<w:r><w:rPr><w:strike/></w:rPr>{content}</w:r>"
-        case Code: return "<w:r><w:rPr><w:rStyle w:val=\"InlineCode\"/></w:rPr>{content}</w:r>"
-        case Normal: return "<w:r>{content}</w:r>"
+fn _docx_styled_run(styles: text, content: text) -> text:
+    # The schema fixes this order.
+    val props = (if styles.contains("c"): "<w:rStyle w:val=\"InlineCode\"/>" else: "") + (if styles.contains("b"): "<w:b/>" else: "") + (if styles.contains("i"): "<w:i/>" else: "") + (if styles.contains("s"): "<w:strike/>" else: "") + (if styles.contains("u"): "<w:u w:val=\"single\"/>" else: "")
+    if props == "": "<w:r>{content}</w:r>" else: "<w:r><w:rPr>{props}</w:rPr>{content}</w:r>"
 
 fn _docx_run(span: TextSpan, rels: _DocxRels, revisions: [RevisionDef]) -> _DocxBuildResult:
     """One <w:r> (or <w:hyperlink><w:r>...</w:r></w:hyperlink> when the span
@@ -1641,7 +1730,9 @@ fn _docx_run(span: TextSpan, rels: _DocxRels, revisions: [RevisionDef]) -> _Docx
         val fid = _xml_attr_escape(span.footnote_id)
         run = "<w:r><w:rPr><w:rStyle w:val=\"FootnoteReference\"/></w:rPr><w:footnoteReference w:id=\"{fid}\"/></w:r>"
     else:
-        run = _docx_styled_run(span.style, content)
+        run = _docx_styled_run(span_styles(span), content)
+        if span.link_url != "" and span.style == InlineStyle.Normal:
+            run = "<w:r><w:rPr><w:rStyle w:val=\"Hyperlink\"/></w:rPr>{content}</w:r>"
     var xml = run
     var out_rels = rels
     if span.link_url != "" and span.footnote_id == "":
@@ -1681,7 +1772,48 @@ fn _docx_image_run(alt: text, src: text, rels: _DocxRels) -> _DocxBuildResult:
                 return _DocxBuildResult(xml: _docx_drawing_xml(added.rid, alt, src), rels: added.rels)
     _DocxBuildResult(xml: "<w:r><w:t xml:space=\"preserve\">{_xml_escape_d(alt)}</w:t></w:r>", rels: rels)
 
-fn _docx_para(block: DocBlock, rels: _DocxRels, revisions: [RevisionDef]) -> _DocxBuildResult:
+fn _docx_table(blocks: [DocBlock], rels: _DocxRels, revisions: [RevisionDef]) -> _DocxBuildResult:
+    """A run of `| a | b |` rows as a real <w:tbl> of the full text width."""
+    var cur_rels = rels
+    var columns = 1
+    for b in blocks:
+        val n = row_cells(b).len()
+        columns = if n > columns: n else: columns
+    val width = 9360 / columns
+    val has_header = blocks.len() > 1 and is_rule(blocks[1])
+    var rows = ""
+    var bi = 0
+    while bi < blocks.len():
+        if not is_rule(blocks[bi]):
+            val header = has_header and bi == 0
+            val cells = row_cells(blocks[bi])
+            var tcs = ""
+            var c = 0
+            while c < columns:
+                var runs = ""
+                if c < cells.len():
+                    for sp in cells[c]:
+                        val got = _docx_run(sp, cur_rels, revisions)
+                        runs = runs + got.xml
+                        cur_rels = got.rels
+                val shade = if header: "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"E8EEF7\"/>" else: ""
+                tcs = tcs + "<w:tc><w:tcPr><w:tcW w:w=\"{width}\" w:type=\"dxa\"/>" + shade + "</w:tcPr><w:p><w:pPr><w:pStyle w:val=\"" + (if header: "TableHeading" else: "TableText") + "\"/></w:pPr>" + runs + "</w:p></w:tc>"
+                c = c + 1
+            val tr_pr = if header: "<w:trPr><w:tblHeader/></w:trPr>" else: ""
+            rows = rows + "<w:tr>" + tr_pr + tcs + "</w:tr>"
+        bi = bi + 1
+    var borders = ""
+    for side in ["top", "left", "bottom", "right", "insideH", "insideV"]:
+        borders = borders + "<w:" + side + " w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"BFC5CE\"/>"
+    var grid = ""
+    var g = 0
+    while g < columns:
+        grid = grid + "<w:gridCol w:w=\"{width}\"/>"
+        g = g + 1
+    # The empty paragraph keeps two tables apart and ends the body legally.
+    _DocxBuildResult(xml: "<w:tbl><w:tblPr><w:tblW w:w=\"9360\" w:type=\"dxa\"/><w:tblBorders>" + borders + "</w:tblBorders><w:tblLook w:val=\"0420\"/></w:tblPr><w:tblGrid>" + grid + "</w:tblGrid>" + rows + "</w:tbl><w:p/>", rels: cur_rels)
+
+fn _docx_para(block: DocBlock, rels: _DocxRels, revisions: [RevisionDef], num_id: i32) -> _DocxBuildResult:
     """One <w:p>. A block whose whole plain text is `![alt](src)` (the same
     whole-block image convention html_render.spl uses) renders as an inline
     picture (or its alt-text fallback) instead of ordinary runs. `revisions`
@@ -1696,8 +1828,8 @@ fn _docx_para(block: DocBlock, rels: _DocxRels, revisions: [RevisionDef]) -> _Do
         case Heading1: style = "<w:pPr><w:pStyle w:val=\"Heading1\"/></w:pPr>"
         case Heading2: style = "<w:pPr><w:pStyle w:val=\"Heading2\"/></w:pPr>"
         case Heading3: style = "<w:pPr><w:pStyle w:val=\"Heading3\"/></w:pPr>"
-        case BulletItem: style = "<w:pPr><w:pStyle w:val=\"ListParagraph\"/></w:pPr>"
-        case OrderedItem: style = "<w:pPr><w:pStyle w:val=\"ListParagraph\"/><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"1\"/></w:numPr></w:pPr>"
+        case BulletItem: style = "<w:pPr><w:pStyle w:val=\"ListParagraph\"/><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"2\"/></w:numPr></w:pPr>"
+        case OrderedItem: style = "<w:pPr><w:pStyle w:val=\"ListParagraph\"/><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"{num_id}\"/></w:numPr></w:pPr>"
         case Quote: style = "<w:pPr><w:pStyle w:val=\"Quote\"/></w:pPr>"
         case CodeBlock: style = "<w:pPr><w:pStyle w:val=\"Code\"/></w:pPr>"
         _: style = ""
@@ -1718,9 +1850,9 @@ fn _collect_footnote_defs(doc: RichDocument) -> [DocBlock]:
             out.push(block)
     out
 
-fn _doc_has_ordered_list(doc: RichDocument) -> bool:
+fn _doc_has_list(doc: RichDocument) -> bool:
     for block in doc.blocks:
-        if block.kind == BlockKind.OrderedItem:
+        if block.kind == BlockKind.OrderedItem or block.kind == BlockKind.BulletItem:
             return true
     false
 
@@ -1754,39 +1886,47 @@ fn _comments_xml(comments: [CommentDef]) -> text:
         body = "{body}<w:comment w:id=\"{cid}\" w:author=\"{author}\" w:date=\"2026-01-01T00:00:00Z\"><w:p><w:r><w:t xml:space=\"preserve\">{text_}</w:t></w:r></w:p></w:comment>"
     "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:comments xmlns:w=\"{_DOCX_NS_W}\">{body}</w:comments>"
 
-fn _docx_numbering_xml() -> text:
-    """word/numbering.xml: one abstract numbering (decimal, `%1.`) + the one
-    concrete numId (1) `_docx_para` references for every OrderedItem block —
-    the minimal shape LibreOffice/Word need to render `1. / 2. / 3. ...`."""
-    "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:numbering xmlns:w=\"{_DOCX_NS_W}\"><w:abstractNum w:abstractNumId=\"0\"><w:lvl w:ilvl=\"0\"><w:start w:val=\"1\"/><w:numFmt w:val=\"decimal\"/><w:lvlText w:val=\"%1.\"/><w:lvlJc w:val=\"left\"/><w:pPr><w:ind w:left=\"720\" w:hanging=\"360\"/></w:pPr></w:lvl></w:abstractNum><w:num w:numId=\"1\"><w:abstractNumId w:val=\"0\"/></w:num></w:numbering>"
+fn _docx_numbering_xml(ordered_lists: i32) -> text:
+    """word/numbering.xml: numId 1 is the first numbered list, 2 every
+    bulleted one, and 3 onward restart at 1 for each further numbered list."""
+    var nums = "<w:num w:numId=\"1\"><w:abstractNumId w:val=\"0\"/></w:num><w:num w:numId=\"2\"><w:abstractNumId w:val=\"1\"/></w:num>"
+    var n = 2
+    while n <= ordered_lists:
+        nums = "{nums}<w:num w:numId=\"{n + 1}\"><w:abstractNumId w:val=\"0\"/><w:lvlOverride w:ilvl=\"0\"><w:startOverride w:val=\"1\"/></w:lvlOverride></w:num>"
+        n = n + 1
+    val ind = "<w:lvlJc w:val=\"left\"/><w:pPr><w:ind w:left=\"720\" w:hanging=\"360\"/></w:pPr></w:lvl></w:abstractNum>"
+    "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:numbering xmlns:w=\"{_DOCX_NS_W}\"><w:abstractNum w:abstractNumId=\"0\"><w:lvl w:ilvl=\"0\"><w:start w:val=\"1\"/><w:numFmt w:val=\"decimal\"/><w:lvlText w:val=\"%1.\"/>{ind}<w:abstractNum w:abstractNumId=\"1\"><w:lvl w:ilvl=\"0\"><w:start w:val=\"1\"/><w:numFmt w:val=\"bullet\"/><w:lvlText w:val=\"•\"/>{ind}{nums}</w:numbering>"
+
+fn _docx_style(kind: text, id: text, name: text, base: text, ppr: text, rpr: text) -> text:
+    val based = if base == "": "" else: "<w:basedOn w:val=\"" + base + "\"/>"
+    val p = if ppr == "": "" else: "<w:pPr>" + ppr + "</w:pPr>"
+    val r = if rpr == "": "" else: "<w:rPr>" + rpr + "</w:rPr>"
+    val def = if id == "Normal": " w:default=\"1\"" else: ""
+    "<w:style w:type=\"" + kind + "\"" + def + " w:styleId=\"" + id + "\"><w:name w:val=\"" + name + "\"/>" + based + "<w:qFormat/>" + p + r + "</w:style>"
 
 fn _docx_styles_xml() -> text:
-    """word/styles.xml: the real named-style catalog `_docx_para` references
-    via w:pStyle (replacing the old bold-only Heading1-3 placeholder) —
-    Normal (the w:default paragraph style every other style is w:basedOn),
-    Heading1-3 (bold, sizes 32/26/22 half-points = 16pt/13pt/11pt),
-    Quote (italic + a left indent, for blockquote `> text` blocks),
-    Code (monospace rFonts + light paragraph shading, for fenced ``` code
-    blocks), and ListParagraph (plain, used by bullet/ordered items — see
-    `_docx_para`). Import maps w:pStyle back to the matching BlockKind (see
-    `_docx_para_kind`); any OTHER w:pStyle value — or none at all — falls
-    back to BlockKind.Paragraph, by design (no style is ever invented on
-    import)."""
-    var styles_out = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:styles xmlns:w=\"{_DOCX_NS_W}\">"
-    styles_out = "{styles_out}<w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style>"
-    val heading_levels: [text] = ["1", "2", "3"]
-    val heading_sizes: [text] = ["32", "26", "22"]
-    var hi = 0
-    while hi < heading_levels.len():
-        val level = heading_levels[hi]
-        val sz = heading_sizes[hi]
-        styles_out = "{styles_out}<w:style w:type=\"paragraph\" w:styleId=\"Heading{level}\"><w:name w:val=\"heading {level}\"/><w:basedOn w:val=\"Normal\"/><w:rPr><w:b/><w:sz w:val=\"{sz}\"/><w:szCs w:val=\"{sz}\"/></w:rPr></w:style>"
-        hi = hi + 1
-    styles_out = "{styles_out}<w:style w:type=\"paragraph\" w:styleId=\"Quote\"><w:name w:val=\"Quote\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:ind w:left=\"720\"/></w:pPr><w:rPr><w:i/></w:rPr></w:style>"
-    styles_out = "{styles_out}<w:style w:type=\"paragraph\" w:styleId=\"Code\"><w:name w:val=\"Code\"/><w:basedOn w:val=\"Normal\"/><w:pPr><w:shd w:val=\"clear\" w:fill=\"F5F5F5\"/></w:pPr><w:rPr><w:rFonts w:ascii=\"Courier New\" w:hAnsi=\"Courier New\" w:cs=\"Courier New\"/></w:rPr></w:style>"
-    styles_out = "{styles_out}<w:style w:type=\"paragraph\" w:styleId=\"ListParagraph\"><w:name w:val=\"List Paragraph\"/></w:style>"
-    styles_out = "{styles_out}<w:style w:type=\"character\" w:styleId=\"InlineCode\"><w:name w:val=\"Inline Code\"/><w:rPr><w:rFonts w:ascii=\"Courier New\" w:hAnsi=\"Courier New\" w:cs=\"Courier New\"/></w:rPr></w:style>"
-    "{styles_out}</w:styles>"
+    """word/styles.xml: the named styles `_docx_para` and `_docx_run` refer
+    to. Import maps w:pStyle back to a BlockKind (`_docx_para_kind`)."""
+    val mono = "<w:rFonts w:ascii=\"Courier New\" w:hAnsi=\"Courier New\" w:cs=\"Courier New\"/>"
+    var out = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:styles xmlns:w=\"{_DOCX_NS_W}\"><w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\" w:eastAsia=\"Malgun Gothic\" w:cs=\"Calibri\"/><w:sz w:val=\"22\"/><w:szCs w:val=\"22\"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after=\"140\" w:line=\"276\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault></w:docDefaults>"
+    out = out + _docx_style("paragraph", "Normal", "Normal", "", "", "")
+    val sizes: [text] = ["32", "26", "24"]
+    var i = 0
+    while i < 3:
+        val sz = sizes[i]
+        val space = if i == 0: "120" else: "240"
+        out = out + _docx_style("paragraph", "Heading{i + 1}", "heading {i + 1}", "Normal", "<w:keepNext/><w:spacing w:before=\"{space}\" w:after=\"100\"/><w:outlineLvl w:val=\"{i}\"/>", "<w:b/><w:color w:val=\"1F3864\"/><w:sz w:val=\"{sz}\"/><w:szCs w:val=\"{sz}\"/>")
+        i = i + 1
+    out = out + _docx_style("paragraph", "Quote", "Quote", "Normal", "<w:pBdr><w:left w:val=\"single\" w:sz=\"18\" w:space=\"10\" w:color=\"BFC5CE\"/></w:pBdr><w:ind w:left=\"720\"/>", "<w:i/><w:color w:val=\"404040\"/>")
+    out = out + _docx_style("paragraph", "Code", "Code", "Normal", "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"F5F5F5\"/><w:spacing w:after=\"0\"/>", mono + "<w:sz w:val=\"20\"/>")
+    out = out + _docx_style("paragraph", "ListParagraph", "List Paragraph", "Normal", "<w:spacing w:after=\"60\"/><w:ind w:left=\"720\"/>", "")
+    out = out + _docx_style("paragraph", "FootnoteText", "footnote text", "Normal", "<w:spacing w:after=\"0\"/>", "<w:sz w:val=\"20\"/>")
+    out = out + _docx_style("paragraph", "TableText", "Table Text", "Normal", "<w:spacing w:before=\"40\" w:after=\"40\"/>", "")
+    out = out + _docx_style("paragraph", "TableHeading", "Table Heading", "TableText", "", "<w:b/>")
+    out = out + _docx_style("character", "InlineCode", "Inline Code", "", "", mono)
+    out = out + _docx_style("character", "Hyperlink", "Hyperlink", "", "", "<w:color w:val=\"0563C1\"/><w:u w:val=\"single\"/>")
+    out = out + _docx_style("character", "FootnoteReference", "footnote reference", "", "", "<w:vertAlign w:val=\"superscript\"/>")
+    out + "</w:styles>"
 
 fn _document_to_docx_bytes_core(doc: RichDocument, header_text: text, footer_text: text) -> [u8]:
     """Shared builder behind `document_to_docx_bytes` (header_text and
@@ -1809,13 +1949,30 @@ fn _document_to_docx_bytes_core(doc: RichDocument, header_text: text, footer_tex
     var rels = _docx_rels_new()
     val footnote_defs = _collect_footnote_defs(doc)
     val has_footnotes = footnote_defs.len() > 0
-    val has_ordered = _doc_has_ordered_list(doc)
+    val has_ordered = _doc_has_list(doc)
     val has_comments = doc.comments.len() > 0
     var paras = ""
-    for block in doc.blocks:
+    var ordered_lists = 0
+    var in_ordered = false
+    var at: i64 = 0
+    while at < doc.blocks.len():
+        val block = doc.blocks[at]
+        val table_to = table_end(doc.blocks, at)
+        if table_to > at:
+            val table = _docx_table(doc.blocks[at:table_to], rels, doc.revisions)
+            paras = paras + table.xml
+            rels = table.rels
+            in_ordered = false
+            at = table_to
+            continue
+        at = at + 1
         if block.kind == BlockKind.FootnoteDef:
             continue
-        val result = _docx_para(block, rels, doc.revisions)
+        val ordered = block.kind == BlockKind.OrderedItem
+        if ordered and not in_ordered:
+            ordered_lists = ordered_lists + 1
+        in_ordered = ordered
+        val result = _docx_para(block, rels, doc.revisions, if ordered_lists < 2: 1 else: ordered_lists + 1)
         paras = "{paras}{result.xml}"
         rels = result.rels
     if has_footnotes:
@@ -1828,7 +1985,9 @@ fn _document_to_docx_bytes_core(doc: RichDocument, header_text: text, footer_tex
         val cm_added = _docx_rels_add_comments(rels)
         rels = cm_added.rels
     val has_hf = header_text != "" or footer_text != ""
-    var sect_pr = ""
+    # US Letter with one-inch margins, as the page is drawn on screen.
+    val page = "<w:pgSz w:w=\"12240\" w:h=\"15840\"/><w:pgMar w:top=\"1440\" w:right=\"1440\" w:bottom=\"1440\" w:left=\"1440\" w:header=\"720\" w:footer=\"720\" w:gutter=\"0\"/>"
+    var sect_pr = "<w:sectPr>" + page + "</w:sectPr>"
     var header_part = ""
     var footer_part = ""
     if has_hf:
@@ -1836,7 +1995,7 @@ fn _document_to_docx_bytes_core(doc: RichDocument, header_text: text, footer_tex
         rels = header_added.rels
         val footer_added = _docx_rels_add_footer(rels)
         rels = footer_added.rels
-        sect_pr = "<w:sectPr><w:headerReference w:type=\"default\" r:id=\"{header_added.rid}\"/><w:footerReference w:type=\"default\" r:id=\"{footer_added.rid}\"/></w:sectPr>"
+        sect_pr = "<w:sectPr><w:headerReference w:type=\"default\" r:id=\"{header_added.rid}\"/><w:footerReference w:type=\"default\" r:id=\"{footer_added.rid}\"/>" + page + "</w:sectPr>"
         header_part = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:hdr xmlns:w=\"{_DOCX_NS_W}\"><w:p><w:r><w:t xml:space=\"preserve\">{_xml_escape_d(header_text)}</w:t></w:r></w:p></w:hdr>"
         footer_part = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:ftr xmlns:w=\"{_DOCX_NS_W}\"><w:p><w:r><w:t xml:space=\"preserve\">{_xml_escape_d(footer_text)}</w:t></w:r><w:fldSimple w:instr=\" PAGE \"/></w:p></w:ftr>"
     val needs_r = rels.entries.len() > 0 or has_hf
@@ -1875,7 +2034,7 @@ fn _document_to_docx_bytes_core(doc: RichDocument, header_text: text, footer_tex
     if has_footnotes:
         files.push(zip_text_file("word/footnotes.xml", _footnotes_xml(footnote_defs)))
     if has_ordered:
-        files.push(zip_text_file("word/numbering.xml", _docx_numbering_xml()))
+        files.push(zip_text_file("word/numbering.xml", _docx_numbering_xml(ordered_lists)))
     if has_comments:
         files.push(zip_text_file("word/comments.xml", _comments_xml(doc.comments)))
     for m in rels.media:
@@ -1910,8 +2069,7 @@ fn document_to_odt_bytes(doc: RichDocument) -> [u8]:
     """Build a genuine zipped .odt: mimetype (stored first, per spec),
     META-INF/manifest.xml, and content.xml reusing the flat-ODF body."""
     val flat = document_to_fodt(doc)
-    # Reuse the flat document's office:body by re-rooting it as content.xml
-    val content = flat.replace("office:mimetype=\"application/vnd.oasis.opendocument.text\"", "")
+    val content = odf_content_xml(flat)
     var files: [ZipFile] = []
     files.push(zip_text_file("mimetype", "application/vnd.oasis.opendocument.text"))
     files.push(zip_text_file("META-INF/manifest.xml", _ODT_MANIFEST))

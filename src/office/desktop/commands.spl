@@ -3,10 +3,12 @@
 # Commands of the Office desktop. Menus, toolbar buttons, shortcuts, dialogs
 # and the UI access port all end up in `run_command`.
 
-use app.office.desktop.state.{OfficeNativeState, ChartView, active_text, app_slot, caret_to, caret_to_end, commit_cell, doc_dirty, doc_name, doc_path, field_get, field_set, insert_text, office_native_selected_text, office_canonical, push_undo, sel_range, set_dirty, sheet_raw, sheet_clone, slide_with, splice, sync_sheet, undo_step, with_pending, selected_task, break_typing, field_is_document}
-use app.office.desktop.word_model.{word_set_style, word_set_link, word_set_kind, word_to_document}
+use app.office.sheets.sheet_links.{rename_links}
+use app.office.sheets.chart.{ChartView}
+use app.office.desktop.state.{OfficeNativeState, active_text, app_slot, caret_to, caret_to_end, commit_cell, doc_dirty, doc_name, doc_path, field_get, field_set, insert_text, office_native_selected_text, office_canonical, push_undo, sel_range, set_dirty, sheet_raw, sheet_clone, slide_with, splice, sync_sheet, undo_step, with_pending, selected_task, break_typing, field_is_document, field_is_secret, typing_styles}
+use app.office.desktop.word_model.{toggled, word_set_style, word_set_link, word_set_kind, word_to_document}
 use app.office.desktop.sheet_ops.{sort_area, dedupe_area, is_total_row, Area, a1, ref_col, ref_row, area_of, area_text, used_area, shift_lines, clear_area, area_to_tsv, paste_tsv, copy_area, fill_area, format_area, align_area, cell_number}
-use app.office.desktop.files.{
+use app.office.desktop.files.{load_account, save_account, mail_account,
     file_ext, base_name, parent_dir, app_formats, open_path, new_document, save_losses, save_path, save_settings, browse, parse_addrs, status_of, priority_of
 }
 use app.office.desktop.geometry.{sheet_reveal, scroll_sheet_to}
@@ -15,8 +17,12 @@ use app.office.sheets.cell.{cell_display_text}
 use app.office.sheets.cell_format.{empty_sheet_formats, formats_get, SheetFormats}
 use app.office.sheets.data_ops.{sheet_autofilter, sheet_clear_filter, sheet_find, sheet_replace}
 use app.office.gui.{session_new}
+use app.office.slides.deck_templates.{deck_template, new_slide_look, picture_of, with_look}
+use app.office.desktop.slide_fill.{keep_picture, picture_size}
+use std.io_runtime.{file_exists, file_read_bytes}
 use app.office.slides.slide.{Slide, SlideElement, SlideElementKind, create_slide_from_layout_id, add_text_box, add_slide_element, set_slide_transition}
 use app.office.word.toc.{toc_entries}
+use app.office.mail.transport.{account_problem, fetch_mail, send_mail}
 use app.office.mail.message.{Email, EmailAddress}
 use app.office.mail.compose.{reply_draft, forward_draft}
 use app.office.planner.board.{Project, add_task_to_project, move_task}
@@ -324,6 +330,20 @@ pub fn dialog_cmd(state: OfficeNativeState, arg: text) -> OfficeNativeState:
         "prompt":
             val answer = field_get(s, "prompt")
             return run_command(close_dialog(s), then + ":" + answer).0
+        "account":
+            val account = mail_account(s)
+            val problem = account_problem(account)
+            if problem != "":
+                s.dlg_note = problem
+                return s
+            if field_get(s, "acct_pass") == "":
+                s.dlg_note = "Type your password."
+                return focus_field(s, "acct_pass")
+            val saved = save_account(s)
+            s = ask_mail(close_dialog(s), then, "")
+            if not saved:
+                s.status = s.status + " (the settings could not be saved)"
+            return s
         "find": return find_cmd(s, arg)
         _: pass_do_nothing
     close_dialog(s)
@@ -428,7 +448,7 @@ fn copy_cmd(state: OfficeNativeState, cut: bool) -> (OfficeNativeState, text):
             s = sheet_edit(s, clear_area(sheet_clone(s.sheet_session.sheet), a), "cut")
         s.status = if cut: "Cut " + area_text(a) else: "Copied " + area_text(a)
         return (s, out)
-    val picked = office_native_selected_text(s)
+    val picked = if field_is_secret(s.focus): "" else: office_native_selected_text(s)
     if picked == "":
         return (s, "")
     s.clipboard_cache = picked
@@ -480,11 +500,11 @@ fn word_cmd(state: OfficeNativeState, head: text, arg: text) -> OfficeNativeStat
     s.focus = ""
     val r = sel_range(s)
     match head:
-        "bold": s = word_style(s, 1)
-        "italic": s = word_style(s, 2)
-        "underline": s = word_style(s, 3)
-        "code": s = word_style(s, 4)
-        "strike": s = word_style(s, 5)
+        "bold": s = word_style(s, "b")
+        "italic": s = word_style(s, "i")
+        "underline": s = word_style(s, "u")
+        "code": s = word_style(s, "c")
+        "strike": s = word_style(s, "s")
         "kind":
             s = push_undo(s, "paragraph")
             s.word = word_set_kind(s.word_text, s.word, r.0, r.1, arg.to_i64())
@@ -533,7 +553,7 @@ fn word_cmd(state: OfficeNativeState, head: text, arg: text) -> OfficeNativeStat
         _: pass_do_nothing
     s
 
-fn word_style(state: OfficeNativeState, code: i64) -> OfficeNativeState:
+fn word_style(state: OfficeNativeState, letter: text) -> OfficeNativeState:
     var s = state
     var r = sel_range(s)
     if r.1 <= r.0:
@@ -545,12 +565,13 @@ fn word_style(state: OfficeNativeState, code: i64) -> OfficeNativeState:
             a = a - 1
         while b < stb.codepoint_len() and not is_gap(stb.codepoint_at(b)):
             b = b + 1
+        # At the edge of a word the style is for what is typed next.
+        if a == r.0 or b == r.0:
+            val next = toggled(typing_styles(s), letter)
+            return field_set(s, "type_style", r.0.to_text() + ":" + next)
         r = (a, b)
-    if r.1 <= r.0:
-        s.status = "Select text to format"
-        return s
     s = push_undo(s, "format")
-    s.word = word_set_style(s.word, r.0, r.1, code)
+    s.word = word_set_style(s.word, r.0, r.1, letter)
     set_dirty(s, true)
 
 fn is_gap(cp: i64) -> bool:
@@ -725,8 +746,17 @@ fn sheet_cmd(state: OfficeNativeState, head: text, arg: text) -> OfficeNativeSta
         "sheet-rename":
             if arg == "":
                 return ask(s, "Rename sheet", "", sheet.name, "sheet-rename")
+            # The names other spreadsheet programs accept.
+            var bad = arg.trim() == "" or arg.len() > 31
+            for c in "[]:*?/\\".chars():
+                bad = bad or arg.contains(c)
+            for other in s.sheets:
+                bad = bad or (other.name.lower() == arg.lower() and other.name.lower() != sheet.name.lower())
+            if bad:
+                return ask(s, "Rename sheet", "Use a name no other sheet has, up to 31 characters, without [ ] : * ? / or \\.", arg, "sheet-rename")
             s = push_undo(s, "rename")
-            var named = sheet_clone(sheet)
+            s.sheets = rename_links(s.sheets, sheet.name, arg)
+            var named = sheet_clone(s.sheets[s.sheet_idx])
             named.name = arg
             var sess = s.sheet_session
             sess.sheet = named
@@ -844,7 +874,7 @@ fn slide_cmd(state: OfficeNativeState, head: text, arg: text) -> OfficeNativeSta
     match head:
         "slide":
             match create_slide_from_layout_id(arg, fresh_id("slide")):
-                Ok(made): s = insert_slide(s, made)
+                Ok(made): s = insert_slide(s, new_slide_look(s.deck, s.slide_index, made))
                 Err(why): s.status = why
         "goto-slide":
             s = break_typing(s)
@@ -861,7 +891,7 @@ fn slide_cmd(state: OfficeNativeState, head: text, arg: text) -> OfficeNativeSta
             if has:
                 val o = s.deck[s.slide_index]
                 s = insert_slide(s, Slide(
-                    id: fresh_id("slide"), layout: o.layout, elements: o.elements, notes: o.notes, background: o.background,
+                    id: fresh_id("slide"), layout: o.layout, elements: o.elements, notes: o.notes, background: o.background, template: o.template,
                     transition: o.transition, builds: o.builds, transition_timing: o.transition_timing
                 ))
         "slide-del":
@@ -885,10 +915,26 @@ fn slide_cmd(state: OfficeNativeState, head: text, arg: text) -> OfficeNativeSta
         "bg":
             if has:
                 val o = s.deck[s.slide_index]
-                s = put_slide(push_undo(s, "background"), Slide(
-                    id: o.id, layout: o.layout, elements: o.elements, notes: o.notes, background: arg,
-                    transition: o.transition, builds: o.builds, transition_timing: o.transition_timing
-                ))
+                s = put_slide(push_undo(s, "background"), with_look(o, o.template, arg))
+        "bg-picture":
+            if has:
+                val path = arg.trim()
+                val fill = if path != "" and file_exists(path): keep_picture(file_read_bytes(path)) else: ""
+                if fill == "":
+                    return ask(s, "Picture background", if path == "": "Path of a PNG or JPEG picture" else: "This is not a PNG or JPEG picture that can be read.", path, "bg-picture")
+                val o = s.deck[s.slide_index]
+                s = put_slide(push_undo(s, "background"), with_look(o, o.template, fill))
+        "bg-all", "template":
+            if has:
+                # A template brings its own backgrounds; text stays as it is.
+                val o = s.deck[s.slide_index]
+                s = push_undo(s, head)
+                var deck: [Slide] = []
+                for one in s.deck:
+                    deck.push(if head == "template": with_look(one, arg, "") else: with_look(one, one.template, o.background))
+                s.deck = deck
+                s = set_dirty(s, true)
+                s.status = if head == "template": deck_template(arg).label + " template on all slides" else: "Background used on all slides"
         "tr":
             if has:
                 s = put_slide(push_undo(s, "transition"), set_slide_transition(s.deck[s.slide_index], arg))
@@ -899,6 +945,29 @@ fn slide_cmd(state: OfficeNativeState, head: text, arg: text) -> OfficeNativeSta
                 s.slide_el = s.deck[s.slide_index].elements.len() - 1
                 s.focus = ""
                 s = select_all_of(s)
+        "picture":
+            if has:
+                val path = arg.trim()
+                val kept = if path != "" and file_exists(path): picture_of(keep_picture(file_read_bytes(path))) else: ""
+                if kept == "":
+                    return ask(s, "Insert picture", if path == "": "Path of a PNG or JPEG picture" else: "This is not a PNG or JPEG picture that can be read.", path, "picture")
+                # As large as fits 640 x 360, never above its own size.
+                val size = picture_size(kept)
+                var w = size.0
+                var h = size.1
+                if w > 640:
+                    h = h * 640 / w
+                    w = 640
+                if h > 360:
+                    w = w * 360 / h
+                    h = 360
+                if w < 1: w = 1
+                if h < 1: h = 1
+                val name = path.split("/")
+                s = put_slide(push_undo(s, "picture"), add_slide_element(s.deck[s.slide_index], SlideElement(id: fresh_id("image"), kind: SlideElementKind.ImageEl(src: kept, alt: name[name.len() - 1]), x: ((960 - w) / 2).to_i32(), y: ((540 - h) / 2 + 40).to_i32(), width: w.to_i32(), height: h.to_i32())))
+                s.slide_el = s.deck[s.slide_index].elements.len() - 1
+                s.focus = ""
+                s.status = "Drag the picture to move it, or its corner to resize it"
         "slide-table":
             if has:
                 val rows = "| Item | Plan | Actual |" + NL + "| North | 120 | 132 |" + NL + "| South | 95 | 90 |"
@@ -995,7 +1064,7 @@ pub fn pad2(n: i64) -> text:
 fn store_draft(state: OfficeNativeState, folder: text) -> OfficeNativeState:
     var s = push_undo(state, "message")
     var list = [Email(
-        id: fresh_id("mail_"), from_addr: EmailAddress(name: "Me", address: "me@simple.local"),
+        id: fresh_id("mail_"), from_addr: EmailAddress(name: "Me", address: if field_get(s, "acct_addr") == "": "me@simple.local" else: field_get(s, "acct_addr")),
         to: parse_addrs(field_get(s, "to")), cc: parse_addrs(field_get(s, "cc")), subject: field_get(s, "subject"), body: field_get(s, "body"),
         date: today(), read: true, starred: false, thread_id: "", folder: folder, attachments: []
     )]
@@ -1008,6 +1077,79 @@ fn store_draft(state: OfficeNativeState, folder: text) -> OfficeNativeState:
     s.mail_folder = folder
     s.mail_selected = list[0].id
     s
+
+fn account_dialog(state: OfficeNativeState, then: text, note: text) -> OfficeNativeState:
+    var s = load_account(state)
+    s.dlg = "account"
+    s.dlg_title = "Mail account"
+    s.dlg_note = note
+    s.dlg_cmd = then
+    focus_field(s, if field_get(s, "acct_addr") == "": "acct_name" else: "acct_pass")
+
+# Queue network work; the window host runs it after painting the status, so
+# the user sees what the window is waiting for.
+fn ask_mail(state: OfficeNativeState, job: text, note: text) -> OfficeNativeState:
+    var s = state
+    if field_get(s, "acct_addr") == "":
+        return account_dialog(s, job, note)
+    if field_get(s, "acct_pass") == "":
+        return account_dialog(s, job, "Type your password. It is kept only until you close Simple Office.")
+    s.status = if job == "get": "Getting mail..." else: "Sending..."
+    field_set(s, "mail_job", job)
+
+pub fn run_mail_job(state: OfficeNativeState) -> OfficeNativeState:
+    val job = field_get(state, "mail_job")
+    var s = field_set(state, "mail_job", "")
+    val account = mail_account(s)
+    val password = field_get(s, "acct_pass")
+    if job == "get":
+        var known: [text] = []
+        for m in s.emails:
+            known.push(m.id)
+        val got = fetch_mail(account, password, known)
+        if got.emails.len() > 0:
+            s = push_undo(s, "mail")
+            s.emails = got.emails + s.emails
+            s = set_dirty(s, true)
+            s.mail_folder = "Inbox"
+            s = field_set(s, "search", "")
+            s.mail_selected = got.emails[0].id
+            s.mail_scroll = 0
+        s.status = if got.error != "": "Mail was not updated. " + got.error elif got.emails.len() == 0: "No new messages" else: got.emails.len().to_text() + (if got.emails.len() == 1: " new message" else: " new messages")
+        return if got.error == "": s else: mail_failed(s, "Mail was not updated", got.error)
+    val only = job.slice(5, job.byte_len())
+    var queue: [Email] = []
+    for m in s.emails:
+        if m.folder == "Outbox" and (only == "*" or m.id == only):
+            queue.push(m)
+    if queue.len() == 0:
+        s.status = "The Outbox is empty"
+        return s
+    val res = send_mail(account, password, queue, today(), time_now_unix_micros())
+    var out: [Email] = []
+    for m in s.emails:
+        out.push(if res.sent.contains(m.id): Email(
+            id: m.id, from_addr: EmailAddress(name: account.name, address: account.address), to: m.to, cc: m.cc, subject: m.subject, body: m.body,
+            date: m.date, read: true, starred: m.starred, thread_id: m.thread_id, folder: "Sent", attachments: m.attachments
+        ) else: m)
+    s.emails = out
+    s = set_dirty(s, true)
+    if res.sent.len() > 0:
+        # Undo would put a sent message back in Outbox, to be sent twice.
+        s.undo_stack = s.undo_stack.filter(\u: u.app != "mail")
+        s.redo_stack = s.redo_stack.filter(\u: u.app != "mail")
+    if res.sent.contains(s.mail_selected):
+        s.mail_folder = "Sent"
+    s.status = if res.sent.len() == 1: "Message sent" else: res.sent.len().to_text() + " messages sent"
+    if res.error == "": s else: mail_failed(s, "Not sent", res.error + (if res.error.ends_with("."): "" else: ".") + " The message is still in the Outbox.")
+
+fn mail_failed(state: OfficeNativeState, title: text, why: text) -> OfficeNativeState:
+    var s = state
+    s.status = title
+    # A wrong password must not be tried again and again.
+    if why.contains("user name or password"):
+        s = field_set(s, "acct_pass", "")
+    info(s, title, why)
 
 fn mail_cmd(state: OfficeNativeState, head: text, arg: text) -> OfficeNativeState:
     var s = state
@@ -1067,7 +1209,10 @@ fn mail_cmd(state: OfficeNativeState, head: text, arg: text) -> OfficeNativeStat
                 s.status = "Add an e-mail address first"
                 return focus_field(s, "to")
             s = store_draft(s, "Outbox")
-            s.status = "Placed in Outbox. No mail account is set up, so nothing was sent."
+            return ask_mail(s, "send:" + s.mail_selected, "The message is in the Outbox. Add an account to send it.")
+        "mail-flush": return ask_mail(s, "send:*", "Add an account to send the Outbox.")
+        "mail-get": return ask_mail(s, "get", "Add an account to get your mail.")
+        "mail-account": s = account_dialog(s, "get", "The password is kept only until you close Simple Office.")
         "draft-save":
             s = store_draft(s, "Drafts")
             s.status = "Saved in Drafts"

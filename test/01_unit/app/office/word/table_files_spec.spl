@@ -1,0 +1,61 @@
+# Tables, lists and run styles must survive DOCX and ODT, both from this
+# writer and from the markup other office suites produce.
+use std.spec
+use common.rich_text.attributed_text.{RichDocument, DocBlock, BlockKind, TextSpan, InlineStyle, spans_to_plain_text}
+use app.office.file_formats.{parse_markdown_document, document_to_markdown}
+use app.office.odf_ooxml.{document_to_docx_bytes, docx_bytes_to_document, document_to_odt_bytes, odt_bytes_to_document}
+use app.office.odt_text.{odt_content_to_document}
+use app.office.word.html_render.{document_html_page}
+use app.office.zip_text.{zip_extract_text, zip_text_file}
+use std.nogc_sync_mut.archive.zip.{zip_write_stored}
+
+val NL: text = "\n"
+
+fn sample() -> RichDocument:
+    parse_markdown_document("# 보고서" + NL + "Plain **bold** and *slanted* text" + NL + "- one" + NL + "- two" + NL + "1. first" + NL + "2. second" + NL + "between" + NL + "1. again" + NL + "> said" + NL + "| Region | Growth |" + NL + "| --- | --- |" + NL + "| North & East | **12%** |" + NL + "| West |  |" + NL + "end", "t")
+
+fn shape(doc: RichDocument) -> text:
+    document_to_markdown(doc).trim()
+
+describe "Word tables and lists in files":
+    it "round-trip through DOCX":
+        expect(shape(docx_bytes_to_document(document_to_docx_bytes(sample()), "t"))).to_equal(shape(sample()))
+
+    it "round-trip through ODT":
+        expect(shape(odt_bytes_to_document(document_to_odt_bytes(sample()), "t"))).to_equal(shape(sample()))
+
+    it "write a real DOCX table and separate list numbering":
+        val z = document_to_docx_bytes(sample())
+        val xml = zip_extract_text(z, "word/document.xml")
+        expect(xml.split("<w:tr>").len()).to_equal(4)
+        expect(xml.contains("---")).to_equal(false)
+        expect(xml).to_contain("<w:numId w:val=\"3\"/>")
+        expect(zip_extract_text(z, "word/numbering.xml")).to_contain("startOverride")
+
+    it "write ODT content under the package root element":
+        val xml = zip_extract_text(document_to_odt_bytes(sample()), "content.xml")
+        expect(xml).to_contain("<office:document-content ")
+        expect(xml.ends_with("</office:document-content>")).to_equal(true)
+        expect(xml).to_contain("<table:table-header-rows>")
+
+    it "read a Word bullet list and skip Word's empty paragraphs":
+        val num = "<w:numbering><w:abstractNum w:abstractNumId=\"4\"><w:lvl w:ilvl=\"0\"><w:numFmt w:val=\"bullet\"/></w:lvl></w:abstractNum><w:num w:numId=\"7\"><w:abstractNumId w:val=\"4\"/></w:num></w:numbering>"
+        val body = "<w:document><w:body><w:p w:rsidR=\"00A\"/><w:p w:rsidR=\"00B\"><w:pPr><w:numPr><w:ilvl w:val=\"0\"/><w:numId w:val=\"7\"/></w:numPr></w:pPr><w:r><w:t>item</w:t></w:r></w:p></w:body></w:document>"
+        val doc = docx_bytes_to_document(zip_write_stored([zip_text_file("word/document.xml", body), zip_text_file("word/numbering.xml", num)]), "t")
+        expect(doc.blocks.len()).to_equal(1)
+        expect(doc.blocks[0].kind == BlockKind.BulletItem).to_equal(true)
+
+    it "read ODT styles by meaning, not by name":
+        val xml = "<office:automatic-styles><style:style style:name=\"T9\" style:family=\"text\"><style:text-properties fo:font-weight=\"bold\"/></style:style></office:automatic-styles><text:p>a<text:s text:c=\"2\"/><text:span text:style-name=\"T9\">b</text:span></text:p>"
+        val doc = odt_content_to_document(xml, "t")
+        expect(spans_to_plain_text(doc.blocks[0].spans)).to_equal("a  b")
+        expect(doc.blocks[0].spans[1].style == InlineStyle.Bold).to_equal(true)
+
+    it "keep markdown table rows together":
+        expect(document_to_markdown(sample())).to_contain("| Region | Growth |\n| --- | --- |\n| North & East | **12%** |")
+
+    it "write HTML as a page that states its charset, tables in place":
+        val html = document_html_page(parse_markdown_document("| a | b |" + NL + "| --- | --- |" + NL + "| **c** | d |" + NL + "1. next", "제목"))
+        expect(html).to_contain("<meta charset=\"utf-8\">")
+        expect(html).to_contain("<strong>c</strong></td>")
+        expect(html.index_of("</table>") < html.index_of("<ol>")).to_equal(true)

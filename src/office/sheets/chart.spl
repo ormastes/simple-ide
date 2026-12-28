@@ -10,6 +10,17 @@ use app.office.sheets.spreadsheet.{Sheet}
 use app.office.sheets.cell.{cell_display_text, CellValue}
 use app.office.sheets.cell_ref.{parse_range, expand_range_refs}
 
+# A chart placed on a sheet. Labels and values are A1 ranges on that sheet.
+@allow(primitive_api)  # reason: ranges and pixel positions, as the grid uses them
+pub struct ChartView:
+    kind: text          # "bar", "line" or "pie"
+    title: text
+    labels: text
+    values: text
+    sheet_idx: i64
+    x: i64
+    y: i64
+
 struct ChartSeries:
     labels: [text]
     values: [f64]

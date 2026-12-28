@@ -2,7 +2,7 @@
 # reason: these modules pass pixels, colours, text offsets and command ids to each other.
 # One frame of the Office desktop: state in, pixels and hit boxes out.
 
-use app.office.desktop.state.{OfficeNativeState, OfficeNativeFrame, office_native_ime_allowed}
+use app.office.desktop.state.{OfficeNativeState, OfficeNativeFrame, office_native_ime_allowed, field_get}
 use app.office.desktop.ui.{ui_create, office_pal, hit_at}
 use app.office.desktop.geometry.{caret_box, word_flow, word_pages}
 use app.office.desktop.view_shell.{draw_menu_bar, draw_open_menu, draw_toolbar, draw_status, draw_dialog, hint_for}
@@ -59,7 +59,7 @@ pub fn status_detail(s: OfficeNativeState) -> text:
             for m in s.emails:
                 if not m.read and m.folder == "Inbox":
                     n = n + 1
-            n.to_text() + " unread     Local mailbox"
+            n.to_text() + " unread     " + (if field_get(s, "acct_addr") == "": "Local mailbox" else: field_get(s, "acct_addr"))
         "planner":
             var done: i64 = 0
             for t in s.project.tasks:
@@ -81,7 +81,9 @@ pub fn render(state: OfficeNativeState) -> OfficeNativeState:
         draw_slides(ui, s)
     else:
         # Toolbar hover text needs the previous frame's boxes.
-        val hint = if s.dlg == "" and s.menu_open < 0: hint_for(s, hit_at(s.hits, s.mouse_x, s.mouse_y).id) else: ""
+        val over = hit_at(s.hits, s.mouse_x, s.mouse_y).id
+        # The result of a click matters more than the clicked button's name.
+        val hint = if s.dlg == "" and s.menu_open < 0 and (over != s.last_hit or s.status == ""): hint_for(s, over) else: ""
         if s.preview:
             draw_preview(ui, s)
         else:

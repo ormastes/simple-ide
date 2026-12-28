@@ -3,13 +3,23 @@
 # Open and save for the Office desktop. Every path goes through the shared
 # codecs; anything a format cannot hold is reported before it is lost.
 
-use app.office.desktop.state.{OfficeNativeState, set_dirty, set_path, caret_to, commit_cell}
+use app.office.desktop.slide_fill.{picture_size}
+use app.office.slides.slide.{SlideElementKind}
+use app.office.desktop.slide_fill.{office_dir}
+use app.office.slides.deck_templates.{picture_of, slide_fill}
+use app.office.desktop.pptx_deck.{DeckFile, deck_from_file, deck_file_bytes}
+use app.office.xlsx_layout.{WorkbookLayout, xlsx_layout}
+use app.office.sheets.cell.{cell_display_text}
+use app.office.sheets.sheet_links.{link_sheets}
+use app.office.sheets.chart.{ChartView}
+use app.office.desktop.geometry.{COL_W, ROW_H, ROWH_W, GRID_Y}
+use app.office.desktop.state.{field_get, field_set, field_is_secret, OfficeNativeState, set_dirty, set_path, caret_to, commit_cell}
 use app.office.desktop.word_model.{empty_word_doc, word_from_document, word_to_document}
 use app.office.file_formats.{parse_markdown_document, parse_csv_sheet, recalculate_formula_cells}
 use app.office.odf_ooxml.{
-    docx_bytes_to_document, odt_bytes_to_document, ods_bytes_to_sheet, xlsx_bytes_to_sheets, sheets_to_xlsx_bytes
+    docx_bytes_to_document, odt_bytes_to_document, ods_bytes_to_sheet, xlsx_bytes_to_sheets, workbook_to_xlsx_bytes
 }
-use app.office.office_api.{WriterSaveError, writer_save_as, writer_dropped_features, calc_save_as, calc_dropped_features, slides_save_as, slides_dropped_features}
+use app.office.office_api.{WriterSaveError, writer_save_as, writer_dropped_features, calc_save_as, calc_dropped_features, slides_dropped_features}
 use app.office.pptx_export.{pptx_bytes_to_deck}
 use app.office.slides.deck_format.{parse_deck}
 use app.office.slides.slide.{title_slide}
@@ -17,11 +27,12 @@ use app.office.sheets.spreadsheet.{Sheet, Workbook}
 use app.office.sheets.cell_format.{SheetFormats, empty_sheet_formats}
 use app.office.sheets.workbook_codec.{workbook_load}
 use app.office.gui.{session_new}
+use app.office.mail.transport.{MailAccount}
 use app.office.mail.message.{Email, EmailAddress}
 use app.office.planner.board.{Project, empty_project, add_task_to_project}
 use app.office.planner.task.{Task, TaskStatus, TaskPriority, priority_name}
 use std.common.rich_text.attributed_text.{RichDocument}
-use std.io_runtime.{file_read, file_read_bytes, file_exists, home, env_get, mkdir_p, dir_list_or_empty, is_dir}
+use std.io_runtime.{file_read, file_read_bytes, file_exists, mkdir_p, dir_list_or_empty, is_dir}
 use std.nogc_sync_mut.io.file_ops.{file_atomic_write_status, file_atomic_write_bytes_durable}
 
 pub fn file_ext(path: text) -> text:
@@ -44,7 +55,7 @@ pub fn app_formats(app: text) -> [text]:
     match app:
         "word" => ["docx", "md", "odt", "txt", "html"]
         "sheets" => ["xlsx", "csv", "ods", "swbk"]
-        "slides" => ["pptx", "deck"]
+        "slides" => ["pptx"]
         "mail" => ["mbox"]
         "planner" => ["splan"]
         _ => []
@@ -59,6 +70,20 @@ pub fn app_for_path(path: text) -> text:
         _ => ""
 
 # ---------------------------------------------------------------- open
+
+# Some programs save formulas without results; those show the formula text
+# until calculated. Saved results are kept: they may come from functions or
+# references this app does not have.
+fn calculated(sheets: [Sheet]) -> [Sheet]:
+    var out: [Sheet] = []
+    var any = false
+    for sheet in sheets:
+        var missing = false
+        for key in sheet.cells.keys():
+            missing = missing or cell_display_text(sheet.get_cell(key)).starts_with("=")
+        any = any or missing
+        out.push(if missing: recalculate_formula_cells(sheet) else: sheet)
+    if any: link_sheets(out) else: out
 
 pub fn open_path(state: OfficeNativeState, path: text) -> (OfficeNativeState, text):
     """Load `path` into the app that owns its type and show it. The second
@@ -93,7 +118,9 @@ pub fn open_path(state: OfficeNativeState, path: text) -> (OfficeNativeState, te
         "sheets":
             var sheets: [Sheet] = []
             var formats: [SheetFormats] = []
+            var layout = WorkbookLayout(col_widths: [], charts: [], lost: [])
             if ext == "xlsx":
+                layout = xlsx_layout(file_read_bytes(path), COL_W, ROW_H)
                 for one in xlsx_bytes_to_sheets(file_read_bytes(path)):
                     sheets.push(one.sheet)
                     formats.push(one.formats)
@@ -110,12 +137,19 @@ pub fn open_path(state: OfficeNativeState, path: text) -> (OfficeNativeState, te
                 return (state, "The workbook could not be read: " + name)
             while formats.len() < sheets.len():
                 formats.push(empty_sheet_formats())
-            s = load_sheets(s, sheets, formats)
+            s = load_sheets(s, calculated(sheets), formats)
+            s.col_widths = layout.col_widths
+            s.charts = move_charts(layout.charts, ROWH_W, GRID_Y)
+            s = field_set(s, "lost", layout.lost.join("\n"))
         "slides":
-            val deck = if ext == "pptx": pptx_bytes_to_deck(file_read_bytes(path)) else: parse_deck(file_read(path))
+            # A .deck text file opens, but it cannot hold a free layout, so
+            # it is not offered for saving.
+            val got = if ext == "pptx": deck_from_file(file_read_bytes(path)) else: DeckFile(slides: parse_deck(file_read(path)), lost: [])
+            val deck = got.slides
             if deck.len() == 0:
                 return (state, "The presentation could not be read: " + name)
             s.deck = deck
+            s = field_set(s, "lost_slides", got.lost.join("\n"))
             s.slide_index = 0
             s.slide_el = -1
         "mail":
@@ -168,7 +202,14 @@ fn load_sheets(state: OfficeNativeState, sheets: [Sheet], formats: [SheetFormats
     s.sheet_anchor = "A1"
     s.col_widths = []
     s.charts = []
-    s
+    field_set(s, "lost", "")
+
+# Charts sit at window positions here and at sheet positions in files.
+fn move_charts(charts: [ChartView], dx: i64, dy: i64) -> [ChartView]:
+    var out: [ChartView] = []
+    for c in charts:
+        out.push(ChartView(kind: c.kind, title: c.title, labels: c.labels, values: c.values, sheet_idx: c.sheet_idx, x: c.x + dx, y: c.y + dy))
+    out
 
 pub fn new_document(state: OfficeNativeState, app: text) -> OfficeNativeState:
     var s = state
@@ -180,6 +221,7 @@ pub fn new_document(state: OfficeNativeState, app: text) -> OfficeNativeState:
         "sheets":
             s = load_sheets(s, [Sheet.new("Sheet1")], [empty_sheet_formats()])
         "slides":
+            s = field_set(s, "lost_slides", "")
             s.deck = [title_slide("slide1", "Presentation title", "Subtitle")]
             s.slide_index = 0
             s.slide_el = 0
@@ -237,22 +279,39 @@ pub fn save_losses(s: OfficeNativeState, ext: text) -> [text]:
                 out.push(f.replace("_", " "))
         "sheets":
             if ext == "xlsx":
-                for sheet in sheets_of(s):
-                    if sheet.hidden_rows.len() > 0 and not out.contains("row filters"):
-                        out.push("row filters")
+                # What the opened file had and Sheets never loaded.
+                for f in field_get(s, "lost").split("\n"):
+                    if f != "":
+                        out.push(f)
             else:
                 for f in calc_dropped_features(workbook_of(s), ext, "Sheet1"):
                     if f != "sheet_name" and f != "cell_styles":
                         out.push(f.replace("_", " "))
                 if has_formats(s):
                     out.push("number formats and colors")
-            if has_alignment(s):
-                out.push("text alignment")
-            if s.charts.len() > 0:
-                out.push("charts")
+                if has_alignment(s):
+                    out.push("text alignment")
+                if s.charts.len() > 0:
+                    out.push("charts")
         "slides":
             for f in slides_dropped_features(s.deck, ext):
-                out.push(f.replace("_", " "))
+                # pptx_deck writes these; the deck-text exporter behind this
+                # list does not.
+                if not ["layout_body", "background", "shape", "two_column_layout", "non_png_image"].contains(f):
+                    out.push(f.replace("_", " "))
+            for slide in s.deck:
+                val file = picture_of(slide_fill(slide))
+                if file != "" and not file_exists(file) and not out.contains("a background picture"):
+                    out.push("a background picture")
+                for e in slide.elements:
+                    match e.kind:
+                        SlideElementKind.ImageEl(src, _):
+                            if picture_size(src).0 == 0 and not out.contains("a picture that cannot be read"):
+                                out.push("a picture that cannot be read")
+                        _: pass_do_nothing
+            for f in field_get(s, "lost_slides").split("\n"):
+                if f != "":
+                    out.push(f)
         _: pass_do_nothing
     out
 
@@ -278,16 +337,15 @@ pub fn save_path(state: OfficeNativeState, path: text) -> (OfficeNativeState, te
                 Err(e): problem = save_problem(e)
         "sheets":
             if ext == "xlsx":
-                if not file_atomic_write_bytes_durable(path, sheets_to_xlsx_bytes(sheets_of(s), s.formats)):
+                if not file_atomic_write_bytes_durable(path, workbook_to_xlsx_bytes(sheets_of(s), s.formats, s.col_widths, move_charts(s.charts, -ROWH_W, -GRID_Y))):
                     problem = "The file could not be written: " + path
             else:
                 match calc_save_as(workbook_of(s), path, ext, true):
                     Ok(_): pass_do_nothing
                     Err(e): problem = save_problem(e)
         "slides":
-            match slides_save_as(s.deck, path, ext, true):
-                Ok(_): pass_do_nothing
-                Err(e): problem = save_problem(e)
+            if not file_atomic_write_bytes_durable(path, deck_file_bytes(s.deck)):
+                problem = "The file could not be written: " + path
         "mail":
             if file_atomic_write_status(path, mbox_text(s.emails)) != 0:
                 problem = "The file could not be written: " + path
@@ -462,8 +520,46 @@ fn mail_from(head: [text], lines: [text], n: i64) -> Email:
 # ---------------------------------------------------------------- settings
 
 fn settings_path() -> text:
-    val dir = env_get("SIMPLE_OFFICE_HOME")
-    (if dir != "": dir else: home() + "/.simple/office") + "/desktop.txt"
+    office_dir() + "/desktop.txt"
+
+# ---------------------------------------------------------------- mail account
+
+pub val ACCOUNT_FIELDS: [text] = ["acct_name", "acct_addr", "acct_user", "acct_pass", "acct_smtp", "acct_sport", "acct_imap", "acct_iport"]
+
+fn account_path() -> text:
+    parent_dir(settings_path()) + "/mail.txt"
+
+# Everything but the password, which lives only as long as the window.
+pub fn save_account(s: OfficeNativeState) -> bool:
+    var lines: [text] = []
+    for f in ACCOUNT_FIELDS:
+        if not field_is_secret(f):
+            lines.push(f + "\t" + field_get(s, f).replace("\t", " ").replace("\n", " "))
+    mkdir_p(parent_dir(account_path())) and file_atomic_write_status(account_path(), lines.join("\n") + "\n") == 0
+
+pub fn load_account(state: OfficeNativeState) -> OfficeNativeState:
+    var s = state
+    if file_exists(account_path()):
+        for line in file_read(account_path()).split("\n"):
+            val f = line.split("\t")
+            if f.len() == 2 and ACCOUNT_FIELDS.contains(f[0]) and not field_is_secret(f[0]):
+                s = field_set(s, f[0], f[1])
+    s
+
+fn typed(s: OfficeNativeState, name: text, other: text) -> text:
+    val v = field_get(s, name).trim()
+    if v == "": other else: v
+
+pub fn mail_account(s: OfficeNativeState) -> MailAccount:
+    """The account as typed. What is left empty follows from the address."""
+    val addr = field_get(s, "acct_addr").trim()
+    val parts = addr.split("@")
+    val domain = parts[parts.len() - 1]
+    MailAccount(
+        name: field_get(s, "acct_name").trim(), address: addr, user: typed(s, "acct_user", addr),
+        smtp_host: typed(s, "acct_smtp", "smtp." + domain), smtp_port: typed(s, "acct_sport", "465").to_i64(),
+        imap_host: typed(s, "acct_imap", "imap." + domain), imap_port: typed(s, "acct_iport", "993").to_i64()
+    )
 
 fn remember(state: OfficeNativeState, path: text) -> OfficeNativeState:
     var s = state
@@ -488,7 +584,7 @@ pub fn load_settings(state: OfficeNativeState) -> OfficeNativeState:
     var s = state
     val path = settings_path()
     if not file_exists(path):
-        return s
+        return load_account(s)
     var recent: [text] = []
     for line in file_read(path).split("\n"):
         val f = line.split("\t")
@@ -497,7 +593,7 @@ pub fn load_settings(state: OfficeNativeState) -> OfficeNativeState:
         elif f.len() == 2 and f[0] == "recent" and file_exists(f[1]):
             recent.push(f[1])
     s.recent = recent
-    s
+    load_account(s)
 
 pub fn browse(dir: text, app: text) -> [text]:
     """Folders first (with a trailing slash), then files the app can open;

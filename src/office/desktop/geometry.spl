@@ -3,7 +3,7 @@
 # Window geometry for the Office desktop. Painting, hit-testing, scrolling and
 # the IME caret all read these functions.
 
-use app.office.desktop.state.{OfficeNativeState, active_text, field_get, field_multiline, sel_range, office_native_ime_allowed}
+use app.office.desktop.state.{OfficeNativeState, active_text, field_get, field_multiline, field_is_secret, sel_range, office_native_ime_allowed}
 use app.office.desktop.flow.{FlowLine, flow, flow_line_of, flow_x}
 use app.office.desktop.sheet_ops.{ref_col, ref_row}
 use app.office.desktop.ui.{UiHit}
@@ -65,9 +65,10 @@ pub fn shown_active(s: OfficeNativeState) -> Shown:
 # ---------------------------------------------------------------- fields
 
 pub fn field_shown(s: OfficeNativeState, name: text) -> Shown:
-    if s.focus == name:
-        return shown_active(s)
-    Shown(content: field_get(s, name), caret: -1, a: 0, b: 0, u0: 0, u1: 0)
+    val sh = if s.focus == name: shown_active(s) else: Shown(content: field_get(s, name), caret: -1, a: 0, b: 0, u0: 0, u1: 0)
+    if field_is_secret(name):
+        return Shown(content: "•".repeat(sh.content.len()), caret: sh.caret, a: sh.a, b: sh.b, u0: sh.u0, u1: sh.u1)
+    sh
 
 pub fn field_lines(s: OfficeNativeState, name: text, content: text, w: i64) -> [FlowLine]:
     flow(content, [], if field_multiline(name): w - 20 else: 100000, 13, s.scale, 0, 0)

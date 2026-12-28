@@ -4,11 +4,10 @@
 # container, so pure-Simple string building produces files LibreOffice opens
 # directly — Writer documents as .fodt, Calc sheets as .fods.
 #
-# ponytail: v1 emits plain text content (no text:span character styles, no
-# named paragraph styles); add automatic-styles blocks when styled export
-# matters. Structure follows ODF 1.2 flat-document schema.
+# Writer text lives in odt_text.spl. Structure follows the ODF 1.2 schema.
 
-use common.rich_text.attributed_text.{RichDocument, DocBlock, BlockKind, spans_to_plain_text}
+use common.rich_text.attributed_text.{RichDocument}
+use app.office.odt_text.{odf_text_document}
 use app.office.sheets.spreadsheet.{Sheet}
 use app.office.sheets.cell.{Cell, CellValue, CellRef, cell_display_text, cell_ref_to_string, parse_cell_ref}
 use app.office.sheets.cell_format.{FormatSpec, SheetFormats, formats_get}
@@ -28,29 +27,21 @@ val _ODF_NS = "xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\"
 # Writer -> .fodt
 # =========================================================================
 
-fn _block_to_odf(block: DocBlock) -> text:
-    val content = _xml_escape(spans_to_plain_text(block.spans))
-    match block.kind:
-        case Heading1: return "<text:h text:outline-level=\"1\">{content}</text:h>"
-        case Heading2: return "<text:h text:outline-level=\"2\">{content}</text:h>"
-        case Heading3: return "<text:h text:outline-level=\"3\">{content}</text:h>"
-        case BulletItem: return "<text:list><text:list-item><text:p>{content}</text:p></text:list-item></text:list>"
-        case OrderedItem: return "<text:list><text:list-item><text:p>{content}</text:p></text:list-item></text:list>"
-        case Quote: return "<text:p>{content}</text:p>"
-        case CodeBlock: return "<text:p>{content}</text:p>"
-        case Paragraph: return "<text:p>{content}</text:p>"
-        case FootnoteDef: return ""   # definitions are docx-only (word/footnotes.xml); not yet modeled in flat ODF
-
 fn document_to_fodt(doc: RichDocument) -> text:
-    """Serialize a RichDocument as a flat ODF text document (.fodt) that
-    LibreOffice Writer opens directly."""
-    var body = ""
-    for block in doc.blocks:
-        body = "{body}{_block_to_odf(block)}"
-    var out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
-    out = "{out}<office:document {_ODF_NS} office:mimetype=\"application/vnd.oasis.opendocument.text\">"
-    out = "{out}<office:body><office:text>{body}</office:text></office:body></office:document>"
-    out
+    """Serialize a RichDocument as a flat ODF text document (.fodt)."""
+    odf_text_document(doc)
+
+fn odf_content_xml(flat: text) -> text:
+    """content.xml of a zipped ODF package from the flat document: the same
+    body under the root element packages use."""
+    val open = flat.index_of("<office:document ")
+    val rest = flat.slice(open + 16, flat.byte_len())
+    val cut = rest.index_of(">")
+    var attrs = rest.slice(0, cut)
+    val m = attrs.index_of(" office:mimetype=")
+    if m >= 0:
+        attrs = attrs.slice(0, m)
+    flat.slice(0, open) + "<office:document-content" + attrs + rest.slice(cut, rest.byte_len()).replace("</office:document>", "</office:document-content>")
 
 # =========================================================================
 # Calc -> .fods

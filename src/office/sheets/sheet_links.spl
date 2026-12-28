@@ -1,0 +1,209 @@
+# Formulas that read other sheets: `=Budget!B2`, `=SUM('Q1 plan'!B2:B9)`.
+#
+# The evaluator knows one sheet. For each sheet with such formulas a working
+# copy gets the referenced cells far below its own rows and formulas pointing
+# there, so every function and range works unchanged; only the results come
+# back. ponytail: a circle that runs through two sheets settles on its last
+# value instead of showing #CIRC!; that needs one graph over the workbook.
+#![allow(primitive_api)]
+# reason: cell positions and formula text
+
+use app.office.file_formats.{recalculate_formula_cells}
+use app.office.sheets.cell.{Cell, CellValue, cell_display_text}
+use app.office.sheets.spreadsheet.{Sheet}
+
+val SHIFT: i64 = 2000000
+
+# A formula cut at its sheet references. `sheet` is "" for plain text.
+struct Piece:
+    body: text
+    sheet: text
+
+fn is_name_char(c: text) -> bool:
+    c.byte_len() > 1 or (c >= "a" and c <= "z") or (c >= "A" and c <= "Z") or (c >= "0" and c <= "9") or c == "_" or c == "."
+
+fn pieces(expr: text) -> [Piece]:
+    var out: [Piece] = []
+    val cs = expr.chars()
+    var cur = ""
+    var i: i64 = 0
+    while i < cs.len():
+        val c = cs[i]
+        if c == "\"":
+            # A string literal is never a reference.
+            cur = cur + c
+            i = i + 1
+            while i < cs.len() and cs[i] != "\"":
+                cur = cur + cs[i]
+                i = i + 1
+            cur = cur + "\""
+            i = i + 1
+            continue
+        var name = ""
+        var j = i
+        if c == "'":
+            j = i + 1
+            while j < cs.len() and (cs[j] != "'" or (j + 1 < cs.len() and cs[j + 1] == "'")):
+                name = name + cs[j]
+                j = j + (if cs[j] == "'": 2 else: 1)
+            j = j + 1
+        elif is_name_char(c):
+            while j < cs.len() and is_name_char(cs[j]):
+                name = name + cs[j]
+                j = j + 1
+        if j < cs.len() and cs[j] == "!" and name != "":
+            j = j + 1
+            var area = ""
+            while j < cs.len() and (cs[j] == "$" or cs[j] == ":" or (cs[j].byte_len() == 1 and is_name_char(cs[j]))):
+                area = area + cs[j]
+                j = j + 1
+            out.push(Piece(body: cur, sheet: ""))
+            out.push(Piece(body: area, sheet: name))
+            cur = ""
+        else:
+            while i < j:
+                cur = cur + cs[i]
+                i = i + 1
+            if j == i and name == "":
+                cur = cur + c
+                j = i + 1
+        i = j
+    out.push(Piece(body: cur, sheet: ""))
+    out
+
+fn split_ref(ref_str: text) -> (text, i64):
+    var col = ""
+    var row = ""
+    for c in ref_str.replace("$", "").to_upper().chars():
+        if c >= "0" and c <= "9":
+            row = row + c
+        else:
+            col = col + c
+    (col, if row == "": 0 else: row.to_i64())
+
+fn col_number(col: text) -> i64:
+    var n: i64 = 0
+    for c in col.chars():
+        n = n * 26 + "ABCDEFGHIJKLMNOPQRSTUVWXYZ".index_of(c) + 1
+    n
+
+fn formula_of(c: Cell) -> text:
+    match c.value:
+        CellValue.FormulaVal(expr, _): expr
+        _: ""
+
+fn raw_result(c: Cell) -> text:
+    match c.value:
+        CellValue.FormulaVal(_, raw): raw
+        _: cell_display_text(c)
+
+fn sheet_index(sheets: [Sheet], name: text) -> i64:
+    var i: i64 = 0
+    while i < sheets.len():
+        if sheets[i].name.lower() == name.lower():
+            return i
+        i = i + 1
+    -1
+
+fn linked(sheet: Sheet) -> bool:
+    for key in sheet.cells.keys():
+        if formula_of(sheet.get_cell(key)).contains("!"):
+            return true
+    false
+
+fn solve(sheets: [Sheet], at: i64) -> Sheet:
+    val own = sheets[at]
+    var work = Sheet.new(own.name)
+    var broken: [text] = []
+    for key in own.cells.keys():
+        val c = own.get_cell(key)
+        val expr = formula_of(c)
+        if not expr.contains("!"):
+            work.set_cell(key, c)
+            continue
+        var out = ""
+        for p in pieces(expr):
+            if p.sheet == "":
+                out = out + p.body
+                continue
+            val k = sheet_index(sheets, p.sheet)
+            val ends = p.body.split(":")
+            val a = split_ref(ends[0])
+            val b = split_ref(ends[ends.len() - 1])
+            if k < 0 or a.1 == 0 or b.1 == 0 or a.0 == "" or b.0 == "":
+                broken.push(key)
+                break
+            val down = SHIFT * (k + 1)
+            val c0 = col_number(a.0)
+            val c1 = col_number(b.0)
+            for other in sheets[k].cells.keys():
+                val o = split_ref(other)
+                val oc = col_number(o.0)
+                if oc >= c0 and oc <= c1 and o.1 >= a.1 and o.1 <= b.1:
+                    val there = o.0 + (o.1 + down).to_text()
+                    val v = sheets[k].get_cell(other)
+                    match v.value:
+                        CellValue.FormulaVal(_, raw): work.set_value(there, raw)
+                        _: work.set_cell(there, v)
+            out = out + a.0 + (a.1 + down).to_text() + (if ends.len() > 1: ":" + b.0 + (b.1 + down).to_text() else: "")
+        work.set_cell(key, Cell(value: CellValue.FormulaVal(expr: if broken.contains(key): "0" else: out, cached_display: ""), style: c.style))
+    work = recalculate_formula_cells(work)
+    var done = Sheet.new(own.name)
+    done.hidden_rows = own.hidden_rows
+    for key in own.cells.keys():
+        val c = own.get_cell(key)
+        val expr = formula_of(c)
+        if expr == "":
+            done.set_cell(key, c)
+        else:
+            val shown = if broken.contains(key): "#REF!" else: raw_result(work.get_cell(key))
+            done.set_cell(key, Cell(value: CellValue.FormulaVal(expr: expr, cached_display: shown), style: c.style))
+    done
+
+pub fn link_sheets(sheets: [Sheet]) -> [Sheet]:
+    """Recalculate every sheet that reads another one. Sheets without such
+    formulas are returned as they are."""
+    var list = sheets
+    var pass_no: i64 = 0
+    # A chain through n sheets needs at most n rounds.
+    while pass_no < sheets.len():
+        pass_no = pass_no + 1
+        var changed = false
+        var i: i64 = 0
+        while i < list.len():
+            if linked(list[i]):
+                val next = solve(list, i)
+                for key in next.cells.keys():
+                    changed = changed or cell_display_text(next.get_cell(key)) != cell_display_text(list[i].get_cell(key))
+                list[i] = next
+            i = i + 1
+        if not changed:
+            break
+    list
+
+fn quoted(name: text) -> text:
+    for c in name.chars():
+        if not is_name_char(c):
+            return "'" + name.replace("'", "''") + "'"
+    if "0123456789".contains(name.slice(0, 1)): "'" + name + "'" else: name
+
+pub fn rename_links(sheets: [Sheet], old: text, name: text) -> [Sheet]:
+    """Point formulas at a sheet's new name."""
+    var list = sheets
+    var i: i64 = 0
+    while i < list.len():
+        if linked(list[i]):
+            var next = Sheet.new(list[i].name)
+            next.hidden_rows = list[i].hidden_rows
+            for key in list[i].cells.keys():
+                val c = list[i].get_cell(key)
+                match c.value:
+                    CellValue.FormulaVal(expr, shown):
+                        var out = ""
+                        for p in pieces(expr):
+                            out = out + (if p.sheet == "": p.body else: quoted(if p.sheet.lower() == old.lower(): name else: p.sheet) + "!" + p.body)
+                        next.set_cell(key, Cell(value: CellValue.FormulaVal(expr: out, cached_display: shown), style: c.style))
+                    _: next.set_cell(key, c)
+            list[i] = next
+        i = i + 1
+    list

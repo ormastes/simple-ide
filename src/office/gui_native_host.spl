@@ -3,10 +3,10 @@
 # Owns the window, the event loop and the optional --ui-access-port HTTP/JSON
 # control server. State, views, commands and input live in `desktop/`.
 
-use app.office.desktop.state.{OfficeNativeState, OfficeNativeFrame, new_state, office_native_ime_allowed, insert_text, caret_to_end, doc_name, doc_path, doc_dirty, slide_text_of}
+use app.office.desktop.state.{OfficeNativeState, OfficeNativeFrame, new_state, office_native_ime_allowed, insert_text, caret_to_end, doc_name, doc_path, doc_dirty, slide_text_of, field_get}
 use app.office.desktop.render.{render, word_count}
 use app.office.desktop.input.{flush_ime, press, drag, release, scroll, key, reveal_caret, enter_key, tab_key, erase_key}
-use app.office.desktop.commands.{run_command}
+use app.office.desktop.commands.{run_command, run_mail_job}
 use app.office.desktop.files.{load_settings, app_for_path}
 use app.office.desktop.geometry.{caret_box}
 use app.office.sheets.cell.{cell_display_text}
@@ -496,6 +496,11 @@ pub fn run_office_native_gui(initial_app: text, args: [text]) -> i32:
         if dirty:
             state = office_native_host_adopt(state, render(state))
             last_ime_allowed = office_native_sync_ime(renderer, state, last_ime_allowed)
+            _ = _office_present(renderer, state.last_frame)
+
+        # The status line above is on screen; now do what it says.
+        if field_get(state, "mail_job") != "":
+            state = office_native_host_adopt(state, render(run_mail_job(state)))
             _ = _office_present(renderer, state.last_frame)
 
         if listener_fd >= 0:

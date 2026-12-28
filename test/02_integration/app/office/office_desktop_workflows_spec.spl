@@ -11,6 +11,7 @@ use app.office.desktop.commands.{run_command, paste_cmd}
 use app.office.desktop.geometry.{hit_box, col_x, row_y, caret_box, slide_canvas}
 use app.office.desktop.files.{plan_text, parse_plan, mbox_text, parse_mbox}
 use app.office.desktop.word_model.{word_style_at}
+use app.office.desktop.state.{sheet_raw}
 use app.office.sheets.cell.{cell_display_text}
 use app.office.sheets.cell_format.{formats_get}
 
@@ -223,6 +224,34 @@ describe "Sheets workflow":
         val b = hit_box(s.hits, "coledge:1")
         s = drag_to(s, b.x + 2, b.y + 8, b.x + 42, b.y + 8)
         expect(col_x(s, 2) > before + 30).to_equal(true)
+
+describe "Word typing styles":
+    it "types in the styles switched on at the caret and combines them":
+        var s = start("word")
+        s = run_command(s, "new!").0
+        s = office_native_type(s, "plain ")
+        s = run_command(run_command(s, "bold").0, "italic").0
+        s = office_native_type(office_native_type(s, "bo"), "th")
+        s = office_native_type(run_command(s, "bold").0, "x")
+        expect(s.word_text).to_equal("plain bothx")
+        expect(word_style_at(s.word, 6)).to_equal("")
+        expect(word_style_at(s.word, 7)).to_equal("bi")
+        expect(word_style_at(s.word, 10)).to_equal("bi")
+        expect(word_style_at(s.word, 11)).to_equal("i")
+
+describe "Sheets across sheets":
+    it "reads another sheet, follows its new name and refuses a taken one":
+        var s = run_command(start("sheets"), "tab:1").0
+        val total = cell_display_text(s.sheets[0].get_cell("D3"))
+        s = press_key(office_native_type(s, "=Budget!D3"), 13, 0)
+        expect(cell_display_text(s.sheets[1].get_cell("A1"))).to_equal(total)
+        s = run_command(s, "sheet-rename:budget").0
+        expect(s.dlg).to_equal("prompt")
+        s = run_command(run_command(s, "dlg:cancel").0, "tab:0").0
+        s = run_command(s, "sheet-rename:Plan B").0
+        s = run_command(run_command(s, "tab:1").0, "goto:A1").0
+        expect(cell_display_text(s.sheets[1].get_cell("A1"))).to_equal(total)
+        expect(sheet_raw(s.sheets[1], "A1")).to_equal("='Plan B'!D3")
 
 describe "Slides workflow":
     it "adds, edits, moves, undoes, presents, and keeps slides in a PPTX file":

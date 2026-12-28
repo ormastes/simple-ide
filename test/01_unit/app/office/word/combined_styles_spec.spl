@@ -1,0 +1,35 @@
+# Runs that carry more than one style, through every file format.
+use std.spec
+use std.common.rich_text.attributed_text.{RichDocument, DocBlock, BlockKind, TextSpan, InlineStyle, span_styles, span_restyled}
+use app.office.file_formats.{document_to_markdown, parse_markdown_document}
+use app.office.odf_ooxml.{docx_bytes_to_document, document_to_docx_bytes, odt_bytes_to_document, document_to_odt_bytes}
+use app.office.word.html_render.{render_spans_html}
+
+fn run(s: text, styles: text) -> TextSpan:
+    span_restyled(TextSpan(text: s, style: InlineStyle.Normal, link_url: "", footnote_id: "", comment_id: "", revision_id: ""), styles)
+
+fn shape(doc: RichDocument) -> text:
+    var out = ""
+    for b in doc.blocks:
+        for sp in b.spans:
+            out = out + "[" + sp.text + "|" + span_styles(sp) + "]"
+    out
+
+fn sample(runs: [TextSpan]) -> RichDocument:
+    var doc = RichDocument.new("t")
+    doc.blocks = [DocBlock(kind: BlockKind.Paragraph, spans: runs)]
+    doc
+
+describe "Combined run styles":
+    it "keeps every combination in DOCX and ODT":
+        val doc = sample([run("a", ""), run("b", "bi"), run("c", "ius"), run("d", "biusc"), run("e", "bc")])
+        expect(shape(docx_bytes_to_document(document_to_docx_bytes(doc), "t"))).to_equal(shape(doc))
+        expect(shape(odt_bytes_to_document(document_to_odt_bytes(doc), "t"))).to_equal(shape(doc))
+
+    it "keeps bold, italic and code together in Markdown, also when nested":
+        val doc = sample([run("a", "b"), run("b", "bi"), run("c", "i"), run(" d ", ""), run("e", "bc")])
+        expect(shape(parse_markdown_document(document_to_markdown(doc), "t"))).to_equal(shape(doc))
+        expect(shape(parse_markdown_document("x **a *b*** *c **d***", "t"))).to_equal("[x |][a |b][b|bi][ |][c |i][d|bi]")
+
+    it "nests the HTML tags":
+        expect(render_spans_html([run("a", "bu")])).to_equal("<strong><u>a</u></strong>")

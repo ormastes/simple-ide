@@ -10,7 +10,8 @@
 # and word surfaces already speak, but produce the BlockKind model (not the
 # stale word_app DocBlock variant), so parsed docs feed render_document_html.
 
-use common.rich_text.attributed_text.{RichDocument, DocBlock, BlockKind, TextSpan, InlineStyle, CommentDef, spans_to_plain_text, comment_def_for}
+use common.rich_text.attributed_text.{span_styles, span_restyled, RichDocument, DocBlock, BlockKind, TextSpan, InlineStyle, CommentDef, spans_to_plain_text, comment_def_for}
+use app.office.word.table_blocks.{is_row}
 use app.office.sheets.spreadsheet.{Sheet}
 use app.office.sheets.cell.{Cell, CellStyle, CellValue, CellRef, cell_display_text, col_to_letter, cell_ref_to_string, parse_cell_ref, default_style}
 use app.office.sheets.formula.{evaluate_formula, evaluate_formula_array, set_formula_origin, reset_let_bindings, add_parked_formula, clear_parked_formulas}
@@ -42,6 +43,26 @@ fn _find_marker(s: text, marker: text, from: i32) -> i32:
         if _inline_marker_at(s, i, marker):
             return i
         i = i + 1
+    -1
+
+fn _find_close(s: text, marker: text, from: i32) -> i32:
+    """End of the run `marker` opened. `**a *b***` and `*a **b***` nest, so
+    the other marker's pairs in between are stepped over."""
+    if marker != "*" and marker != "**":
+        return _find_marker(s, marker, from)
+    var i = from
+    var inside = false   # a run of the other marker is open
+    while i < s.byte_len():
+        val two = _inline_marker_at(s, i, "**")
+        val three = _inline_marker_at(s, i, "***")
+        val here = if marker == "**": two and not (three and inside) else: _inline_marker_at(s, i, "*") and (not two or (three and not inside))
+        if here:
+            return i
+        if s.byte_at(i) == 42:
+            inside = not inside
+            i = i + (if marker == "*": 2 else: 1)
+        else:
+            i = i + 1
     -1
 
 fn _replace_last_span(spans: [TextSpan], updated: TextSpan) -> [TextSpan]:
@@ -130,7 +151,7 @@ fn parse_inline_spans(s: text, comment_start: i32) -> InlineSpanParseResult:
                         val ctext = inner.slice(colon + 2, inner.byte_len())
                         val cid = "{comment_start + comments.len()}"
                         val target = spans[spans.len() - 1]
-                        spans = _replace_last_span(spans, TextSpan(text: target.text, style: target.style, link_url: target.link_url, footnote_id: target.footnote_id, comment_id: cid, revision_id: target.revision_id))
+                        spans = _replace_last_span(spans, TextSpan(text: target.text, style: target.style, link_url: target.link_url, footnote_id: target.footnote_id, comment_id: cid, revision_id: target.revision_id, also: target.also))
                         comments.push(CommentDef(id: cid, author: author, text: ctext))
                         i = close_marker + 3
                         plain_start = i
@@ -150,23 +171,35 @@ fn parse_inline_spans(s: text, comment_start: i32) -> InlineSpanParseResult:
                     plain_start = i
                     continue
         var marker = ""
-        var style = InlineStyle.Normal
-        if i + 2 <= s.byte_len() and _inline_marker_at(s, i, "**"):
+        var letters = ""
+        if i + 3 <= s.byte_len() and _inline_marker_at(s, i, "***"):
+            marker = "***"
+            letters = "bi"
+        elif i + 2 <= s.byte_len() and _inline_marker_at(s, i, "**"):
             marker = "**"
-            style = InlineStyle.Bold
+            letters = "b"
         elif _inline_marker_at(s, i, "*"):
             marker = "*"
-            style = InlineStyle.Italic
+            letters = "i"
         elif _inline_marker_at(s, i, "`"):
             marker = "`"
-            style = InlineStyle.Code
+            letters = "c"
         if marker != "":
-            val close = _find_marker(s, marker, i + marker.byte_len())
+            val close = _find_close(s, marker, i + marker.byte_len())
             if close > i + marker.byte_len() - 1:
                 if i > plain_start:
                     spans.push(_span(s.slice(plain_start, i)))
 
-                spans.push(TextSpan(text: s.slice(i + marker.byte_len(), close), style: style, link_url: "", footnote_id: "", comment_id: "", revision_id: ""))
+                val inner = s.slice(i + marker.byte_len(), close)
+                if marker != "`" and (inner.contains("*") or inner.contains("`") or inner.contains("](")):
+                    # Styles and links inside bold or italic text add to it.
+                    val nested = parse_inline_spans(inner, comment_start + comments.len())
+                    for cd in nested.comments:
+                        comments.push(cd)
+                    for sp in nested.spans:
+                        spans.push(span_restyled(sp, letters + span_styles(sp)))
+                else:
+                    spans.push(span_restyled(_span(inner), letters))
                 i = close + marker.byte_len()
                 plain_start = i
                 continue
@@ -277,11 +310,12 @@ fn _span_to_markdown(span: TextSpan, comments: [CommentDef]) -> text:
     elif span.link_url != "":
         out = "[{span.text}]({span.link_url})"
     else:
-        match span.style:
-            case Bold: out = "**{span.text}**"
-            case Italic: out = "*{span.text}*"
-            case Code: out = "`{span.text}`"
-            _: out = span.text
+        out = span.text
+    val styles = span_styles(span)
+    if span.text != "":
+        if styles.contains("c") and span.link_url == "": out = "`{out}`"
+        if styles.contains("i"): out = "*{out}*"
+        if styles.contains("b"): out = "**{out}**"
     if span.comment_id != "":
         val cd = comment_def_for(comments, span.comment_id)
         out = "{out}[>>{cd.author}: {cd.text}<<]"
@@ -300,6 +334,8 @@ fn _tight_run_tag(block: DocBlock) -> text:
     match block.kind:
         case OrderedItem: return "ordered"
         case FootnoteDef: return "footnote"
+        # A blank line between rows ends a markdown table.
+        case Paragraph: return if is_row(block): "table" else: ""
         _: return ""
 
 fn _block_to_markdown(block: DocBlock, comments: [CommentDef], ordinal: i64) -> text:

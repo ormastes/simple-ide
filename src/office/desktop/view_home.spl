@@ -15,10 +15,16 @@ use app.office.planner.task.{Task, TaskPriority, priority_name}
 use app.office.planner.calendar_view.{days_in_month, first_day_of_week}
 use app.office.word.html_render.{render_document_html}
 use app.office.render_adapter.{render_sheet_html_formatted}
-use app.office.slides.html_render.{render_slide_html}
+use app.office.slides.slide.{Slide, SlideElementKind}
+use app.office.slides.deck_format.{table_row_cells, is_table_separator_line}
+use app.office.slides.deck_templates.{picture_of, slide_fill, template_side}
+use app.office.desktop.slide_fill.{cover_pixels, scaled_pixels, slide_look}
+use app.office.desktop.geometry.{el_centered, el_flow, el_has_bullets, el_is_title, el_line_x, el_size}
+use app.office.ooxml_text.{esc_xml}
 use app.office.planner.html_render.{render_board_html}
 use app.office.planner.planner_app.{PlannerApp}
-use std.gc_async_mut.gpu.browser_engine.simple_web_engine2d_renderer.{simple_web_engine2d_render_html_pixels}
+use std.gc_async_mut.gpu.browser_engine.simple_web_layout_engine2d_fast.{simple_web_layout_render_html_pixels_engine2d_with_images}
+use std.common.gpu.simpleos_host_gpu_draw_ir.{SimpleOsHostGpuImageResource}
 use nogc_sync_mut.ui.studio_text_buffer.{StudioTextBuffer}
 
 # ---------------------------------------------------------------- launcher
@@ -433,7 +439,9 @@ pub fn preview_html(s: OfficeNativeState, px: i32) -> text:
     val body = match s.active_app:
         "word": render_document_html(word_to_document(doc_name(s), s.word_text, s.word))
         "sheets": render_sheet_html_formatted(s.sheet_session.sheet, s.formats[s.sheet_idx], [])
-        "slides": render_slide_html(s.deck[s.slide_index])
+        "slides":
+            # The slide spans the page; 15 px of text belong to 960 px of page.
+            return "<html><body style=\"margin:0;background:#ffffff;font-family:sans-serif\">" + slide_page_html(s.deck[s.slide_index], (if s.win_w > 1040: 960 else: s.win_w - 80) * px.to_i64() / 15) + "</body></html>"
         "planner":
             var board = PlannerApp.new()
             board.project = s.project
@@ -442,6 +450,55 @@ pub fn preview_html(s: OfficeNativeState, px: i32) -> text:
     # The document renderers style their own blocks; the page supplies the rest.
     val page = "margin:0;padding:2.6em 3.6em;background:#ffffff;color:#1f2328;font-family:sans-serif;line-height:1.5;font-size:" + px.to_text() + "px"
     "<html><body style=\"" + page + "\">" + body + "</body></html>"
+
+fn box_css(x: i64, y: i64, w: i64, h: i64, k: i64) -> text:
+    "position:absolute;left:{x * k / 960}px;top:{y * k / 960}px;width:{w * k / 960}px;height:{h * k / 960}px;"
+
+pub fn slide_page_html(slide: Slide, k: i64) -> text:
+    """The slide as the canvas lays it out, `k` pixels wide: same background,
+    template artwork, line breaks and colors."""
+    val fill = slide_fill(slide)
+    val look = slide_look(slide)
+    val picture = picture_of(fill)
+    var out = "<div style=\"position:relative;overflow:hidden;width:{k}px;height:{k * 9 / 16}px;background:" + (if picture == "": fill else: "#ffffff") + "\">"
+    if picture != "":
+        out = out + "<img src=\"" + esc_xml(picture) + "\" style=\"" + box_css(0, 0, 960, 540, k) + "object-fit:cover\"/>"
+    for b in template_side(slide).bars:
+        out = out + "<div style=\"" + box_css(b.x, b.y, b.w, b.h, k) + "background:" + b.color + "\"></div>"
+    var i: i64 = 0
+    while i < slide.elements.len():
+        val e = slide.elements[i]
+        val x = e.x.to_i64()
+        val y = e.y.to_i64()
+        val w = e.width.to_i64()
+        match e.kind:
+            SlideElementKind.TextBox(content):
+                val title = el_is_title(slide, i)
+                val stb = StudioTextBuffer.create(content)
+                for ln in el_flow(slide, i, content, 1000):
+                    val run = stb.slice_cp(ln.s, ln.e)
+                    val ly = y + 6 + ln.y
+                    if el_has_bullets(slide, i) and ln.first and run.trim() != "":
+                        out = out + "<div style=\"" + box_css(x + 17, ly + ln.h / 2 - 3, 6, 6, k) + "border-radius:50%;background:" + look.accent + "\"></div>"
+                    val lx = if el_centered(slide): x else: el_line_x(slide, i, ln)
+                    out = out + "<div style=\"" + box_css(lx, ly, if el_centered(slide): w else: 960 - lx, ln.h, k) + "white-space:nowrap;line-height:{ln.h * k / 960}px;font-size:{el_size(slide, i) * k / 960}px;color:" + (if title: look.ink + ";font-weight:bold" else: look.dim) + (if el_centered(slide): ";text-align:center" else: "") + "\">" + esc_xml(run) + "</div>"
+            SlideElementKind.TableEl(rows):
+                var ry = y
+                for line in rows.split("\n"):
+                    if line.trim() != "" and not is_table_separator_line(line):
+                        val cells = table_row_cells(line)
+                        var c: i64 = 0
+                        while c < cells.len():
+                            out = out + "<div style=\"" + box_css(x + c * w / cells.len(), ry, w / cells.len(), 44, k) + "line-height:{44 * k / 960}px;font-size:{20 * k / 960}px;text-indent:{14 * k / 960}px;color:" + look.ink + (if ry == y: ";font-weight:bold" else: "") + "\">" + esc_xml(cells[c]) + "</div>"
+                            c = c + 1
+                        ry = ry + 44
+                        out = out + "<div style=\"" + box_css(x, ry - 1, w, 1, k) + "min-height:1px;background:" + (if ry == y + 44: look.accent else: look.dim) + "\"></div>"
+            SlideElementKind.ImageEl(src, alt):
+                out = out + "<img src=\"" + esc_xml(src) + "\" alt=\"" + esc_xml(alt) + "\" style=\"" + box_css(x, y, w, e.height.to_i64(), k) + "\"/>"
+            SlideElementKind.ShapeEl(shape, color):
+                out = out + "<div style=\"" + box_css(x, y, w, e.height.to_i64(), k) + "background:" + esc_xml(color) + (if shape == "circle" or shape == "ellipse": ";border-radius:50%" elif shape.contains("round"): ";border-radius:12px" else: "") + "\"></div>"
+        i = i + 1
+    out + "</div>"
 
 # One rendered page is kept: the HTML engine takes far longer than a frame.
 var _preview_key: text = ""
@@ -458,14 +515,36 @@ fn inked_rows(pixels: [u32], w: i64) -> i64:
         i = i - 1
     if i < 0: 0 else: i / w + 1
 
+# The pictures the page names, ready at the size it shows them: the HTML
+# engine does not read files.
+fn page_pictures(s: OfficeNativeState, k: i64) -> [SimpleOsHostGpuImageResource]:
+    var out: [SimpleOsHostGpuImageResource] = []
+    if s.active_app != "slides":
+        return out
+    val slide = s.deck[s.slide_index]
+    val path = picture_of(slide_fill(slide))
+    val pixels = if path == "": [] else: cover_pixels(path, k, k * 9 / 16)
+    if pixels.len() > 0:
+        out.push(SimpleOsHostGpuImageResource(image_uri: path, width: k.to_i32(), height: (k * 9 / 16).to_i32(), pixels: pixels, pixel_checksum: 0))
+    for e in slide.elements:
+        match e.kind:
+            SlideElementKind.ImageEl(src, _):
+                val w = e.width.to_i64() * k / 960
+                val h = e.height.to_i64() * k / 960
+                val own = scaled_pixels(src, w, h, true)
+                if own.len() > 0 and src != path:
+                    out.push(SimpleOsHostGpuImageResource(image_uri: src, width: w.to_i32(), height: h.to_i32(), pixels: own, pixel_checksum: 0))
+            _: pass_do_nothing
+    out
+
 # The page is drawn once, tall enough for its content, and scrolled by copying.
 # ponytail: stops at 16 screens; render per screen if longer previews matter.
-fn draw_page(html: text, w: i32, h: i32) -> [u32]:
+fn draw_page(html: text, images: [SimpleOsHostGpuImageResource], w: i32, h: i32) -> [u32]:
     var tall = h
-    var pixels = simple_web_engine2d_render_html_pixels(html, w, tall, "software")
+    var pixels = simple_web_layout_render_html_pixels_engine2d_with_images(html, w, tall, "software", images)
     while inked_rows(pixels, w.to_i64()) > (tall - h / 8).to_i64() and tall < h * 16:
         tall = tall * 2
-        pixels = simple_web_engine2d_render_html_pixels(html, w, tall, "software")
+        pixels = simple_web_layout_render_html_pixels_engine2d_with_images(html, w, tall, "software", images)
     pixels
 
 pub fn draw_preview(ui: Ui, s: OfficeNativeState):
@@ -480,7 +559,7 @@ pub fn draw_preview(ui: Ui, s: OfficeNativeState):
     val html = preview_html(s, ui.i(15))
     val key = w.to_text() + "x" + h.to_text() + "/" + html
     if key != _preview_key:
-        _preview_pixels = draw_page(html, w, h)
+        _preview_pixels = draw_page(html, page_pictures(s, w.to_i64()), w, h)
         _preview_key = key
         val room = inked_rows(_preview_pixels, w.to_i64()) + ui.i(40).to_i64() - h.to_i64()
         _preview_max = if room > 0: room else: 0

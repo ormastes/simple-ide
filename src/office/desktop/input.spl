@@ -3,7 +3,9 @@
 # Mouse and keyboard handling for the Office desktop. Functions return the
 # next state without painting; the host decides when to render.
 
-use app.office.desktop.state.{OfficeNativeState, ChartView, active_text, break_typing, caret_to, caret_to_end, commit_cell, delete_text, field_set, field_get, insert_text, office_native_ime_allowed, push_undo, sel_range, slide_with, slide_el_is_text, with_pending, sheet_raw}
+use app.office.desktop.slide_fill.{picture_size}
+use app.office.sheets.chart.{ChartView}
+use app.office.desktop.state.{OfficeNativeState, active_text, break_typing, caret_to, caret_to_end, commit_cell, delete_text, field_set, field_get, insert_text, office_native_ime_allowed, push_undo, sel_range, slide_with, slide_el_is_text, with_pending, sheet_raw}
 use app.office.desktop.ui.{hit_at}
 use app.office.desktop.flow.{flow, flow_cp_at, flow_vertical, flow_line_of, FlowLine}
 use app.office.desktop.geometry.{BODY_Y, PAGE_M, GRID_Y, ROWH_W, ROW_H, MAX_COL, MAX_ROW, body_bottom, caret_box, col_at, row_at, col_x, grid_bottom, field_lines, field_offset, field_origin, hit_box, word_flow, word_origin, word_scroll_max, slide_canvas, slide_scale, slide_el_at, el_flow, el_line_x, sheet_top, sheet_left, scroll_sheet_to}
@@ -11,8 +13,9 @@ use app.office.desktop.sheet_ops.{a1, ref_col, ref_row, used_area}
 use app.office.desktop.menus.{shortcut_command}
 use app.office.desktop.view_home.{preview_max_scroll}
 use app.office.desktop.view_shell.{command_enabled}
+use app.office.desktop.files.{ACCOUNT_FIELDS}
 use app.office.desktop.commands.{run_command, close_dialog, focus_field, select_cell, paste_cmd, grid_mode, put_slide, mail_in_view, select_all_of, switch_app}
-use app.office.slides.slide.{Slide, SlideElement}
+use app.office.slides.slide.{Slide, SlideElement, SlideElementKind}
 use app.office.sheets.cell.{cell_display_text}
 use nogc_sync_mut.ui.studio_text_buffer.{StudioTextBuffer, stb_clamp}
 use common.ui.key_code.{
@@ -267,7 +270,7 @@ fn edit_cell(state: OfficeNativeState) -> OfficeNativeState:
     s.sheet_anchor = s.sheet_session.selected_ref
     caret_to_end(s)
 
-fn move_element(state: OfficeNativeState, x: i64, y: i64) -> OfficeNativeState:
+pub fn move_element(state: OfficeNativeState, x: i64, y: i64) -> OfficeNativeState:
     var s = state
     if s.slide_el < 0:
         return s
@@ -282,7 +285,14 @@ fn move_element(state: OfficeNativeState, x: i64, y: i64) -> OfficeNativeState:
     var els = o.elements
     if s.drag_kind == "resize":
         val w = stb_clamp(sx - e.x.to_i64(), 40, 960)
-        val h = stb_clamp(sy - e.y.to_i64(), 24, 540)
+        var h = stb_clamp(sy - e.y.to_i64(), 24, 540)
+        match e.kind:
+            SlideElementKind.ImageEl(src, _):
+                # A picture keeps its proportions.
+                val size = picture_size(src)
+                if size.0 > 0:
+                    h = if w * size.1 < size.0: 1 else: w * size.1 / size.0
+            _: pass_do_nothing
         els[s.slide_el] = SlideElement(id: e.id, kind: e.kind, x: e.x, y: e.y, width: w.to_i32(), height: h.to_i32())
     else:
         val nx = stb_clamp(sx - s.drag_x, 20 - e.width.to_i64(), 940)
@@ -413,6 +423,7 @@ fn next_field(s: OfficeNativeState, back: bool) -> text:
     val ring = match s.focus:
         "to", "cc", "subject", "body": ["to", "cc", "subject", "body"]
         "find", "replace": ["find", "replace"]
+        "acct_name", "acct_addr", "acct_user", "acct_pass", "acct_smtp", "acct_sport", "acct_imap", "acct_iport": ACCOUNT_FIELDS
         "task_title", "task_who", "task_due", "task_desc": ["task_title", "task_who", "task_due", "task_desc"]
         _: [s.focus]
     var i: i64 = 0
@@ -436,7 +447,7 @@ pub fn enter_key(state: OfficeNativeState, shift: bool, had_ime: bool) -> Office
             if list.len() > 0:
                 s = run_command(s, "mail:" + list[0].id).0
             return s
-        "path", "prompt", "find", "replace": return run_command(s, "dlg:ok").0
+        "path", "prompt", "find", "replace", "acct_name", "acct_addr", "acct_user", "acct_pass", "acct_smtp", "acct_sport", "acct_imap", "acct_iport": return run_command(s, "dlg:ok").0
         "task_title", "task_who", "task_due":
             s.focus = ""
             return break_typing(s)
