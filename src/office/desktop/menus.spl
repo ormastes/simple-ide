@@ -28,7 +28,7 @@ pub fn menu_items(app: text, name: text) -> [text]:
             "Sort A to Z|sort-asc|", "Sort Z to A|sort-desc|", "-",
             "Filter by value...|filter|", "Clear filter|filter-clear|", "-",
             "Fill down|fill-down|Cmd D", "Fill right|fill-right|Cmd R", "-",
-            "Remove duplicate rows|dedupe|"
+            "Remove duplicate rows|dedupe|", "Pivot table...|pivot|"
         ]
         "Slide" => [
             "Duplicate slide|slide-dup|Cmd D", "Delete slide|slide-del|", "-",

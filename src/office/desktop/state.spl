@@ -22,7 +22,9 @@ use nogc_sync_mut.ui.studio_text_buffer.{StudioTextBuffer, stb_clamp, stb_cp_len
 
 val OFFICE_UNDO_MAX: i64 = 64
 
-pub struct OfficeUndo:
+# A class, so that copies of the state share the records; none is edited after
+# it is made.
+pub class OfficeUndo:
     app: text
     label: text
     word_text: text
@@ -42,9 +44,10 @@ pub struct OfficeUndo:
     cursor_cp: i64
     sel_cp: i64
 
+# A class, so that copies of the state do not copy the pixels.
 # reason: native Office rendered frame buffer shared with host and spec
 @allow(primitive_api)
-pub struct OfficeNativeFrame:
+pub class OfficeNativeFrame:
     pixels: [u32]
     width: i32
     height: i32

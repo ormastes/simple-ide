@@ -68,6 +68,14 @@ A control registers its hit box where it is painted, so a new button needs one
 `text.len()` counts characters, while `slice` and `index_of` use bytes. Bound a
 slice with `byte_len()`, or Korean text loses its end.
 
+Compiled code does not free copies of a struct or an array yet, so memory grows
+with use. Keep big things inside `OfficeNativeState` in a class (the frame and
+the undo records are), do nothing in an idle pass of the window loop, and pass a
+list rather than the whole document to code that runs per character. Measured
+2026-12-29: idle stays flat; each key press or mouse move that repaints keeps
+0.4 to 2 MB. Opening the app compiles it from source, which takes about 25 s
+and leaves about 4.4 GB in use until there is a standalone build.
+
 Tests: `test/02_integration/app/office/office_desktop_workflows_spec.spl` drives
 each app through clicks and keys and reads its files back.
 
@@ -86,3 +94,11 @@ each app through clicks and keys and reads its files back.
 
 Not modelled when opening someone else's Markdown: nested list levels, headings
 below level 3 (kept as text) and a code block's language name.
+
+## Pivot tables
+
+Data > Pivot table... asks for the fields by heading or column letter: the row
+field, a column field if wanted, the value field, then `sum`, `count`,
+`average`, `min` or `max`. `Region, Month, Sales, sum` puts regions down and
+months across. The result is a new sheet of plain values; it does not follow
+later changes to the data.
