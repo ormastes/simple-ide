@@ -10,9 +10,10 @@
 #![allow(primitive_api)]
 # reason: sockets, protocol text and message bytes
 
-use app.office.mail.message.{Email, EmailAddress}
-use std.common.base_encoding.base64.{base64_encode}
-use std.io_runtime.{time_now_monotonic_ms}
+use app.office.mail.attachments.{attachment_path, keep_attachment}
+use app.office.mail.message.{Attachment, Email, EmailAddress}
+use std.common.base_encoding.base64.{base64_encode, base64_encode_bytes, base64_decode_bytes_strict}
+use std.io_runtime.{file_read_bytes, time_now_monotonic_ms}
 use std.nogc_sync_mut.imap.{
     ImapTag, imap_build_login, imap_build_select, imap_build_fetch, imap_build_uid_fetch, imap_build_logout,
     imap_build_capability, imap_build_starttls, imap_response_complete, imap_parse_fetch_response, imap_status_is_ok,
@@ -26,8 +27,8 @@ use std.nogc_sync_mut.smtp.mime_decode.{mime_parse_message, mime_message_header,
 
 val READ_MS: i64 = 15000
 val FETCH_LIMIT: i64 = 50
-# A message is read up to this size; the rest (attachments) stays behind.
-val BODY_LIMIT: i64 = 262144
+# A message is read up to this size; larger attachments stay on the server.
+val BODY_LIMIT: i64 = 8388608
 
 pub struct MailAccount:
     name: text
@@ -68,8 +69,7 @@ pub fn account_problem(a: MailAccount) -> text:
 
 # ---------------------------------------------------------------- message
 
-fn b64_lines(s: text) -> text:
-    val all = base64_encode(s)
+fn b64_lines(all: text) -> text:
     var out: [text] = []
     var i: i64 = 0
     while i < all.byte_len():
@@ -127,7 +127,20 @@ pub fn message_text(m: Email, a: MailAccount, day: text, micros: i64) -> text:
     if m.cc.len() > 0:
         out = out + "Cc: " + header_addrs(m.cc) + "\r\n"
     val id = m.id + "." + micros.to_text() + "@" + a.address.split("@")[1]
-    out + "Message-ID: <" + id + ">\r\nSubject: " + header_word(m.subject) + "\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n" + b64_lines(m.body.replace("\r\n", "\n").replace("\n", "\r\n"))
+    out = out + "Message-ID: <" + id + ">\r\nSubject: " + header_word(m.subject) + "\r\nMIME-Version: 1.0\r\n"
+    val body = "Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n" + b64_lines(base64_encode(m.body.replace("\r\n", "\n").replace("\n", "\r\n")))
+    if m.attachments.len() == 0:
+        return out + body
+    # Everything between the marks is base64, which never holds "=_".
+    val mark = "=_simple_" + micros.to_text()
+    var parts: [text] = [out + "Content-Type: multipart/mixed; boundary=\"" + mark + "\"\r\n", body]
+    for f in m.attachments:
+        parts.push("Content-Type: " + f.mime_type + "\r\nContent-Transfer-Encoding: base64\r\nContent-Disposition: attachment; filename=" + file_param(f.filename) + "\r\n\r\n" + b64_lines(base64_encode_bytes(file_read_bytes(attachment_path(f)))))
+    parts.join("\r\n--" + mark + "\r\n") + "\r\n--" + mark + "--"
+
+# Quoted, or an encoded word when it is not plain text; every reader takes that.
+fn file_param(name: text) -> text:
+    "\"" + header_word(name).replace("\r\n ", " ").replace("\\", "").replace("\"", "") + "\""
 
 # "Mon, 28 Dec 2026 10:20:30 +0900" -> "2026-12-28"; other forms unchanged.
 fn day_of(date: text) -> text:
@@ -172,19 +185,51 @@ fn addresses(value: text) -> [EmailAddress]:
             cur = ""
     out
 
+# The base64 text of each part that has a file name, in order; "" for one in
+# another encoding, "!" for one that was cut off.
+fn wire_files(raw: text) -> [text]:
+    var out: [text] = []
+    val chunks = raw.split("\r\n--")
+    var i: i64 = 1
+    while i < chunks.len():
+        val end = chunks[i].index_of("\r\n\r\n")
+        if end > 0:
+            val head = chunks[i].slice(0, end).lower()
+            if head.contains("name=") or head.contains("name*"):
+                out.push(if i == chunks.len() - 1: "!" elif head.contains("encoding: base64"): chunks[i].slice(end + 4, chunks[i].byte_len()).replace("\r\n", "").trim() else: "")
+        i = i + 1
+    out
+
 pub fn message_from_wire(raw: text, id: text, read: bool, starred: bool) -> Email:
     val msg = mime_parse_message(raw)
     var body = mime_message_text(msg, "text/plain")
     if body.trim() == "":
         body = html_text(mime_message_text(msg, "text/html"))
     body = body.replace("\r\n", "\n").trim_end()
-    for part in msg.parts:
-        if part.filename != "":
-            body = body + "\n\n[Attachment not downloaded: " + part.filename + "]"
+    var files: [Attachment] = []
+    val named = msg.parts.filter(\p: p.filename != "")
+    val data = if named.len() > 0: wire_files(raw) else: []
+    var i: i64 = 0
+    while i < named.len():
+        # Parts that do not line up are not guessed at.
+        var kept = Attachment(filename: "", mime_type: "", size: 0)
+        if data.len() == named.len() and data[i] != "!":
+            if data[i] == "":
+                kept = keep_attachment(named[i].filename, named[i].body.bytes())
+            else:
+                match base64_decode_bytes_strict(data[i]):
+                    Ok(bytes): kept = keep_attachment(named[i].filename, bytes)
+                    Err(_): pass_do_nothing
+        if kept.key == "":
+            val why = if data.len() == named.len() and data[i] == "!": "Too large for Mail; it is still on the server" else: "Attachment not downloaded"
+            body = body + "\n\n[" + why + ": " + named[i].filename + "]"
+        else:
+            files.push(kept)
+        i = i + 1
     Email(
         id: id, from_addr: one_address(mime_message_header(msg, "From")), to: addresses(mime_message_header(msg, "To")), cc: addresses(mime_message_header(msg, "Cc")),
         subject: mime_message_header(msg, "Subject"), body: body, date: day_of(mime_message_header(msg, "Date")),
-        read: read, starred: starred, thread_id: "", folder: "Inbox", attachments: []
+        read: read, starred: starred, thread_id: "", folder: "Inbox", attachments: files
     )
 
 # ---------------------------------------------------------------- link
@@ -223,7 +268,7 @@ fn put(link: Link, data: text) -> bool:
     if not link.secure:
         return tcp_fd_write_text(link.fd, data)
     match tls_write(link.tls, data):
-        Ok(n): n > 0
+        Ok(n): n == data.byte_len()
         Err(_): false
 
 fn hang_up(link: Link):
@@ -241,7 +286,7 @@ fn smtp_done(buf: text) -> bool:
 
 # One whole answer: `tag` "" for SMTP, "*" for the IMAP greeting.
 fn answer(link: Link, tag: text) -> Reply:
-    val deadline = time_now_monotonic_ms() + READ_MS
+    var deadline = time_now_monotonic_ms() + READ_MS
     var chunks: [text] = []
     var last = ""
     while true:
@@ -254,6 +299,8 @@ fn answer(link: Link, tag: text) -> Reply:
         if chunk == "":
             return Reply(raw: "", error: if time_now_monotonic_ms() + 100 >= deadline: "The mail server did not answer in time." else: "The mail server closed the connection.")
         chunks.push(chunk)
+        # A large attachment takes long, but it keeps coming.
+        deadline = time_now_monotonic_ms() + READ_MS
         # Joining and parsing a long answer after every line is quadratic:
         # look only once the closing tag may have arrived.
         if tag == "" or tag == "*" or (last + chunk).contains(tag + " "):
@@ -321,6 +368,9 @@ pub fn send_mail(a: MailAccount, password: text, mails: [Email], day: text, micr
         for to in m.to + m.cc:
             if err == "":
                 err = if address_ok(to.address): smtp(link, smtp_command_rcpt_to(to.address), "25", "The server refused " + to.address) else: to.address + " is not a full e-mail address."
+        for f in m.attachments:
+            if err == "" and attachment_path(f) == "":
+                err = f.filename + " is no longer on this computer. Attach it again."
         if err == "":
             err = smtp(link, "DATA\r\n", "354", "The server refused the message")
         if err == "":

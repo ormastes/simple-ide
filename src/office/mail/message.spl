@@ -15,6 +15,7 @@ struct Attachment:
     filename: text
     mime_type: text
     size: i64
+    key: text = ""      # where the bytes are kept, see attachments.spl
 
 pub struct Email:
     id: text

@@ -7,7 +7,7 @@ use app.office.sheets.sheet_links.{rename_links}
 use app.office.sheets.chart.{ChartView}
 use app.office.sheets.pivot.{pivot_build, pivot_to_sheet}
 use app.office.desktop.state.{OfficeNativeState, active_text, app_slot, caret_to, caret_to_end, commit_cell, doc_dirty, doc_name, doc_path, field_get, field_set, insert_text, office_native_selected_text, office_canonical, push_undo, sel_range, set_dirty, sheet_raw, sheet_clone, slide_with, splice, sync_sheet, undo_step, with_pending, selected_task, break_typing, field_is_document, field_is_secret, typing_styles}
-use app.office.desktop.word_model.{toggled, word_set_style, word_set_link, word_set_kind, word_to_document}
+use app.office.desktop.word_model.{toggled, word_set_style, word_set_link, word_set_comment, word_comment_at, word_set_kind, word_to_document}
 use app.office.desktop.sheet_ops.{sort_area, dedupe_area, is_total_row, Area, a1, ref_col, ref_row, area_of, area_text, used_area, shift_lines, clear_area, area_to_tsv, paste_tsv, copy_area, fill_area, format_area, align_area, cell_number}
 use app.office.desktop.files.{load_account, save_account, mail_account,
     file_ext, save_type, base_name, parent_dir, app_formats, open_path, new_document, save_losses, save_path, save_settings, browse, parse_addrs, status_of, priority_of
@@ -20,9 +20,12 @@ use app.office.sheets.data_ops.{sheet_autofilter, sheet_clear_filter, sheet_find
 use app.office.gui.{session_new}
 use app.office.slides.deck_templates.{deck_template, new_slide_look, picture_of, with_look}
 use app.office.desktop.slide_fill.{keep_picture, picture_size}
-use std.io_runtime.{file_exists, file_read_bytes}
+use std.io_runtime.{file_read_bytes, file_size_signed}
+use std.common.rich_text.attributed_text.{comment_def_for}
+use std.nogc_sync_mut.io.file_ops.{file_atomic_write_bytes_durable}
 use app.office.slides.slide.{Slide, SlideElement, SlideElementKind, create_slide_from_layout_id, add_text_box, add_slide_element, set_slide_transition}
 use app.office.word.toc.{toc_entries}
+use app.office.mail.attachments.{ATTACH_MAX, attachment_line, attachment_lines, attachments_from_lines, attachment_path, keep_attachment}
 use app.office.mail.transport.{account_problem, fetch_mail, send_mail}
 use app.office.mail.message.{Email, EmailAddress}
 use app.office.mail.compose.{reply_draft, forward_draft}
@@ -521,6 +524,21 @@ fn word_cmd(state: OfficeNativeState, head: text, arg: text) -> OfficeNativeStat
                 val url = s.word.styles[s.word.marks[r.0]].link_url
                 s = field_set(s, "link_sel", r.0.to_text() + "," + r.1.to_text())
                 s = ask(s, "Link", "Web address. Leave empty to remove the link.", url, "setlink")
+        "comment":
+            # Inside a comment: change it. Otherwise comment on the selection.
+            val have = word_comment_at(s.word, r.0)
+            if have == "" and r.1 <= r.0:
+                s.status = "Select the text to comment on first"
+            else:
+                s = field_set(s, "comment_sel", have + "," + r.0.to_text() + "," + r.1.to_text())
+                s = ask(s, "Comment", if have == "": "Your comment on the selected text" else: "Leave empty to remove the comment.", comment_def_for(s.word.comments, have).text, "setcomment")
+        "setcomment":
+            val f = field_get(s, "comment_sel").split(",")
+            if f.len() == 3 and (f[0] != "" or arg.trim() != ""):
+                val who = field_get(s, "acct_name").trim()
+                s = push_undo(s, "comment")
+                s.word = word_set_comment(s.word, f[1].to_i64(), f[2].to_i64(), f[0], if who == "": "Me" else: who, arg.trim())
+                s = set_dirty(s, true)
         "setlink":
             val f = field_get(s, "link_sel").split(",")
             s = push_undo(s, "link")
@@ -1124,6 +1142,7 @@ fn open_draft(state: OfficeNativeState, to: text, subject: text, body: text) -> 
     s = field_set(s, "cc", "")
     s = field_set(s, "subject", subject)
     s = field_set(s, "body", body)
+    s = field_set(s, "attach", "")
     s = field_set(s, "composing", "1")
     s = focus_field(s, if to == "": "to" else: "body")
     if to != "":
@@ -1152,7 +1171,7 @@ fn store_draft(state: OfficeNativeState, folder: text) -> OfficeNativeState:
     var list = [Email(
         id: fresh_id("mail_"), from_addr: EmailAddress(name: "Me", address: if field_get(s, "acct_addr") == "": "me@simple.local" else: field_get(s, "acct_addr")),
         to: parse_addrs(field_get(s, "to")), cc: parse_addrs(field_get(s, "cc")), subject: field_get(s, "subject"), body: field_get(s, "body"),
-        date: today(), read: true, starred: false, thread_id: "", folder: folder, attachments: []
+        date: today(), read: true, starred: false, thread_id: "", folder: folder, attachments: attachments_from_lines(field_get(s, "attach"))
     )]
     for m in s.emails:
         list.push(m)
@@ -1288,7 +1307,8 @@ fn mail_cmd(state: OfficeNativeState, head: text, arg: text) -> OfficeNativeStat
             for m in s.emails:
                 if m.id == s.mail_selected:
                     val d = if head == "reply": reply_draft(m) else: forward_draft(m)
-                    return open_draft(s, d.to, d.subject, d.body)
+                    s = open_draft(s, d.to, d.subject, d.body)
+                    return if head == "forward": field_set(s, "attach", attachment_lines(m.attachments)) else: s
             s.status = "Select a message first"
         "send":
             if parse_addrs(field_get(s, "to")).len() == 0 or not field_get(s, "to").contains("@"):
@@ -1299,6 +1319,43 @@ fn mail_cmd(state: OfficeNativeState, head: text, arg: text) -> OfficeNativeStat
         "mail-flush": return ask_mail(s, "send:*", "Add an account to send the Outbox.")
         "mail-get": return ask_mail(s, "get", "Add an account to get your mail.")
         "mail-account": s = account_dialog(s, "get", "The password is kept only until you close Simple Office.")
+        "attach":
+            val path = if arg.trim().starts_with("~/"): home() + arg.trim().slice(1, arg.trim().byte_len()) else: arg.trim()
+            val size = if path == "" or is_dir(path) or not file_exists(path): -1 else: file_size_signed(path)
+            if size < 0:
+                return ask(s, "Attach a file", if path == "": "Path of the file" else: "There is no file here that can be read.", path, "attach")
+            var total = size
+            for a in attachments_from_lines(field_get(s, "attach")):
+                total = total + a.size
+            if total > ATTACH_MAX:
+                return info(s, "Attach a file", "Attachments can be 20 MB together. Mail servers refuse larger messages.")
+            val f = path.split("/")
+            val kept = keep_attachment(f[f.len() - 1], file_read_bytes(path))
+            if kept.key == "":
+                return info(s, "Attach a file", "The file could not be copied to the Simple Office folder.")
+            val have = field_get(s, "attach")
+            s = field_set(s, "attach", if have == "": attachment_line(kept) else: have + NL + attachment_line(kept))
+            s.status = "Attached " + kept.filename
+        "attach-del":
+            var left = attachments_from_lines(field_get(s, "attach"))
+            left.remove(arg.to_i64())
+            s = field_set(s, "attach", attachment_lines(left))
+        "att-save", "att-save-as":
+            val at = (if arg.contains(":"): arg.slice(0, arg.index_of(":")) else: arg).to_i64()
+            for m in s.emails:
+                if m.id == s.mail_selected and at < m.attachments.len():
+                    val a = m.attachments[at]
+                    val from = attachment_path(a)
+                    if from == "":
+                        return info(s, "Save attachment", a.filename + " is not on this computer.")
+                    if head == "att-save":
+                        return ask(s, "Save attachment", "Where to save the file", home() + "/Downloads/" + a.filename, "att-save-as:" + at.to_text())
+                    val to = arg.slice(arg.index_of(":") + 1, arg.byte_len()).trim()
+                    if to == "" or file_exists(to):
+                        return ask(s, "Save attachment", if to == "": "Where to save the file" else: "There is already something with this name. Use another.", to, "att-save-as:" + at.to_text())
+                    if not file_atomic_write_bytes_durable(to, file_read_bytes(from)):
+                        return ask(s, "Save attachment", "The file could not be written here.", to, "att-save-as:" + at.to_text())
+                    s.status = "Saved " + to
         "draft-save":
             s = store_draft(s, "Drafts")
             s.status = "Saved in Drafts"

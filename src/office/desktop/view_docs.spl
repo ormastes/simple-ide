@@ -4,7 +4,7 @@
 # is painted here is what the mouse code hit-tests.
 
 use std.common.math.math.{math_sin, math_cos}
-use std.common.rich_text.attributed_text.{span_styles}
+use std.common.rich_text.attributed_text.{span_styles, comment_def_for}
 use std.common.format.{format_fixed}
 use app.office.desktop.ui.{Ui, argb, with_alpha, hex_color, ui_create, office_pal}
 use app.office.desktop.slide_fill.{draw_picture, draw_slide_fill, slide_look}
@@ -179,6 +179,31 @@ fn draw_outline(ui: Ui, s: OfficeNativeState, lines: [FlowLine], bottom: i64):
             y = y + 28
     if y == BODY_Y + 42:
         ui.label(18, y, 20, "Headings appear here.", ui.pal.dim, 12)
+        y = y + 24
+    if s.word.comments.len() > 0:
+        draw_comments(ui, s.word, y + 14, bottom)
+
+# The comments in the order of the text; a click goes to the place.
+fn draw_comments(ui: Ui, w: WordDoc, top: i64, bottom: i64):
+    ui.strong(18, top, 20, "Comments", ui.pal.ink, 13)
+    var y = top + 28
+    var seen: [text] = []
+    var mark: i64 = 0
+    var at: i64 = 0
+    for m in w.marks:
+        if m != mark:
+            mark = m
+            val id = w.styles[m].comment_id
+            if id != "" and not seen.contains(id) and y + 58 < bottom:
+                seen.push(id)
+                val c = comment_def_for(w.comments, id)
+                ui.round(8, y, SIDE_W - 16, 52, 6, if ui.over(8, y, SIDE_W - 16, 52): ui.pal.hover else: ui.pal.well)
+                ui.rect(8, y + 6, 3, 40, argb(255, 184, 0, 255))
+                ui.strong(20, y + 6, 18, ui.fit(if c.author == "": "Comment" else: c.author, SIDE_W - 44, 12), ui.pal.ink, 12)
+                ui.label(20, y + 26, 18, ui.fit(c.text.replace("\n", " "), SIDE_W - 44, 12), ui.pal.dim, 12)
+                ui.hit("outline:" + at.to_text(), 8, y, SIDE_W - 16, 52)
+                y = y + 58
+        at = at + 1
 
 # ---------------------------------------------------------------- Sheets
 
