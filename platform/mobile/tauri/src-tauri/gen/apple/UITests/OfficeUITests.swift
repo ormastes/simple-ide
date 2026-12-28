@@ -79,6 +79,9 @@ final class OfficeUITests: XCTestCase {
         let save = app.buttons.matching(NSPredicate(format: "label IN %@", ["Save", "저장", "Move", "이동"])).firstMatch
         XCTAssertTrue(save.waitForExistence(timeout: 20), "the save dialog did not open")
         save.tap()
+        // Exports outlive the app: an earlier run may have left the same file.
+        let replace = app.alerts.buttons.matching(NSPredicate(format: "label IN %@", ["Replace", "대치"])).firstMatch
+        if replace.waitForExistence(timeout: 5) { replace.tap() }
         see("Exported")
     }
 
