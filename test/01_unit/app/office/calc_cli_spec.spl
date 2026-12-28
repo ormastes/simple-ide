@@ -6,7 +6,7 @@ Audience: compiler and tooling engineers who maintain this spec.
 # @req: REQ-APP-OFFICE-001 — stable requirement identity for this spec.
 
 use std.spec.*
-use office.calc_cli_options.{parse_calc_cli}
+use app.office.calc_cli_options.{parse_calc_cli}
 use app.office.sheets.calc_tui.{calc_tui_new, calc_tui_frame, calc_tui_apply_byte}
 use app.office.sheets.spreadsheet.{Sheet}
 use app.office.sheets.cell.{cell_display_text}
