@@ -99,6 +99,29 @@ final class OfficeUITests: XCTestCase {
         see("kept words")
     }
 
+    /// Syllables are composed key by key; a redraw in between would split them.
+    func testKoreanComposition() throws {
+        func hangul(_ keys: String) { for key in keys { app.keyboards.keys[String(key)].tap() } }
+        tap("Document")
+        let editor = app.webViews.textViews["Document text"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 15))
+        editor.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        try XCTSkipUnless(app.keyboards.keys["ㅎ"].exists, "no Korean keyboard on this device")
+        hangul("ㅎㅏㄴㄱㅡㄹ")
+        sleep(2)  // longer than the save delay
+        hangul("ㅁㅜㄴㅅㅓ")
+        see("한글문서")
+        tap("Back to documents")
+        tap("Sheet")
+        let field = app.webViews.textFields["Cell A1"]
+        XCTAssertTrue(field.waitForExistence(timeout: 15))
+        field.tap()
+        hangul("ㅎㅏㅂㅅㅏㄴ")
+        tap("OK")
+        see("A1, 합산")
+    }
+
     func testSlidesAndRotation() {
         tap("Slides"); see("1 / 1")
         tap("Add slide"); see("2 / 2")
