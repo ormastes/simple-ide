@@ -219,17 +219,17 @@ impl Ui:
 
     me label(x: i64, y: i64, h: i64, s: text, c: u32, size: i64):
         if s != "":
-            studio_draw_multiscript_text(self.eng, self.fonts, self.px(x), self.px(y), self.px(h), s, c, self.px(size))
+            studio_draw_multiscript_text_ephemeral(self.eng, self.fonts, self.px(x), self.px(y), self.px(h), s, c, self.px(size))
 
     # Bold is a second strike: the bundled UI face ships one static weight.
     me strong(x: i64, y: i64, h: i64, s: text, c: u32, size: i64):
         if s != "":
             val bx = self.px(x)
             val step = if self.k >= 1500: 1 else: 0
-            studio_draw_multiscript_text(self.eng, self.fonts, bx, self.px(y), self.px(h), s, c, self.px(size))
-            studio_draw_multiscript_text(self.eng, self.fonts, bx + 1, self.px(y), self.px(h), s, c, self.px(size))
+            studio_draw_multiscript_text_ephemeral(self.eng, self.fonts, bx, self.px(y), self.px(h), s, c, self.px(size))
+            studio_draw_multiscript_text_ephemeral(self.eng, self.fonts, bx + 1, self.px(y), self.px(h), s, c, self.px(size))
             if step == 1 and size >= 18:
-                studio_draw_multiscript_text(self.eng, self.fonts, bx + 2, self.px(y), self.px(h), s, c, self.px(size))
+                studio_draw_multiscript_text_ephemeral(self.eng, self.fonts, bx + 2, self.px(y), self.px(h), s, c, self.px(size))
 
     me slanted(x: i64, y: i64, h: i64, s: text, c: u32, size: i64):
         if s == "":

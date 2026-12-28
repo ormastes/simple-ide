@@ -4,8 +4,9 @@
 # and reads the file back.
 use std.spec.{describe, it, expect}
 use std.io_runtime.{dir_create_all, file_exists, env_set}
+use std.nogc_sync_mut.sffi.host_heap.{heap_registry_count}
 use app.office.gui_native_host.{office_native_state_new, office_native_click, office_native_mouse_down, office_native_mouse_move, office_native_mouse_up, office_native_type, office_native_set_ime_preedit, office_native_flush_ime_preedit, office_native_handle_key_with_mods}
-use app.office.desktop.state.{OfficeNativeState, slide_text_of, doc_dirty, field_get, with_pending}
+use app.office.desktop.state.{OfficeNativeState, slide_text_of, doc_dirty, set_dirty, field_get, with_pending}
 use app.office.desktop.render.{render}
 use app.office.desktop.commands.{run_command, paste_cmd}
 use app.office.desktop.geometry.{hit_box, col_x, row_y, caret_box, slide_canvas}
@@ -399,3 +400,51 @@ describe "Korean text":
             if mail.folder == "Outbox":
                 sent = mail.subject + "/" + mail.body
         expect(sent).to_equal("회의 일정을 알려 드립니다/내일 오후 두 시에 만나요")
+
+describe "Pivot table":
+    it "summarizes the data in a new sheet, formula results included":
+        var s = run_command(start("sheets"), "sheet-new").0
+        s = paste_cmd(run_command(s, "goto:A1").0, "Region\tMonth\tSales\nEast\tJan\t10\nWest\tJan\t5\nEast\tFeb\t7\n")
+        s = press_key(run_command(s, "set:C5==C2*2").0, 13, 0)
+        s = press_key(run_command(s, "set:A5=West").0, 13, 0)
+        s = press_key(run_command(s, "set:B5=Feb").0, 13, 0)
+        val sheets = s.sheets.len()
+        s = run_command(s, "goto:A2").0
+        s = menu(s, 5, "pivot")
+        expect(s.dlg).to_equal("prompt")
+        expect(field_get(s, "prompt")).to_equal("Region, Sales, sum")
+        val one = press_key(s, 13, 0)
+        expect(one.sheets.len()).to_equal(sheets + 1)
+        expect([cell(one, "A1"), cell(one, "B1"), cell(one, "A2"), cell(one, "B2"), cell(one, "A3"), cell(one, "B3"), cell(one, "B4")].join("|")).to_equal("Region|Sum of Sales|East|17|West|25|42")
+        expect(formats_get(one.formats[one.sheet_idx], "B4").bold).to_equal(true)
+        val pct = run_command(start("sheets"), "pivot:Item, Share").0
+        expect(formats_get(pct.formats[pct.sheet_idx], "B2").num_fmt).to_equal(formats_get(pct.formats[0], "E2").num_fmt)
+        val two = run_command(s, "pivot:Region, Month, Sales, max").0
+        expect([cell(two, "B1"), cell(two, "C1"), cell(two, "B2"), cell(two, "C2"), cell(two, "C3")].join("|")).to_equal("Jan|Feb|10|7|20")
+        val bad = run_command(s, "pivot:Region, Profit").0
+        expect(bad.dlg_note).to_contain("Region, Month, Sales")
+        expect(press_key(one, 90, CMD).sheets.len()).to_equal(sheets)
+
+# Objects kept by 100 small state changes.
+fn kept_by_changes(s: OfficeNativeState) -> i64:
+    val before = heap_registry_count()
+    var i = 0
+    while i < 100:
+        val next = set_dirty(s, true)
+        expect(next.running).to_equal(s.running)
+        i = i + 1
+    heap_registry_count() - before
+
+describe "Memory":
+    it "does not copy the undo history on every state change":
+        # JIT code never frees such copies, and each event makes a dozen.
+        var s = start("sheets")
+        val fresh = kept_by_changes(s)
+        var i = 0
+        while i < 45:
+            s = press_key(run_command(s, "set:A12=" + i.to_text()).0, 13, 0)
+            i = i + 1
+        expect(s.undo_stack.len() > 40).to_equal(true)
+        val full = kept_by_changes(s)
+        print "100 changes kept {fresh} objects, with a full history {full}"
+        expect(full < fresh * 2 + 1000).to_equal(true)

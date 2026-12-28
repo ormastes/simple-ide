@@ -5,6 +5,7 @@
 
 use app.office.sheets.sheet_links.{rename_links}
 use app.office.sheets.chart.{ChartView}
+use app.office.sheets.pivot.{pivot_build, pivot_to_sheet}
 use app.office.desktop.state.{OfficeNativeState, active_text, app_slot, caret_to, caret_to_end, commit_cell, doc_dirty, doc_name, doc_path, field_get, field_set, insert_text, office_native_selected_text, office_canonical, push_undo, sel_range, set_dirty, sheet_raw, sheet_clone, slide_with, splice, sync_sheet, undo_step, with_pending, selected_task, break_typing, field_is_document, field_is_secret, typing_styles}
 use app.office.desktop.word_model.{toggled, word_set_style, word_set_link, word_set_kind, word_to_document}
 use app.office.desktop.sheet_ops.{sort_area, dedupe_area, is_total_row, Area, a1, ref_col, ref_row, area_of, area_text, used_area, shift_lines, clear_area, area_to_tsv, paste_tsv, copy_area, fill_area, format_area, align_area, cell_number}
@@ -728,21 +729,8 @@ fn sheet_cmd(state: OfficeNativeState, head: text, arg: text) -> OfficeNativeSta
                 i = i + 1
             s.charts = keep
         "tab": s = show_sheet(s, arg.to_i64())
-        "sheet-new":
-            s = sync_sheet(push_undo(s, "sheet"))
-            var names: [text] = []
-            for one in s.sheets:
-                names.push(one.name)
-            var n = s.sheets.len() + 1
-            while names.contains("Sheet" + n.to_text()):
-                n = n + 1
-            var list = s.sheets
-            var fl = s.formats
-            list.push(Sheet.new("Sheet" + n.to_text()))
-            fl.push(empty_sheet_formats())
-            s.sheets = list
-            s.formats = fl
-            s = set_dirty(show_sheet(s, list.len() - 1), true)
+        "sheet-new": s = add_sheet(s, "Sheet", Sheet.new(""))
+        "pivot": s = pivot_cmd(s, arg)
         "sheet-rename":
             if arg == "":
                 return ask(s, "Rename sheet", "", sheet.name, "sheet-rename")
@@ -788,6 +776,103 @@ fn sheet_cmd(state: OfficeNativeState, head: text, arg: text) -> OfficeNativeSta
                 s.sheet_anchor = "A1"
                 s = set_dirty(s, true)
         _: pass_do_nothing
+    s
+
+fn add_sheet(state: OfficeNativeState, base: text, body: Sheet) -> OfficeNativeState:
+    """Add `body` as the last sheet, named `base` plus a free number."""
+    var s = sync_sheet(push_undo(state, "sheet"))
+    var names: [text] = []
+    for one in s.sheets:
+        names.push(one.name)
+    var n = if base == "Sheet": s.sheets.len() + 1 else: 1
+    while names.contains(base + n.to_text()):
+        n = n + 1
+    var added = body
+    added.name = base + n.to_text()
+    var list = s.sheets
+    var fl = s.formats
+    list.push(added)
+    fl.push(empty_sheet_formats())
+    s.sheets = list
+    s.formats = fl
+    set_dirty(show_sheet(s, list.len() - 1), true)
+
+# Column of the data named by its heading or its letter, -1 when there is none.
+fn field_col(names: [text], d: Area, want: text) -> i64:
+    var i: i64 = 0
+    while i < names.len():
+        if names[i].lower() == want.lower():
+            return i
+        i = i + 1
+    val r = want.upper() + "1"
+    if ref_ok(r) and ref_col(r) >= d.c0 and ref_col(r) <= d.c1: ref_col(r) - d.c0 else: -1
+
+fn pivot_cmd(state: OfficeNativeState, arg: text) -> OfficeNativeState:
+    """Summarize the data in a new sheet. `arg` lists the fields: rows, columns
+    (optional), values, and how to combine them (optional)."""
+    val sheet = state.sheet_session.sheet
+    val d = data_area(state)
+    val head = has_header(sheet, d)
+    var names: [text] = []
+    var c = d.c0
+    while c <= d.c1:
+        names.push(if head: cell_display_text(sheet.get_cell(a1(c, d.r0))).trim() else: a1(c, 0).replace("1", ""))
+        c = c + 1
+    val title = "Pivot table"
+    val note = "Type the row field, a column field if you want one, and the value field. End with sum, count, average, min or max."
+    if d.r1 <= d.r0 or names.len() < 2:
+        var none = state
+        none.status = "A pivot table needs at least two columns of data"
+        return none
+    if arg == "":
+        return ask(state, title, note, names[0] + ", " + names[names.len() - 1] + ", sum", "pivot")
+    var parts: [text] = []
+    for one in arg.split(","):
+        parts.push(one.trim())
+    var how = "sum"
+    if ["sum", "count", "average", "min", "max"].contains(parts[parts.len() - 1].lower()):
+        how = parts[parts.len() - 1].lower()
+        parts = parts[0:parts.len() - 1]
+    if parts.len() < 2 or parts.len() > 3:
+        return ask(state, title, note, arg, "pivot")
+    var cols: [i64] = []
+    for one in parts:
+        val at = field_col(names, d, one)
+        if at < 0:
+            return ask(state, title, "There is no field \"" + one + "\". The fields are: " + names.join(", ") + ".", arg, "pivot")
+        cols.push(at)
+    val value = cols[cols.len() - 1]
+    val r0 = if head: d.r0 + 1 else: d.r0
+    # The engine adds up plain numbers only, so give it formula results.
+    var plain = sheet_clone(sheet)
+    var r = r0
+    while r <= d.r1:
+        val at = a1(d.c0 + value, r)
+        val v = cell_number(sheet.get_cell(at))
+        if v.is_some():
+            plain.set_value(at, v.unwrap().to_text())
+        r = r + 1
+    var rows = pivot_build(plain, a1(d.c0, r0) + ":" + a1(d.c1, d.r1), cols[0].to_i32(), (if cols.len() == 3: cols[1] else: -1).to_i32(), value.to_i32(), how)
+    if rows.len() == 0:
+        return ask(state, title, note, arg, "pivot")
+    var top = rows[0]
+    top[0] = names[cols[0]]
+    if cols.len() == 2:
+        top[1] = how.slice(0, 1).upper() + how.slice(1, how.byte_len()) + " of " + names[value]
+    rows[0] = top
+    var s = add_sheet(state, "Pivot", pivot_to_sheet(rows, ""))
+    # Bold headings and totals; values keep the look of the field they sum up.
+    val last = rows.len() - 1
+    val wide = top.len() - 1
+    var f = s.formats[s.sheet_idx]
+    if how != "count":
+        f = format_area(f, Area(c0: 1, r0: 1, c1: wide, r1: last), "num", formats_get(state.formats[state.sheet_idx], a1(d.c0 + value, r0)).num_fmt)
+    f = format_area(f, Area(c0: 0, r0: 0, c1: wide, r1: 0), "bold", "1")
+    f = format_area(f, Area(c0: 0, r0: last, c1: wide, r1: last), "bold", "1")
+    var fl = s.formats
+    fl[s.sheet_idx] = f
+    s.formats = fl
+    s.status = "Pivot table of " + (d.r1 - r0 + 1).to_text() + " rows"
     s
 
 fn ref_ok(r: text) -> bool:

@@ -103,10 +103,10 @@ fn draw_word_line(pg: Ui, w: WordDoc, stb: StudioTextBuffer, ln: FlowLine, ox: i
     # Draw runs of one style; table cells also break at the pipes.
     var a = ln.s
     while a < ln.e:
-        val m = mark_at(w, a, pre_at, shift)
+        val m = mark_at(w.marks, a, pre_at, shift)
         val bar = ln.kind == PK_ROW and stb.codepoint_at(a) == 124
         var b = a + 1
-        while not bar and b < ln.e and mark_at(w, b, pre_at, shift) == m and not (ln.kind == PK_ROW and stb.codepoint_at(b) == 124):
+        while not bar and b < ln.e and mark_at(w.marks, b, pre_at, shift) == m and not (ln.kind == PK_ROW and stb.codepoint_at(b) == 124):
             b = b + 1
         if not bar:
             val st = w.styles[m]
@@ -148,11 +148,11 @@ fn draw_mono(pg: Ui, x: i64, y: i64, h: i64, s: text, c: u32, size: i64):
     pg.label(x, y, h, s, c, size)
     pg.fonts = keep
 
-fn mark_at(w: WordDoc, cp: i64, pre_at: i64, shift: i64) -> i64:
+fn mark_at(marks: [i64], cp: i64, pre_at: i64, shift: i64) -> i64:
     if cp >= pre_at and cp < pre_at + shift:
         return 0
     val i = if cp >= pre_at + shift: cp - shift else: cp
-    if i >= 0 and i < w.marks.len(): w.marks[i] else: 0
+    if i >= 0 and i < marks.len(): marks[i] else: 0
 
 fn draw_outline(ui: Ui, s: OfficeNativeState, lines: [FlowLine], bottom: i64):
     ui.rect(0, BODY_Y, SIDE_W, bottom - BODY_Y, ui.pal.bar)

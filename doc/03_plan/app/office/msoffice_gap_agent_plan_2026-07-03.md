@@ -8,9 +8,9 @@
 |------|--------|----------|
 | 1 Alias pack | **DONE** (round 11, pushed c4855c5) | dotted-name lexing + `_canonical_name`; RANK.AVG/CEILING.MATH/PRECISE real semantics; AVERAGEA-family correctly refused |
 | 2 Distribution core | **DONE** (round 13, pushed 355f4e2) | `_betainc`/`_gammainc_p` + inverses; ~30 fns; 2 plan ground-truth typos caught & corrected; tests → CARD 14 |
-| 3 Securities | **OPEN — next priority** | day-count engine not started |
+| 3 Securities | **DONE** (a314a99) | `formula_securities_spec` passes, checked 2026-12-29 |
 | 4 Engineering | **DONE** (round 12, pushed b6245d3) | ERF/ERFC, 18 IM*, BESSELJ/I, CONVERT; BESSELY/K → CARD 14 |
-| 5 Text/misc | **OPEN** | serialize on formula.spl |
+| 5 Text/misc | **DONE** (02d4a01) | `formula_text2_spec` passes, checked 2026-12-29 |
 | 6 Deploy swap | **REOPENED** — lane died (credit outage); probe 2026-07-03 12:5x: production binary still errors `unknown extern` on raw-mode; fix remains seed-only | re-run CARD 6 protocol from step 3 |
 | 7 ODS styles | **DONE** (round 10) | sheet_to_fods_formatted, xmllint-validated |
 | 8 Matrix batch | **DONE** (pushed 87661f0) | fully-inline flat arrays (interp array-param bugs) |
@@ -176,7 +176,7 @@ F.DIST(15.2069,6,4,TRUE)≈0.99; GAMMA(2.5)=1.329340; GAUSS(2)=0.477250;
 PHI(0.75)=0.301137. Verify each against a second source in the probe.
 **Files:** formula.spl + `formula_dist2_spec.spl`.
 
-### CARD 3 (opus lane) — Financial securities batch  [OPEN — NEXT PRIORITY]
+### CARD 3 (opus lane) — Financial securities batch  [DONE, pushed a314a99]
 **Objective:** ACCRINT/ACCRINTM, COUPDAYBS/COUPDAYS/COUPDAYSNC/COUPNCD/
 COUPNUM/COUPPCD, PRICE/PRICEDISC/PRICEMAT, YIELD/YIELDDISC/YIELDMAT,
 DISC, INTRATE, RECEIVED, DURATION/MDURATION, TBILLEQ/TBILLPRICE/TBILLYIELD,
@@ -216,7 +216,7 @@ IMSUM("3+4i","5-3i")="8+i"; IMPRODUCT("3+4i","5-3i")="27+11i";
 IMSQRT("1+i")≈"1.09868411346781+0.455089860562227i" (prefix-assert).
 **Files:** formula.spl + `formula_eng2_spec.spl`.
 
-### CARD 5 (haiku lane) — Text/misc remainder  [OPEN — serialize on formula.spl after CARD 3]
+### CARD 5 (haiku lane) — Text/misc remainder  [DONE, pushed 02d4a01]
 **Objective:** TEXTBEFORE/TEXTAFTER/TEXTSPLIT (TEXTSPLIT is ARRAY-returning —
 row delim + col delim → spill via evaluate_formula_array), NUMBERSTRING?,
 LEN variants done; ARRAYTOTEXT/VALUETOTEXT, LET (defer — needs evaluator
@@ -305,7 +305,7 @@ model. Decision: implement as fail-closed #N/A stubs ONLY if the audit shows
 compatibility value; otherwise document exclusion in the audit report.
 These are excluded from the parity count with rationale, not silently.
 
-### CARD 13 (opus lane) — Pivot tables  [NEW, OPEN]
+### CARD 13 (opus lane) — Pivot tables  [DONE; in the desktop Data menu since 2026-12-29]
 **Objective:** the marquee Excel analysis feature we lack entirely: group a
 data range by one or two key columns, aggregate a value column
 (SUM/COUNT/AVERAGE/MIN/MAX), emit a result grid.
@@ -327,7 +327,7 @@ cells (skip, like Excel), empty range, bad agg name.
 **Spec:** `test/01_unit/app/office/sheets/pivot_spec.spl` — the hand-computed
 table asserted cell-exact, 1D and 2D forms, each agg, error cases.
 
-### CARD 14 (opus lane) — Deferred-math remainder  [NEW, OPEN]
+### CARD 14 (opus lane) — Deferred-math remainder  [DONE: `formula_card14_spec`, `formula_let_spec`, `formula_lambda_helpers_spec`]
 Collected honest skips, each needing dedicated ground truth work:
 - CHISQ.TEST / T.TEST / F.TEST (two-range statistical tests; T.TEST types
   1/2/3 + tails; verify against published worked examples, not self-derived)

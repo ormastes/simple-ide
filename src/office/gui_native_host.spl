@@ -471,6 +471,8 @@ pub fn run_office_native_gui(initial_app: text, args: [text]) -> i32:
             return 1
         print "[office] UI access ready on http://{addr}/api/test/ready"
 
+    var changed = true
+    var quiet = 0
     while state.running and renderer.is_open():
         var dirty = false
         var ev = renderer.poll_event()
@@ -493,24 +495,33 @@ pub fn run_office_native_gui(initial_app: text, args: [text]) -> i32:
 
         if not state.running:
             break
+        changed = changed or dirty
         if dirty:
             state = office_native_host_adopt(state, render(state))
             last_ime_allowed = office_native_sync_ime(renderer, state, last_ime_allowed)
             _ = _office_present(renderer, state.last_frame)
 
-        # The status line above is on screen; now do what it says.
-        if field_get(state, "mail_job") != "":
+        # The status line above is on screen; now do what it says. Only a change
+        # can start a job, and an idle pass must not copy the state: JIT code
+        # never frees such copies.
+        if changed and field_get(state, "mail_job") != "":
             state = office_native_host_adopt(state, render(run_mail_job(state)))
             _ = _office_present(renderer, state.last_frame)
+        # Poll fast while in use and slower after half a second without a change:
+        # each poll runs the whole window event loop.
+        quiet = if changed: 0 else: quiet + 1
+        val wait_ms = if quiet < 60: 8 else: 40
+        changed = false
 
         if listener_fd >= 0:
-            val client_fd = tcp_listener_accept_fd_timeout(listener_fd, 8)
+            val client_fd = tcp_listener_accept_fd_timeout(listener_fd, wait_ms)
             if client_fd >= 0:
                 tcp_fd_set_read_timeout(client_fd, 1000)
                 state = _office_handle_http(client_fd, state, renderer)
+                changed = true
                 _ = tcp_fd_close(client_fd)
         elif not dirty:
-            thread_sleep(8)
+            thread_sleep(wait_ms)
 
     if listener_fd >= 0:
         _ = tcp_fd_close(listener_fd)
