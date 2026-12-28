@@ -1,0 +1,209 @@
+#!/bin/sh
+# System test of the Simple Office app on an Android device or emulator, through
+# its real screen: every step taps, types and reads what the user would see.
+# Elements are found by label (accessibility text), never by position.
+#
+# Usage: sh test-android-gui.shs [--apk <file.apk>] [--serial <adb serial>] [--shots <dir>]
+# The app's data on the device is ERASED at the start.
+set -eu
+PKG=com.simple.office
+APK= SHOTS= SERIAL=
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --apk) APK=${2:?}; shift 2 ;;
+        --serial) SERIAL=${2:?}; shift 2 ;;
+        --shots) SHOTS=${2:?}; mkdir -p "$SHOTS"; shift 2 ;;
+        *) echo "error: unknown argument: $1" >&2; exit 2 ;;
+    esac
+done
+ADB=${ADB:-adb}
+command -v "$ADB" >/dev/null 2>&1 || { echo "ERROR — nothing was checked (no adb)"; exit 2; }
+if [ -z "$SERIAL" ]; then
+    SERIAL=$("$ADB" devices | awk '$2 == "device" { print $1 }')
+    [ "$(printf '%s\n' "$SERIAL" | grep -c .)" -eq 1 ] || { echo "ERROR — nothing was checked (attach one device or pass --serial)"; exit 2; }
+fi
+sh_() { "$ADB" -s "$SERIAL" shell "$@" </dev/null; }
+TMP=$(mktemp -d "${TMPDIR:-/tmp}/office-gui.XXXXXX")
+trap 'rm -rf "$TMP"' EXIT INT TERM
+CHECKS=0
+API=$(sh_ getprop ro.build.version.sdk | tr -d '\r')
+STEP=start
+
+die() {
+    echo "FAIL — $STEP: $1 (after $CHECKS checks)"
+    "$ADB" -s "$SERIAL" exec-out screencap -p > "${SHOTS:-$TMP}/failure.png" 2>/dev/null || :
+    echo "--- screen:"; labels | head -60
+    exit 1
+}
+step() { STEP=$1; echo "step: $1"; }
+
+# One line per element: x y <tab> text <tab> description <tab> flags
+screen() {
+    sh_ uiautomator dump /sdcard/office-ui.xml >/dev/null 2>&1 || return 1
+    sh_ cat /sdcard/office-ui.xml | awk 'BEGIN { RS = "<node " } NR > 1 {
+        t = $0; sub(/.* text="/, "", t); sub(/^text="/, "", t); sub(/".*/, "", t)
+        d = $0; sub(/.*content-desc="/, "", d); sub(/".*/, "", d)
+        # Fields of a web page carry their label as the hint.
+        if (d == "" && $0 ~ / hint="/) { d = $0; sub(/.* hint="/, "", d); sub(/".*/, "", d) }
+        # Android 10 and older dump no hint: use the id of the field. The cell
+        # field is then only known as "Cell", so its reference is not checked.
+        if (d == "" && $0 ~ /resource-id="search"/) d = "Search documents"
+        if (d == "" && $0 ~ /resource-id="editor"/) d = "Document text"
+        if (d == "" && $0 ~ /resource-id="cell"/) d = "Cell"
+        b = $0; sub(/.*bounds="\[/, "", b); sub(/".*/, "", b); gsub(/[^0-9]+/, " ", b); split(b, p, " ")
+        f = ($0 ~ /enabled="false"/ ? "off" : "on") ($0 ~ /focused="true"/ ? ",focus" : "")
+        if (p[3] > p[1] && p[4] > p[2]) printf "%d %d\t%s\t%s\t%s\n", (p[1]+p[3])/2, (p[2]+p[4])/2, t, d, f
+    }' > "$TMP/screen"
+}
+labels() { screen || :; awk -F'\t' '$2 $3 != "" { print $2 ($3 != "" ? " {" $3 "}" : "") }' "$TMP/screen" 2>/dev/null; }
+
+# find <label>: exact text or description, or "<label>, <value>" (a sheet cell)
+find_() { awk -F'\t' -v w="$1" '$2 == w || $3 == w || index($2, w ", ") == 1 || index($3, w ", ") == 1 { print $1; found = 1; exit } END { exit !found }' "$TMP/screen"; }
+has() { awk -F'\t' -v w="$1" 'index($2, w) || index($3, w) { found = 1 } END { exit !found }' "$TMP/screen"; }
+
+# Polls for up to 20 s instead of sleeping a fixed time.
+until_() {
+    tries=0
+    while :; do
+        if screen && "$@"; then return 0; fi
+        tries=$((tries + 1))
+        [ "$tries" -lt 20 ] || return 1
+        sleep 1
+    done
+}
+see() { until_ has "$1" || die "expected to see: $1"; CHECKS=$((CHECKS + 1)); }
+lacks() { ! has "$1"; }
+gone() { until_ lacks "$1" || die "expected to be gone: $1"; CHECKS=$((CHECKS + 1)); }
+tap() {
+    until_ find_ "$1" >/dev/null || die "nothing to tap: $1"
+    # shellcheck disable=SC2046
+    sh_ input tap $(find_ "$1")
+    sleep 1
+}
+type_() { sh_ input text "'$(printf %s "$1" | sed 's/ /%s/g')'"; sleep 1; }
+key() { sh_ input keyevent "$1"; sleep 1; }
+shot() { [ -z "$SHOTS" ] || { sleep 1; "$ADB" -s "$SERIAL" exec-out screencap -p > "$SHOTS/$1.png"; }; }
+launch() { sh_ am start -W -n "$PKG/.MainActivity" >/dev/null; }
+cell_ready() { has "Cell $1" || { [ "$API" -le 29 ] && find_ Cell >/dev/null; }; }
+cell() { tap "$1"; until_ cell_ready "$1" || die "no field for $1"; CHECKS=$((CHECKS + 1)); type_ "$2"; key KEYCODE_ENTER; }
+
+rename_() {
+    tap "Rename Untitled"; see "Cancel"; key KEYCODE_MOVE_END
+    for _ in 1 2 3 4 5 6 7 8; do sh_ input keyevent KEYCODE_DEL; done
+    type_ "$1"; key KEYCODE_ENTER; see "Rename $1"
+}
+
+if [ -n "$APK" ]; then "$ADB" -s "$SERIAL" install -r "$APK" >/dev/null; fi
+sh_ pm path "$PKG" >/dev/null 2>&1 || { echo "ERROR — nothing was checked ($PKG is not installed; pass --apk)"; exit 2; }
+sh_ settings put system accelerometer_rotation 0; sh_ settings put system user_rotation 0
+sh_ pm clear "$PKG" >/dev/null
+sh_ rm -f "/sdcard/Download/GuiSheet*" "/sdcard/Download/GuiDoc*"
+sh_ content delete --uri content://media/external/file --where "\"_display_name LIKE 'Gui%'\"" >/dev/null
+sh_ logcat -c
+
+step "first launch shows the library"
+launch
+see "Simple Office"; see "Welcome"; see "Search documents"
+shot 1-library
+
+step "a sheet calculates"
+tap "Sheet"
+cell A1 5; cell A2 7; cell A3 "=SUM(A1:A2)*2"
+see "24"
+cell A1 10
+see "34"
+cell B1 "=A1/0"
+see "#DIV/0!"
+tap "Undo"; gone "#DIV/0!"
+tap "Redo"; see "#DIV/0!"
+tap "Undo"; gone "#DIV/0!"
+rename_ GuiSheet
+see "GuiSheet"
+shot 2-sheet
+
+step "a sheet exports to Excel through the system file picker"
+tap "Export"; tap "Excel (XLSX)"
+see "GuiSheet.xlsx"
+tap "SAVE"
+see "Exported"
+sh_ ls /sdcard/Download/GuiSheet.xlsx >/dev/null || die "the exported file is missing"
+CHECKS=$((CHECKS + 1))
+
+step "a document formats, previews and undoes"
+tap "Back to documents"
+tap "Document"
+tap "Document text"
+type_ "Quarterly plan"
+tap "Heading"
+key KEYCODE_ENTER; key KEYCODE_ENTER
+tap "Bold"; type_ "bold words"
+see "# Quarterly plan"
+see "**bold words**"
+tap "Preview"
+see "Quarterly plan"; gone "**"
+shot 3-document
+tap "Edit"
+
+step "an edit survives a killed process"
+tap "Document text"; key KEYCODE_MOVE_END; type_ " kept"
+sleep 1
+sh_ am force-stop "$PKG"
+launch
+see "kept"
+
+step "a document exports to Word and imports again"
+rename_ GuiDoc
+tap "Export"; tap "Word (DOCX)"
+see "GuiDoc.docx"
+tap "SAVE"
+see "Exported"
+tap "Back to documents"
+tap "Import"
+tap "GuiDoc.docx"
+see "**bold words** kept"
+see "Rename GuiDoc 2"
+tap "Back to documents"
+
+step "slides add, present and move"
+tap "Slides"
+see "1 / 1"
+tap "Add slide"; see "2 / 2"
+tap "Previous"; see "1 / 2"
+tap "Present"; see "Subtitle"
+tap "Next"; see "Point"
+shot 4-slides
+
+step "the back gesture closes a document, then the app"
+key KEYCODE_BACK; see "Add slide"
+key KEYCODE_BACK; see "Search documents"
+
+step "search and delete"
+tap "Search documents"; type_ guish
+see "GuiSheet"; gone "Welcome"
+tap "Delete GuiSheet.csv"; see "Delete document?"
+tap "Cancel"; see "GuiSheet"
+tap "Delete GuiSheet.csv"; tap "Delete"
+see "Nothing matches"
+
+step "rotation keeps the document and shows both panes"
+tap "Search documents"; key KEYCODE_MOVE_END
+for _ in 1 2 3 4 5; do sh_ input keyevent KEYCODE_DEL; done
+tap "Welcome"
+see "# Welcome to Simple Office"
+sh_ settings put system user_rotation 1
+see "# Welcome to Simple Office"; see "Search documents"
+shot 5-landscape
+sh_ settings put system user_rotation 0
+see "# Welcome to Simple Office"
+
+step "it works offline"
+sh_ cmd connectivity airplane-mode enable
+sh_ am force-stop "$PKG"; launch
+see "# Welcome to Simple Office"
+sh_ cmd connectivity airplane-mode disable
+
+step "nothing crashed"
+crashes=$(sh_ logcat -d -b crash | grep -c "$PKG" || :)
+[ "$crashes" -eq 0 ] || die "$crashes crash log line(s)"
+CHECKS=$((CHECKS + 1))
+echo "PASS — $CHECKS checks on $SERIAL (Android $(sh_ getprop ro.build.version.release | tr -d '\r'), page size $(sh_ getconf PAGE_SIZE | tr -d '\r'))"

@@ -8,6 +8,7 @@
 
 use std.common.rich_text.attributed_text.{span_styles, span_restyled, RichDocument, DocBlock, BlockKind, TextSpan, InlineStyle, CommentDef, RevisionDef, revision_def_for}
 use nogc_sync_mut.ui.studio_text_buffer.{StudioTextBuffer, stb_cp_len}
+use app.office.list_levels.{MAX_LIST_LEVEL}
 
 pub struct WordDoc:
     marks: [i64]
@@ -21,6 +22,34 @@ pub fn plain_span(s: text, style: InlineStyle) -> TextSpan:
 
 pub fn empty_word_doc() -> WordDoc:
     WordDoc(marks: [], kinds: [0], styles: [plain_span("", InlineStyle.Normal)], comments: [], revisions: [])
+
+# `WordDoc.kinds` holds one code per paragraph: the kind plus 100 for every
+# list level, so edits that move paragraphs move their level with them.
+pub fn base_kind(code: i64) -> i64: code % 100
+pub fn kind_level(code: i64) -> i64: code / 100
+pub fn is_list_kind(code: i64) -> bool: code % 100 == 4 or code % 100 == 5
+
+# An item goes at most one level below the item before it.
+fn clamp_levels(kinds: [i64]) -> [i64]:
+    var out: [i64] = []
+    var most: i64 = 0
+    for k in kinds:
+        val level = if not is_list_kind(k): 0 elif kind_level(k) < most: kind_level(k) else: most
+        out.push(base_kind(k) + level * 100)
+        most = if not is_list_kind(k): 0 elif level < MAX_LIST_LEVEL: level + 1 else: MAX_LIST_LEVEL
+    out
+
+pub fn word_indent(content: text, w: WordDoc, s0: i64, s1: i64, by: i64) -> WordDoc:
+    """Move the list items the range touches `by` levels deeper."""
+    val stb = StudioTextBuffer.create(content)
+    var kinds = w.kinds
+    var i = stb.line_col_for_cp(s0).0
+    val last = stb.line_col_for_cp(s1).0
+    while i <= last and i < kinds.len():
+        if is_list_kind(kinds[i]) and kind_level(kinds[i]) + by >= 0:
+            kinds[i] = kinds[i] + by * 100
+        i = i + 1
+    WordDoc(marks: w.marks, kinds: clamp_levels(kinds), styles: w.styles, comments: w.comments, revisions: w.revisions)
 
 fn kind_code(b: BlockKind) -> i64:
     match b:
@@ -68,7 +97,7 @@ pub fn word_from_document(doc: RichDocument) -> (text, WordDoc):
     for block in doc.blocks:
         if parts.len() > 0:
             marks.push(0)
-        val k = kind_code(block.kind)
+        val k = kind_code(block.kind) + block.level * 100
         kinds.push(k)
         var line = ""
         for sp in block.spans:
@@ -87,13 +116,14 @@ pub fn word_from_document(doc: RichDocument) -> (text, WordDoc):
         parts.push(line)
     if kinds.len() == 0:
         kinds.push(0)
-    (parts.join("\n"), WordDoc(marks: marks, kinds: kinds, styles: styles, comments: doc.comments, revisions: doc.revisions))
+    (parts.join("\n"), WordDoc(marks: marks, kinds: clamp_levels(kinds), styles: styles, comments: doc.comments, revisions: doc.revisions))
 
 pub fn word_to_document(title: text, content: text, w: WordDoc) -> RichDocument:
     var doc = RichDocument.new(title)
     doc.comments = w.comments
     doc.revisions = w.revisions
     val stb = StudioTextBuffer.create(content)
+    val kinds = clamp_levels(w.kinds)
     var blocks: [DocBlock] = []
     var p: i64 = 0
     while p < stb.line_count():
@@ -111,7 +141,7 @@ pub fn word_to_document(title: text, content: text, w: WordDoc) -> RichDocument:
             a = b
         if spans.len() == 0:
             spans.push(plain_span("", InlineStyle.Normal))
-        blocks.push(DocBlock(kind: code_kind(if p < w.kinds.len(): w.kinds[p] else: 0), spans: spans))
+        blocks.push(DocBlock(kind: code_kind(if p < kinds.len(): base_kind(kinds[p]) else: 0), spans: spans, level: if p < kinds.len(): kind_level(kinds[p]) else: 0))
         p = p + 1
     doc.blocks = blocks
     doc
@@ -149,7 +179,7 @@ pub fn word_splice(before: text, w: WordDoc, s0: i64, s1: i64, rep: text) -> Wor
         kinds.push(w.kinds[i])
         i = i + 1
     val cur = if l0 < w.kinds.len(): w.kinds[l0] else: 0
-    val next = if cur == 4 or cur == 5 or cur == 6 or cur == 7: cur else: 0
+    val next = if is_list_kind(cur) or cur == 6 or cur == 7: cur else: 0
     var breaks = rep.split("\n").len() - 1
     while breaks > 0:
         kinds.push(next)
@@ -267,9 +297,9 @@ pub fn word_set_kind(content: text, w: WordDoc, s0: i64, s1: i64, kind: i64) -> 
     var kinds = w.kinds
     while kinds.len() < stb.line_count():
         kinds.push(0)
-    val target = if kinds[l0] == kind and kind >= 4: 0 else: kind
+    val target = if base_kind(kinds[l0]) == kind and kind >= 4: 0 else: kind
     var i = l0
     while i <= l1:
-        kinds[i] = target
+        kinds[i] = target + (if is_list_kind(target): kind_level(kinds[i]) * 100 else: 0)
         i = i + 1
-    WordDoc(marks: w.marks, kinds: kinds, styles: w.styles, comments: w.comments, revisions: w.revisions)
+    WordDoc(marks: w.marks, kinds: clamp_levels(kinds), styles: w.styles, comments: w.comments, revisions: w.revisions)

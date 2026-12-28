@@ -1,0 +1,50 @@
+#!/bin/sh
+# System test of the Simple Office app on an iOS simulator, through its real
+# screen (gen/apple/UITests). The app is built and installed first.
+#
+# Usage: sh test-ios-gui.shs --device <simulator udid> [--result <dir.xcresult>]
+# The app's data on that simulator is ERASED at the start.
+set -eu
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+DEVICE= RESULT=
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --device) DEVICE=${2:?}; shift 2 ;;
+        --result) RESULT=${2:?}; shift 2 ;;
+        *) echo "error: unknown argument: $1" >&2; exit 2 ;;
+    esac
+done
+[ -n "$DEVICE" ] || { echo "ERROR — nothing was checked (pass --device; see: xcrun simctl list devices)"; exit 2; }
+cd "$HERE"
+(cd src-tauri/gen/apple && xcodegen generate -q)
+LOG=$(mktemp "${TMPDIR:-/tmp}/office-ios.XXXXXX"); PRODUCTS=$(mktemp -d "${TMPDIR:-/tmp}/office-ios-test.XXXXXX")
+trap 'rm -rf "$LOG" "$PRODUCTS"' EXIT INT TERM
+cargo tauri ios build --debug --target aarch64-sim --ci >"$LOG" 2>&1 || { tail -n 30 "$LOG"; echo "FAIL — the app did not build"; exit 1; }
+APP="$HERE/src-tauri/gen/apple/build/arm64-sim/Simple Office.app"
+xcrun simctl bootstatus "$DEVICE" -b >/dev/null
+xcrun simctl uninstall "$DEVICE" com.simple.office 2>/dev/null || :
+xcrun simctl install "$DEVICE" "$APP"
+# The test bundle is built alone: the app above is the one under test.
+xcodebuild build -project src-tauri/gen/apple/simple-office-mobile-tauri.xcodeproj -target OfficeUITests \
+    -configuration debug -sdk iphonesimulator -arch arm64 SYMROOT="$PRODUCTS" OBJROOT="$PRODUCTS/obj" >"$LOG" 2>&1 ||
+    { tail -n 30 "$LOG"; echo "FAIL — the test bundle did not build"; exit 1; }
+RUNNER="$PRODUCTS/debug-iphonesimulator/OfficeUITests-Runner.app"
+cat >"$PRODUCTS/office.xctestrun" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>OfficeUITests</key><dict>
+<key>IsUITestBundle</key><true/>
+<key>TestHostPath</key><string>$RUNNER</string>
+<key>TestBundlePath</key><string>__TESTHOST__/PlugIns/OfficeUITests.xctest</string>
+<key>UITargetAppPath</key><string>$APP</string>
+<key>TestingEnvironmentVariables</key><dict>
+<key>DYLD_FRAMEWORK_PATH</key><string>__TESTROOT__:__PLATFORMS__/iPhoneSimulator.platform/Developer/Library/Frameworks</string>
+<key>DYLD_LIBRARY_PATH</key><string>__TESTROOT__:__PLATFORMS__/iPhoneSimulator.platform/Developer/usr/lib</string>
+</dict></dict></dict></plist>
+EOF
+rc=0
+if [ -n "$RESULT" ]; then rm -rf "$RESULT"; set -- -resultBundlePath "$RESULT"; else set --; fi
+xcodebuild test-without-building -xctestrun "$PRODUCTS/office.xctestrun" -destination "id=$DEVICE" "$@" >"$LOG" 2>&1 || rc=$?
+grep -E "Test Case.*(passed|failed)|error: -|Executed" "$LOG" || :
+n=$(grep -cE "Test Case.*passed" "$LOG" || :)
+if [ "$rc" -eq 0 ] && [ "$n" -gt 0 ]; then echo "PASS — $n GUI tests on $DEVICE"; else tail -n 15 "$LOG"; echo "FAIL — exit $rc, $n passed"; exit 1; fi

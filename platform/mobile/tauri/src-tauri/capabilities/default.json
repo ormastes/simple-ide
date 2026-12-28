@@ -1,12 +1,6 @@
 {
   "identifier": "default",
-  "description": "Default capabilities for Simple Office Mobile Tauri 2.0 shell",
+  "description": "The page may only call the commands of this app; files are opened by Rust after a system picker",
   "windows": ["main"],
-  "permissions": [
-    "core:default",
-    "core:event:default",
-    "core:event:allow-emit",
-    "core:event:allow-listen",
-    "core:window:default"
-  ]
+  "permissions": ["core:default"]
 }

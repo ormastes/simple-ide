@@ -178,7 +178,7 @@ fn heading_numbering(doc: RichDocument) -> RichDocument:
 
             var new_spans: [TextSpan] = []
             new_spans.push(TextSpan(text: new_text, style: InlineStyle.Normal, link_url: "", footnote_id: "", comment_id: "", revision_id: ""))
-            val new_block = DocBlock(kind: block.kind, spans: new_spans)
+            val new_block = DocBlock(kind: block.kind, spans: new_spans, level: block.level)
             new_blocks.push(new_block)
         else:
             new_blocks.push(block)
