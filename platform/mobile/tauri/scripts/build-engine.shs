@@ -56,6 +56,6 @@ for t in "$@"; do
         done && rm "$out/libsimple_office_engine.a" && ar rcs "$out/libsimple_office_engine.a" ./*.o) 2>"$WORK/sim.log" || {
             tail -n 5 "$WORK/sim.log" >&2; echo "FAIL — simulator label for $t" >&2; exit 1; }
     fi
-    sh "$SIMPLE_ROOT/scripts/build/build-mobile-runtime-staticlib.shs" --target "$rt" --out "$out/libsimple_mobile_rt.a"
+    sh "$SIMPLE_ROOT/scripts/release/build-mobile-runtime-staticlib.shs" --target "$rt" --out "$out/libsimple_mobile_rt.a"
     echo "PASS — Simple Office engine for $t: $out"
 done

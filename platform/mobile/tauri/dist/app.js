@@ -45,12 +45,13 @@ function render(html) {
   const docs = root.querySelector('.docs')
   const docsAt = docs && docs.scrollTop
   const focus = document.activeElement && document.activeElement.id
+  const caret = focus === 'editor' && [$('editor').selectionStart, $('editor').selectionEnd]
   // The engine escapes every value it did not write itself.
   root.innerHTML = html
   if (at && root.querySelector('.grid')) root.querySelector('.grid').scrollTo(...at)
   if (docsAt && root.querySelector('.docs')) root.querySelector('.docs').scrollTop = docsAt
   const next = focus && $(focus)
-  if (next) { next.focus({ preventScroll: true }); if (next.id === 'cell') next.select(); else if (next.id === 'search') next.setSelectionRange(next.value.length, next.value.length) }
+  if (next) { next.focus({ preventScroll: true }); if (next.id === 'cell') next.select(); else if (next.id === 'search') next.setSelectionRange(next.value.length, next.value.length); else if (next.id === 'editor' && caret) next.setSelectionRange(...caret) }
   root.querySelector('.grid [aria-selected]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   followBack(!!root.querySelector('[data-screen=doc]'))
 }
@@ -166,5 +167,16 @@ root.addEventListener('click', e => {
   send(d.ev, d.a ?? '')
   if (d.ev === 'cell') run(() => $('cell')?.select())
 })
+
+// iOS lays its keyboard over the page: keep the app in the part still visible.
+function fit() {
+  root.style.height = visualViewport.height + 'px'
+  scrollTo(0, 0)
+  root.querySelector('.grid [aria-selected]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+}
+visualViewport.addEventListener('resize', fit)
+// Android's web view keeps the hidden pane out of its accessibility tree after
+// a rotation shows it; drawing the screen again brings it back.
+matchMedia('(min-width: 840px)').addEventListener('change', () => { keepCell(); send('start') })
 
 send('start')

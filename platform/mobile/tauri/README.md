@@ -1,27 +1,50 @@
-# Simple Office Mobile — Tauri 2.0 Shell
+# Simple Office for Android and iOS
 
-Runnable **Tauri 2.0 backed Simple GUI** shell (`com.simple.office`) for
-Android, iOS/iPadOS, and desktop development.
+A Tauri 2 shell (`com.simple.office`) around the Simple engine
+`src/office/pocket`: documents, sheets with formulas and slides. It imports and
+exports Word, Excel, CSV and Markdown through the system file pickers, saves on
+every edit, works offline and asks for no permission.
 
-- **Protocol:** `app://` custom-scheme IPC (`ipcVersion: 1`)
-- **Frontend:** [dist/index.html](dist/index.html) (zero-CDN WebView host wiring IME, touch, Feature Loader Drawer, Files/Recent docs, `visualViewport` keyboard insets, resize, and `visibilitychange` lifecycle events)
-- **Rust Shell:** [src-tauri/src/lib.rs](src-tauri/src/lib.rs) & [src-tauri/src/ipc.rs](src-tauri/src/ipc.rs)
-  - Mobile (`cfg!(mobile)`): defaults to `InProcess` (never spawns subprocesses on iOS App Store builds)
-  - Desktop/Dev: supports `SIMPLE_OFFICE_BINARY=<path> cargo run` driving `office_mobile_main --ipc` over stdin/stdout JSON
-- **Cold start:** Lightweight bare text editor (`0` heavy office features loaded)
-- **Form factors:** Adaptive Phone (`< 600` width, portrait bottom bar / short-landscape `72u` rail) and Tablet (`600..839` rail / `840..959` rail+two-pane / `>= 960` `240u` sidebar+two-pane+inspector)
+- `src/office/pocket` — the engine: formulas, file formats, storage, screens.
+  `pocket_step(state, message)` returns the next state and the reply.
+- `src-tauri/src/engine.rs` — the one thread that calls it, in process.
+- `dist/` — shows what the engine renders and sends events back.
+- `src-tauri/gen/android`, `src-tauri/gen/apple` — the native projects.
 
-## Commands
+All code is compiled into the app. Nothing is downloaded or interpreted, as
+both stores require.
+
+## Build
+
+Needs Rust with the mobile targets, `cargo install tauri-cli`, a checkout of
+`ormastes/simple` and its compiler. Android: JDK 21, SDK platform 36, NDK 28.
+iOS: Xcode 26 or later, `xcodegen`, CocoaPods.
 
 ```bash
-# Run Rust IPC & policy unit tests
-cd platform/mobile/tauri/src-tauri
-cargo test
+export SIMPLE_ROOT=<ormastes/simple> SIMPLE_BIN=<simple compiler>
+sh scripts/build-engine.shs host && (cd src-tauri && cargo test)   # engine + shell tests
 
-# Live interactive IPC session against the compiled Simple binary
-SIMPLE_OFFICE_BINARY=/path/to/office_mobile_main SIMPLE_OFFICE_FORM_FACTOR=phone cargo run
+# Android: signed bundle for Play
+sh scripts/build-engine.shs aarch64-linux-android x86_64-linux-android
+SIMPLE_ANDROID_KEYSTORE_PROPERTIES=<file outside the repo> \
+  cargo tauri android build --aab --target aarch64 --target x86_64 --ci
+sh scripts/check-android-bundle.shs src-tauri/gen/android/app/build/outputs/bundle/universalRelease/app-universal-release.aab
 
-# Plan mobile package via Simple CLI
-simple package --target android --gui tauri --gpu auto --manifest packages/simple-office/mobile.sdn --dry-run
-simple package --target ios --gui tauri --gpu auto --manifest packages/simple-office/mobile.sdn --dry-run
+# iOS: archive (signing needs an Apple Developer team in APPLE_DEVELOPMENT_TEAM)
+sh scripts/build-engine.shs aarch64-apple-ios aarch64-apple-ios-sim
+cargo tauri ios build --target aarch64 --export-method app-store-connect --ci
 ```
+
+The keystore file has `storeFile`, `storePassword`, `keyAlias`, `keyPassword`.
+Raise `version` in `src-tauri/tauri.conf.json` for every upload.
+
+## GUI system tests
+
+Both erase the app's data on the device they run on.
+
+```bash
+sh scripts/test-android-gui.shs --apk <app.apk> --serial <adb serial>
+sh scripts/test-ios-gui.shs --device <simulator udid>
+```
+
+Store listing, privacy answers and policy: `packages/simple-office/store/`.

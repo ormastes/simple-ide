@@ -1,10 +1,19 @@
 # Simple Office Mobile App Guide
 
+The app for Google Play and the App Store is `src/office/pocket` (engine) in
+`platform/mobile/tauri` (shell): documents, sheets with formulas and slides,
+Word and Excel import and export, offline, saved on every edit. How to build,
+test and sign it: [platform/mobile/tauri/README.md](../../../platform/mobile/tauri/README.md).
+
+The rest of this page describes the earlier prototype in `src/office/mobile`.
+It is not part of the store app; its on-demand `.smf` loading is not allowed
+there.
+
 Simple Office ships a mobile-first application built on **Tauri 2.0 backed Simple GUI** (`TauriWebView` default) with dedicated **Phone** and **Tablet** adaptive layouts. It launches strictly as a **lightweight bare text editor** (`0` heavy office features loaded) and dynamically loads rich capabilities only when needed.
 
 ## Key Properties
 
-- **Default Backend:** Tauri 2.0 (`TauriWebView`) over `app://` custom-scheme IPC (`packages/simple-office/mobile.sdn`, `platform/mobile/tauri/tauri.conf.json`).
+- **Default Backend:** Tauri 2.0 (`TauriWebView`) over `app://` custom-scheme IPC (`packages/simple-office/mobile.sdn`).
 - **Phone (`< 600` width):** Portrait bottom navigation bar (`48dp` Android / `44pt` iOS touch targets), automatic IME accessory strip when keyboard is open, and `72u` compact left rail in short landscape (`height < 480`).
 - **Tablet (`>= 600` width):** Portrait `72u` rail with spacious single-pane editor; Landscape `840..959` uses `72u` rail + two-pane `list_detail`; Landscape `>= 960` uses `240u` collapsible sidebar + two-pane workspace + optional inspector when rich features are active.
 - **Bare-Text Cold Start:** Opens plain text / `.txt` files with `loaded_feature_count() == 0` and zero static imports of `word`, `sheets`, `slides`, `mail`, `planner`, or document codecs.
@@ -23,9 +32,6 @@ simple run src/office/mobile/main.spl -- --target ios --form-factor tablet --wid
 
 # Live interactive Tauri 2.0 IPC session (stdin JSON events -> stdout render envelopes)
 office_mobile_main --target android --form-factor phone --ipc
-
-# Run Tauri 2.0 Rust shell IPC & policy tests
-cd platform/mobile/tauri/src-tauri && cargo test
 ```
 
 ## Module Layout
@@ -40,4 +46,4 @@ cd platform/mobile/tauri/src-tauri && cargo test
 - `src/office/mobile/feature_bridge.spl` — isolated on-demand handler registration bridge
 - `src/office/mobile/main.spl` — mobile CLI/host entrypoint (`--probe` & `--ipc`)
 - `packages/simple-office/mobile.sdn` — Android/iOS mobile package manifest
-- `platform/mobile/tauri/` — runnable Tauri 2.0 Rust + WebView shell (`dist/index.html`, `src-tauri/`)
+- `platform/mobile/tauri/` — the store app; it links `src/office/pocket`, not this prototype

@@ -98,3 +98,16 @@ targets:
         outputFiles:
           - $(SRCROOT)/Externals/x86_64/${CONFIGURATION}/libapp.a
           - $(SRCROOT)/Externals/arm64/${CONFIGURATION}/libapp.a
+  OfficeUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    settings:
+      base:
+        PRODUCT_NAME: OfficeUITests
+        PRODUCT_BUNDLE_IDENTIFIER: com.simple.office.uitests
+        GENERATE_INFOPLIST_FILE: true
+        TEST_TARGET_NAME: simple-office-mobile-tauri_iOS
+        CODE_SIGNING_ALLOWED: false
+    scheme:
+      testTargets: [OfficeUITests]

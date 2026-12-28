@@ -16,6 +16,7 @@
 		681B3F0C5337325216C172FF /* libapp.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 786B9A2129DE47421426CF85 /* libapp.a */; };
 		796F6F65504EB8BB234F81A1 /* UIKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 377D42D38AE68401CC0923C9 /* UIKit.framework */; };
 		B1A2BF24F8ADE903F6384B24 /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 78FF29B9655945803190C0B9 /* Security.framework */; };
+		B919BAE0FA52BB9DCDC90F06 /* OfficeUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C466E889495EE7B735E1C0F3 /* OfficeUITests.swift */; };
 		CE4FB66DA0BECE12CB37577E /* WebKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = BE32E9346826FD73CAFCE5A3 /* WebKit.framework */; };
 		F0E6A09A400C96B9A9EB9F8E /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 8CC9E13F9B46068952CB729C /* LaunchScreen.storyboard */; };
 		F19A719CFC9BBB18C7085006 /* assets in Resources */ = {isa = PBXBuildFile; fileRef = 2EBC5B4BA325528F73171954 /* assets */; };
@@ -37,8 +38,10 @@
 		9E1DE1FEA6DEB422817B7BCE /* QuartzCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = QuartzCore.framework; path = System/Library/Frameworks/QuartzCore.framework; sourceTree = SDKROOT; };
 		A898D228BDA6F85DEDE7F7A5 /* MetalKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = MetalKit.framework; path = System/Library/Frameworks/MetalKit.framework; sourceTree = SDKROOT; };
 		AEB31DCBEA7D7F44C4135E2D /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		BD02A96658365280CE8DCCF3 /* OfficeUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = OfficeUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		BE32E9346826FD73CAFCE5A3 /* WebKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WebKit.framework; path = System/Library/Frameworks/WebKit.framework; sourceTree = SDKROOT; };
 		C206968646F0CD37A0E9AC5A /* simple-office-mobile-tauri_iOS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = "simple-office-mobile-tauri_iOS.entitlements"; sourceTree = "<group>"; };
+		C466E889495EE7B735E1C0F3 /* OfficeUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OfficeUITests.swift; sourceTree = "<group>"; };
 		CB34125155530C4F7C72979C /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		DC3F3C4FDB551B4AEB17EA63 /* engine.rs */ = {isa = PBXFileReference; path = engine.rs; sourceTree = "<group>"; };
 		E025458D5A61FFBDC0165F07 /* CoreGraphics.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreGraphics.framework; path = System/Library/Frameworks/CoreGraphics.framework; sourceTree = SDKROOT; };
@@ -101,6 +104,7 @@
 				06EC267D9204B1E22FCAAA60 /* simple-office-mobile-tauri_iOS */,
 				2AD6B21ED948090BDD5BBF01 /* Sources */,
 				A5090A25191F99F276AA2E1A /* src */,
+				F6CB10304C2C5969794AFA93 /* UITests */,
 				D114A5D73FC2FEFB709CE87E /* Frameworks */,
 				AFE03E978C67D4D314747EA8 /* Products */,
 			);
@@ -128,6 +132,7 @@
 		AFE03E978C67D4D314747EA8 /* Products */ = {
 			isa = PBXGroup;
 			children = (
+				BD02A96658365280CE8DCCF3 /* OfficeUITests.xctest */,
 				04FA717B2C74052856358CB1 /* simple-office-mobile-tauri_iOS.app */,
 			);
 			name = Products;
@@ -155,18 +160,26 @@
 			name = Frameworks;
 			sourceTree = "<group>";
 		};
-		"TEMP_2A5B468C-E82A-48BD-B53D-1E17578E979B" /* arm64 */ = {
+		F6CB10304C2C5969794AFA93 /* UITests */ = {
 			isa = PBXGroup;
 			children = (
+				C466E889495EE7B735E1C0F3 /* OfficeUITests.swift */,
 			);
-			path = arm64;
+			path = UITests;
 			sourceTree = "<group>";
 		};
-		"TEMP_C467EE26-3091-4EE8-9C7F-CA2B2A830C91" /* x86_64 */ = {
+		"TEMP_6F1ADF3D-463B-4E66-B0B4-878332F8784F" /* x86_64 */ = {
 			isa = PBXGroup;
 			children = (
 			);
 			path = x86_64;
+			sourceTree = "<group>";
+		};
+		"TEMP_A0DAB540-1457-4353-8DEF-DB9C32E5ACF0" /* arm64 */ = {
+			isa = PBXGroup;
+			children = (
+			);
+			path = arm64;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -192,6 +205,23 @@
 			productReference = 04FA717B2C74052856358CB1 /* simple-office-mobile-tauri_iOS.app */;
 			productType = "com.apple.product-type.application";
 		};
+		C1AF7E16DBDED02F58C39126 /* OfficeUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F34FF272FD2D6AD4B32F01BC /* Build configuration list for PBXNativeTarget "OfficeUITests" */;
+			buildPhases = (
+				E979F901C3E7438C8F9110DA /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = OfficeUITests;
+			packageProductDependencies = (
+			);
+			productName = OfficeUITests;
+			productReference = BD02A96658365280CE8DCCF3 /* OfficeUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -201,6 +231,9 @@
 				BuildIndependentTargetsInParallel = YES;
 				LastUpgradeCheck = 1600;
 				TargetAttributes = {
+					C1AF7E16DBDED02F58C39126 = {
+						TestTargetID = 07C0162D51F25DC60D0427AE;
+					};
 				};
 			};
 			buildConfigurationList = 670FAED1E57BEBFA8B707F7B /* Build configuration list for PBXProject "simple-office-mobile-tauri" */;
@@ -218,6 +251,7 @@
 			projectRoot = "";
 			targets = (
 				07C0162D51F25DC60D0427AE /* simple-office-mobile-tauri_iOS */,
+				C1AF7E16DBDED02F58C39126 /* OfficeUITests */,
 			);
 		};
 /* End PBXProject section */
@@ -269,6 +303,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		E979F901C3E7438C8F9110DA /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B919BAE0FA52BB9DCDC90F06 /* OfficeUITests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin XCBuildConfiguration section */
@@ -305,6 +347,25 @@
 				VALID_ARCHS = arm64;
 			};
 			name = debug;
+		};
+		545EE7F83BBB10323B215472 /* release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGNING_ALLOWED = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.simple.office.uitests;
+				PRODUCT_NAME = OfficeUITests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = "simple-office-mobile-tauri_iOS";
+			};
+			name = release;
 		};
 		83D0C68DC788FC0FD7437923 /* release */ = {
 			isa = XCBuildConfiguration;
@@ -459,6 +520,25 @@
 			};
 			name = debug;
 		};
+		E314CA3EF625EABC00146656 /* debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGNING_ALLOWED = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.simple.office.uitests;
+				PRODUCT_NAME = OfficeUITests;
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = "simple-office-mobile-tauri_iOS";
+			};
+			name = debug;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -476,6 +556,15 @@
 			buildConfigurations = (
 				AA73B352174DC74455EB537E /* debug */,
 				8F6CC08969CE62AAF98F6EB7 /* release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = debug;
+		};
+		F34FF272FD2D6AD4B32F01BC /* Build configuration list for PBXNativeTarget "OfficeUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E314CA3EF625EABC00146656 /* debug */,
+				545EE7F83BBB10323B215472 /* release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = debug;
