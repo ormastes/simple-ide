@@ -4,7 +4,7 @@
 # is painted here is what the mouse code hit-tests.
 
 use std.common.math.math.{math_sin, math_cos}
-use std.common.rich_text.attributed_text.{span_styles, comment_def_for}
+use std.common.rich_text.attributed_text.{span_styles, comment_def_for, revision_def_for}
 use std.common.format.{format_fixed}
 use app.office.desktop.ui.{Ui, argb, with_alpha, hex_color, ui_create, office_pal}
 use app.office.desktop.slide_fill.{draw_picture, draw_slide_fill, slide_look}
@@ -111,15 +111,17 @@ fn draw_word_line(pg: Ui, w: WordDoc, stb: StudioTextBuffer, ln: FlowLine, ox: i
         if not bar:
             val st = w.styles[m]
             val on = span_styles(st)
+            # Tracked changes: green underlined text is new, red struck text goes.
+            val change = if st.revision_id == "": "" else: revision_def_for(w.revisions, st.revision_id).kind
             val link = st.link_url != ""
-            val c = if link: blue elif ln.kind == PK_QUOTE: dim else: ink
+            val c = if change == "delete": argb(186, 28, 28, 255) elif change != "": argb(10, 112, 60, 255) elif link: blue elif ln.kind == PK_QUOTE: dim else: ink
             var run = stb.slice_cp(a, b)
             var rx = ox + flow_x(ln, a)
             if ln.kind == PK_ROW:
                 # Leading blanks inside a cell are Markdown padding.
                 run = run.trim()
             val rw = ox + flow_x(ln, b) - rx
-            if st.revision_id != "" or st.comment_id != "":
+            if st.comment_id != "":
                 pg.rect(rx, y, rw, ln.h, argb(255, 214, 10, 60))
             if on.contains("c"):
                 pg.rect(rx - 1, y + 2, rw + 2, ln.h - 4, argb(236, 239, 243, 255))
@@ -134,9 +136,9 @@ fn draw_word_line(pg: Ui, w: WordDoc, stb: StudioTextBuffer, ln: FlowLine, ox: i
                 pg.strong(rx, y, ln.h, run, if ln.kind == PK_H1: argb(18, 52, 120, 255) else: c, ln.size)
             else:
                 pg.label(rx, y, ln.h, run, c, ln.size)
-            if on.contains("u") or link:
+            if on.contains("u") or link or change == "insert":
                 pg.rect(rx, y + ln.h * 4 / 5, rw, 1, c)
-            if on.contains("s"):
+            if on.contains("s") or change == "delete":
                 pg.rect(rx, y + ln.h / 2, rw, 1, c)
         a = b
 

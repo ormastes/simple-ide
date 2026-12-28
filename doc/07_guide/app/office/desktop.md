@@ -108,6 +108,12 @@ Insert > Comment... comments on the selection. With the cursor inside a comment
 it changes that comment, and an empty answer removes it. Comments are listed
 under the outline; a click goes to the place. DOCX and Markdown keep them.
 
+## Tracked changes
+
+A document with tracked changes shows new text green and underlined, and deleted
+text red and struck out. The Insert menu accepts or rejects the change at the
+cursor, or all of them. Word does not record new edits as tracked changes.
+
 ## Mail attachments
 
 Attach... in a new message adds a file, up to 20 MB for the whole message.

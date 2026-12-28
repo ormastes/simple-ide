@@ -6,7 +6,7 @@
 # style index per codepoint. A style is a whole `TextSpan` prototype, so links,
 # footnotes, comments and tracked changes survive edits and round trips.
 
-use std.common.rich_text.attributed_text.{span_styles, span_restyled, RichDocument, DocBlock, BlockKind, TextSpan, InlineStyle, CommentDef, RevisionDef}
+use std.common.rich_text.attributed_text.{span_styles, span_restyled, RichDocument, DocBlock, BlockKind, TextSpan, InlineStyle, CommentDef, RevisionDef, revision_def_for}
 use nogc_sync_mut.ui.studio_text_buffer.{StudioTextBuffer, stb_cp_len}
 
 pub struct WordDoc:
@@ -224,6 +224,36 @@ pub fn word_set_comment(w: WordDoc, s0: i64, s1: i64, id: text, author: text, no
     elif note == "":
         next = respan(w, 0, w.marks.len(), \o: if o.comment_id == id: with_comment(o, "") else: o)
     WordDoc(marks: next.marks, kinds: next.kinds, styles: next.styles, comments: defs, revisions: next.revisions)
+
+# The tracked change on the character after the caret, or before it.
+pub fn word_change_at(w: WordDoc, cp: i64) -> text:
+    for at in [cp, cp - 1]:
+        if at >= 0 and at < w.marks.len() and w.styles[w.marks[at]].revision_id != "":
+            return w.styles[w.marks[at]].revision_id
+    ""
+
+pub fn word_settle_changes(content: text, w: WordDoc, id: text, accept: bool) -> (text, WordDoc):
+    """Accept or reject tracked change `id`, or all of them for ""."""
+    var body = content
+    var out = w
+    # From the end, so earlier positions stay valid.
+    var b = w.marks.len()
+    while b > 0:
+        val rid = w.styles[w.marks[b - 1]].revision_id
+        var a = b - 1
+        while a > 0 and w.styles[w.marks[a - 1]].revision_id == rid:
+            a = a - 1
+        if rid != "" and (id == "" or rid == id):
+            # Text whose change is not described stays either way.
+            if revision_def_for(w.revisions, rid).kind == (if accept: "delete" else: "insert"):
+                out = word_splice(body, out, a, b, "")
+                val stb = StudioTextBuffer.create(body)
+                body = stb.slice_cp(0, a) + stb.slice_cp(b, stb_cp_len(body))
+            else:
+                out = respan(out, a, b, \o: TextSpan(text: "", style: o.style, link_url: o.link_url, footnote_id: o.footnote_id, comment_id: o.comment_id, revision_id: "", also: o.also))
+        b = a
+    val left = if id == "": [] else: w.revisions.filter(\r: r.id != id)
+    (body, WordDoc(marks: out.marks, kinds: out.kinds, styles: out.styles, comments: out.comments, revisions: left))
 
 fn with_comment(o: TextSpan, id: text) -> TextSpan:
     TextSpan(text: "", style: o.style, link_url: o.link_url, footnote_id: o.footnote_id, comment_id: id, revision_id: o.revision_id, also: o.also)
