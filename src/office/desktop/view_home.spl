@@ -10,6 +10,7 @@ use app.office.desktop.commands.{mail_in_view, today, pad2, PLAN_COLUMNS}
 use app.office.desktop.files.{base_name, parent_dir, app_for_path}
 use app.office.desktop.word_model.{word_to_document}
 use app.office.desktop.flow.{flow}
+use app.office.mail.attachments.{attachments_from_lines}
 use app.office.mail.message.{Email}
 use app.office.planner.task.{Task, TaskPriority, priority_name}
 use app.office.planner.calendar_view.{days_in_month, first_day_of_week}
@@ -201,14 +202,21 @@ fn draw_message(ui: Ui, m: Email, x: i64, y: i64, w: i64, bottom: i64):
     val lines = flow(m.body, [], w, 14, ui.k, 0, 0)
     val end = lines[lines.len() - 1]
     by = by + end.y + end.h + 18
+    var n: i64 = 0
     for a in m.attachments:
-        ui.round(x, by, 300, 40, 8, pal.bar)
+        ui.round(x, by, 300, 40, 8, if a.key != "" and ui.over(x, by, 300, 40): pal.hover else: pal.bar)
         ui.frame(x, by, 300, 40, 8, pal.line)
         ui.glyph("file", x + 12, by + 12, 16, pal.dim)
         ui.label(x + 38, by, 40, ui.fit(a.filename, 170, 13), pal.ink, 13)
-        ui.right(x, by, 288, 40, (a.size / 1024).to_text() + " KB", pal.dim, 12)
+        ui.right(x, by, 288, 40, size_text(a.size), pal.dim, 12)
+        if a.key != "":
+            ui.hit("cmd:att-save:" + n.to_text(), x, by, 300, 40)
+        n = n + 1
         by = by + 48
     ui.unclip()
+
+fn size_text(n: i64) -> text:
+    if n < 1024: n.to_text() + " B" elif n < 1048576: (n / 1024).to_text() + " KB" else: (n / 1048576).to_text() + "." + (n % 1048576 * 10 / 1048576).to_text() + " MB"
 
 fn draw_compose(ui: Ui, s: OfficeNativeState, x: i64, w: i64, bottom: i64):
     val pal = ui.pal
@@ -222,9 +230,24 @@ fn draw_compose(ui: Ui, s: OfficeNativeState, x: i64, w: i64, bottom: i64):
         draw_field(ui, s, names[i], x + 88, y, w - 112, 30, if i == 0: "name@example.com" else: "")
         y = y + 38
         i = i + 1
-    draw_field(ui, s, "body", x + 24, y + 4, w - 48, bottom - y - 64, "Write your message")
+    val files = attachments_from_lines(field_get(s, "attach"))
+    val strip: i64 = if files.len() > 0: 42 else: 0
+    draw_field(ui, s, "body", x + 24, y + 4, w - 48, bottom - y - 64 - strip, "Write your message")
+    # Files share one row; a click takes the file out again.
+    i = 0
+    while i < files.len():
+        val fw = if (w - 48) / files.len() < 240: (w - 48) / files.len() else: 240
+        val fx = x + 24 + i * fw
+        val fy = bottom - 92
+        ui.round(fx, fy, fw - 8, 34, 7, if ui.over(fx, fy, fw - 8, 34): pal.hover else: pal.bar)
+        ui.frame(fx, fy, fw - 8, 34, 7, pal.line)
+        ui.label(fx + 12, fy, 34, ui.fit(files[i].filename + "  " + size_text(files[i].size), fw - 50, 12), pal.ink, 12)
+        ui.centered(fx + fw - 34, fy, 20, 34, "×", pal.dim, 15)
+        ui.hit("cmd:attach-del:" + i.to_text(), fx, fy, fw - 8, 34)
+        i = i + 1
     ui.button("cmd:send", "Send", x + 24, bottom - 46, 84, 32, true)
     ui.button("cmd:draft-save", "Save draft", x + 118, bottom - 46, 100, 32, false)
+    ui.button("cmd:attach", "Attach...", x + 228, bottom - 46, 92, 32, false)
     ui.button("cmd:draft-discard", "Discard", x + w - 110, bottom - 46, 86, 32, false)
 
 # ---------------------------------------------------------------- planner

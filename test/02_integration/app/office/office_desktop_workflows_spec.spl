@@ -401,6 +401,34 @@ describe "Korean text":
                 sent = mail.subject + "/" + mail.body
         expect(sent).to_equal("회의 일정을 알려 드립니다/내일 오후 두 시에 만나요")
 
+describe "Word comments":
+    it "adds, changes, saves and removes a comment":
+        var s = run_command(start("word"), "new!").0
+        s = office_native_type(s, "Check this number")
+        expect(run_command(s, "comment").0.status).to_contain("Select the text")
+        s.text_sel_anchor_cp = 6
+        s.text_cursor_cp = 10
+        s = run_command(s, "comment").0
+        expect(s.dlg).to_equal("prompt")
+        s = press_key(office_native_type(s, "Which one?"), 13, 0)
+        expect(s.word.comments[0].text).to_equal("Which one?")
+        val back = save_and_open(s, "comment.docx")
+        expect(back.word.comments.len()).to_equal(1)
+        expect(back.word.comments[0].text).to_equal("Which one?")
+        var t = back
+        t.text_cursor_cp = 8
+        t.text_sel_anchor_cp = 8
+        t = run_command(t, "comment").0
+        expect(field_get(t, "prompt")).to_equal("Which one?")
+        t = press_key(office_native_type(t, "The total"), 13, 0)
+        expect(t.word.comments[0].text).to_equal("The total")
+        t.text_cursor_cp = 8
+        t.text_sel_anchor_cp = 8
+        t = run_command(run_command(t, "comment").0, "setcomment:").0
+        expect(t.word.comments.len()).to_equal(0)
+        expect(t.word_text).to_equal("Check this number")
+        expect(press_key(t, 90, CMD).word.comments.len()).to_equal(1)
+
 describe "Pivot table":
     it "summarizes the data in a new sheet, formula results included":
         var s = run_command(start("sheets"), "sheet-new").0

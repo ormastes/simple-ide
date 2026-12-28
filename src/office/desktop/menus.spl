@@ -95,7 +95,7 @@ fn design_menu() -> [text]:
 
 fn insert_menu(app: text) -> [text]:
     match app:
-        "word" => ["Link...|link|Cmd K", "Table|table|", "Table row below|table-row|", "Table of contents|toc|"]
+        "word" => ["Link...|link|Cmd K", "Comment...|comment|", "Table|table|", "Table row below|table-row|", "Table of contents|toc|"]
         "sheets" => [
             "Row above|row-ins|", "Column left|col-ins|", "Delete rows|row-del|", "Delete columns|col-del|", "-",
             "Sum|fn:SUM|", "Average|fn:AVERAGE|", "Count|fn:COUNT|", "Maximum|fn:MAX|", "-",

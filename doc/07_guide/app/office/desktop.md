@@ -50,7 +50,6 @@ each). A message that cannot be sent stays in Outbox.
 - Connections need TLS or STARTTLS with a certificate the system trusts.
 - There is no OAuth, so Gmail needs an app password; a provider that accepts
   only OAuth cannot be used.
-- Attachments are neither sent nor downloaded.
 - The window waits while it talks to the server, up to 15 seconds per answer.
 
 ## Code
@@ -102,3 +101,21 @@ field, a column field if wanted, the value field, then `sum`, `count`,
 `average`, `min` or `max`. `Region, Month, Sales, sum` puts regions down and
 months across. The result is a new sheet of plain values; it does not follow
 later changes to the data.
+
+## Word comments
+
+Insert > Comment... comments on the selection. With the cursor inside a comment
+it changes that comment, and an empty answer removes it. Comments are listed
+under the outline; a click goes to the place. DOCX and Markdown keep them.
+
+## Mail attachments
+
+Attach... in a new message adds a file, up to 20 MB for the whole message.
+Forwarding takes the attachments along. A click on a received attachment saves
+it, never over an existing file. Messages are fetched up to 8 MB; what does not
+fit stays on the server and the message says so.
+
+The files are kept once in `~/.simple/office/attachments/<content key>/`. The
+mailbox file stores that key and no path, so opening a mailbox from somewhere
+else cannot make Mail read other files. Other mail programs do not see these
+attachments in a mailbox saved by Mail; Mail does read theirs.

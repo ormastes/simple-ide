@@ -1,0 +1,97 @@
+# Files that travel with mail messages.
+#
+# Each file is kept once under the office folder, in a directory named after
+# its content. A mailbox names that directory and never a path, so a crafted
+# mailbox cannot make Mail read or send another file.
+#
+# ponytail: kept files are never removed; add a sweep if the folder grows.
+#![allow(primitive_api)]
+# reason: file bytes and sizes
+
+use app.office.desktop.slide_fill.{office_dir}
+use app.office.mail.message.{Attachment}
+use std.common.crypto.crc32.{crc32_init, crc32_update, crc32_finalize}
+use std.io_runtime.{file_exists, file_read_bytes, file_size_signed, mkdir_p}
+use std.nogc_sync_mut.io.file_ops.{file_atomic_write_bytes_durable}
+
+# What one message may carry. Many servers refuse more.
+pub val ATTACH_MAX: i64 = 20971520
+
+# A plain file name: no directories, no control or hidden-file characters.
+pub fn safe_name(name: text) -> text:
+    var out = ""
+    val parts = name.replace("\\", "/").split("/")
+    for ch in parts[parts.len() - 1].chars():
+        val code = ch.bytes()[0].to_i64()
+        if code >= 32 and code != 127 and not "\"<>|:*?".contains(ch):
+            out = out + ch
+    out = out.trim()
+    while out.starts_with("."):
+        out = out.slice(1, out.byte_len())
+    while out.byte_len() > 120:
+        # Shorten before the extension.
+        val dot = out.last_index_of(".")
+        val ext = if dot > 0 and out.byte_len() - dot <= 12: out.slice(dot, out.byte_len()) else: ""
+        var stem: [text] = out.slice(0, out.byte_len() - ext.byte_len()).chars()
+        stem = stem[0:stem.len() - 1]
+        out = stem.join("") + ext
+    if out == "": "attachment" else: out
+
+pub fn mime_of(name: text) -> text:
+    val f = name.lower().split(".")
+    match f[f.len() - 1]:
+        "pdf" => "application/pdf"
+        "png" => "image/png"
+        "jpg", "jpeg" => "image/jpeg"
+        "gif" => "image/gif"
+        "txt", "md", "markdown" => "text/plain"
+        "csv" => "text/csv"
+        "html", "htm" => "text/html"
+        "zip" => "application/zip"
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+        _ => "application/octet-stream"
+
+fn key_ok(key: text) -> bool:
+    if key == "":
+        return false
+    for ch in key.chars():
+        if not "0123456789-".contains(ch):
+            return false
+    true
+
+# Where the bytes are, "" when this computer does not have them.
+pub fn attachment_path(a: Attachment) -> text:
+    val path = office_dir() + "/attachments/" + a.key + "/" + safe_name(a.filename)
+    if key_ok(a.key) and file_exists(path): path else: ""
+
+pub fn keep_attachment(filename: text, bytes: [u8]) -> Attachment:
+    """Store the bytes. The key of the result is "" when that failed."""
+    val name = safe_name(filename)
+    val key = crc32_finalize(crc32_update(crc32_init(), bytes)).to_i64().to_text() + "-" + bytes.len().to_text()
+    val dir = office_dir() + "/attachments/" + key
+    val there = file_exists(dir + "/" + name) or (mkdir_p(dir) and file_atomic_write_bytes_durable(dir + "/" + name, bytes))
+    Attachment(filename: name, mime_type: mime_of(name), size: bytes.len(), key: if there: key else: "")
+
+# One line per file, for the mailbox and the compose form.
+pub fn attachment_line(a: Attachment) -> text:
+    a.key + " " + a.size.to_text() + " " + safe_name(a.filename)
+
+pub fn attachment_from_line(line: text) -> Attachment:
+    val f = line.split(" ")
+    val name = safe_name(if f.len() > 2: f[2:f.len()].join(" ") else: "")
+    Attachment(filename: name, mime_type: mime_of(name), size: if f.len() > 1: f[1].to_i64() else: 0, key: if key_ok(f[0]): f[0] else: "")
+
+pub fn attachment_lines(list: [Attachment]) -> text:
+    var out: [text] = []
+    for a in list:
+        out.push(attachment_line(a))
+    out.join("\n")
+
+pub fn attachments_from_lines(s: text) -> [Attachment]:
+    var out: [Attachment] = []
+    for line in s.split("\n"):
+        if line != "":
+            out.push(attachment_from_line(line))
+    out

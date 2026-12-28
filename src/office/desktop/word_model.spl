@@ -183,28 +183,50 @@ pub fn word_put_styles(w: WordDoc, s0: i64, s1: i64, styles: text) -> WordDoc:
     restyle(w, s0, s1, \have: styles)
 
 fn restyle(w: WordDoc, s0: i64, s1: i64, change: fn(text) -> text) -> WordDoc:
+    respan(w, s0, s1, \o: span_restyled(o, change(span_styles(o))))
+
+fn respan(w: WordDoc, s0: i64, s1: i64, change: fn(TextSpan) -> TextSpan) -> WordDoc:
     var marks = w.marks
     var styles = w.styles
     var i = s0
     while i < s1 and i < marks.len():
-        val o = styles[marks[i]]
-        val res = intern_style(styles, span_restyled(o, change(span_styles(o))))
+        val res = intern_style(styles, change(styles[marks[i]]))
         styles = res.1
         marks[i] = res.0
         i = i + 1
     WordDoc(marks: marks, kinds: w.kinds, styles: styles, comments: w.comments, revisions: w.revisions)
 
 pub fn word_set_link(w: WordDoc, s0: i64, s1: i64, url: text) -> WordDoc:
-    var marks = w.marks
-    var styles = w.styles
-    var i = s0
-    while i < s1 and i < marks.len():
-        val o = styles[marks[i]]
-        val res = intern_style(styles, TextSpan(text: "", style: o.style, link_url: url, footnote_id: o.footnote_id, comment_id: o.comment_id, revision_id: o.revision_id, also: o.also))
-        styles = res.1
-        marks[i] = res.0
-        i = i + 1
-    WordDoc(marks: marks, kinds: w.kinds, styles: styles, comments: w.comments, revisions: w.revisions)
+    respan(w, s0, s1, \o: TextSpan(text: "", style: o.style, link_url: url, footnote_id: o.footnote_id, comment_id: o.comment_id, revision_id: o.revision_id, also: o.also))
+
+# The comment on the character after the caret, or before it; "" for none.
+pub fn word_comment_at(w: WordDoc, cp: i64) -> text:
+    for at in [cp, cp - 1]:
+        if at >= 0 and at < w.marks.len() and w.styles[w.marks[at]].comment_id != "":
+            return w.styles[w.marks[at]].comment_id
+    ""
+
+pub fn word_set_comment(w: WordDoc, s0: i64, s1: i64, id: text, author: text, note: text) -> WordDoc:
+    """Comment on [s0, s1), or change comment `id`. An empty note removes it."""
+    var defs: [CommentDef] = []
+    var top: i64 = -1
+    for c in w.comments:
+        top = if c.id.to_i64() > top: c.id.to_i64() else: top
+        if c.id != id:
+            defs.push(c)
+        elif note != "":
+            defs.push(CommentDef(id: id, author: c.author, text: note))
+    var next = w
+    if id == "":
+        val made = (top + 1).to_text()
+        defs.push(CommentDef(id: made, author: author, text: note))
+        next = respan(w, s0, s1, \o: with_comment(o, made))
+    elif note == "":
+        next = respan(w, 0, w.marks.len(), \o: if o.comment_id == id: with_comment(o, "") else: o)
+    WordDoc(marks: next.marks, kinds: next.kinds, styles: next.styles, comments: defs, revisions: next.revisions)
+
+fn with_comment(o: TextSpan, id: text) -> TextSpan:
+    TextSpan(text: "", style: o.style, link_url: o.link_url, footnote_id: o.footnote_id, comment_id: id, revision_id: o.revision_id, also: o.also)
 
 pub fn word_set_kind(content: text, w: WordDoc, s0: i64, s1: i64, kind: i64) -> WordDoc:
     """Set the paragraph kind for every paragraph the range touches; a second

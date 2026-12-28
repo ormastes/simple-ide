@@ -27,8 +27,9 @@ use app.office.sheets.spreadsheet.{Sheet, Workbook}
 use app.office.sheets.cell_format.{SheetFormats, empty_sheet_formats}
 use app.office.sheets.workbook_codec.{workbook_load}
 use app.office.gui.{session_new}
-use app.office.mail.transport.{MailAccount}
-use app.office.mail.message.{Email, EmailAddress}
+use app.office.mail.attachments.{attachment_line, attachment_from_line}
+use app.office.mail.transport.{MailAccount, message_from_wire}
+use app.office.mail.message.{Attachment, Email, EmailAddress}
 use app.office.planner.board.{Project, empty_project, add_task_to_project}
 use app.office.planner.task.{Task, TaskStatus, TaskPriority, priority_name}
 use std.common.rich_text.attributed_text.{RichDocument}
@@ -456,6 +457,8 @@ pub fn mbox_text(emails: [Email]) -> text:
         out.push("X-Folder: " + m.folder)
         out.push("Status: " + (if m.read: "RO" else: "O"))
         out.push("X-Status: " + (if m.starred: "F" else: ""))
+        for a in m.attachments:
+            out.push("X-Attachment: " + attachment_line(a))
         out.push("Content-Type: text/plain; charset=utf-8")
         out.push("")
         for line in m.body.split("\n"):
@@ -513,13 +516,21 @@ fn mail_from(head: [text], lines: [text], n: i64) -> Email:
     val id = header_of(head, "message-id").replace("<", "").replace(">", "")
     val from_list = parse_addrs(header_of(head, "from"))
     val folder = header_of(head, "x-folder")
+    if folder == "" and header_of(head, "mime-version") != "":
+        # Written by another program: decode its parts and encoded headers.
+        val m = message_from_wire(head.join("\r\n") + "\r\n\r\n" + lines.join("\r\n") + "\r\n", if id == "": "mail_" + n.to_text() else: id, header_of(head, "status").contains("R"), header_of(head, "x-status").contains("F"))
+        return m
+    var files: [Attachment] = []
+    for line in head:
+        if line.starts_with("X-Attachment: "):
+            files.push(attachment_from_line(line.slice(14, line.byte_len())))
     Email(
         id: if id == "": "mail_" + n.to_text() else: id,
         from_addr: if from_list.len() > 0: from_list[0] else: EmailAddress(name: "", address: "unknown"),
         to: parse_addrs(header_of(head, "to")), cc: parse_addrs(header_of(head, "cc")),
         subject: header_of(head, "subject"), body: lines[0:last].join("\n"), date: header_of(head, "date"),
         read: header_of(head, "status").contains("R"), starred: header_of(head, "x-status").contains("F"),
-        thread_id: "", folder: if folder == "": "Inbox" else: folder, attachments: []
+        thread_id: "", folder: if folder == "": "Inbox" else: folder, attachments: files
     )
 
 # ---------------------------------------------------------------- settings
