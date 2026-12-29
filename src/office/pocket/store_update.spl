@@ -1,0 +1,75 @@
+#![allow(primitive_api)]
+# Pocket Office - "a new version is in the store"
+#
+# Policy, ordering, snooze and the once-per-release rule are SPM's update
+# coordinator. This file only turns what the store told the phone into its
+# provider. The phone samples every fact after the first screen is shown; the
+# app itself opens no network connection.
+#
+# Google Play numbers builds, so build 1002 is compared as version 1002.0.0.
+
+use app.spm.updates.coordinator.{UpdateContext, present_cached_offer, run_update_check, skip_offer, snooze_offer}
+use app.spm.updates.types.{
+    CheckLimits, InstalledIdentity, NetworkState, NoticePresentation, NotificationMode, OwnerAction,
+    ProviderObservation, SessionClock, UpdateProvider, UpdateSettings
+}
+use std.io_runtime.{time_now_unix_micros}
+
+struct StoreProvider:
+    build: text
+    # What the store answered: a build number, "0" for none newer, "" when it was not asked or failed.
+    offered: text
+
+impl UpdateProvider for StoreProvider:
+    fn owner() -> text:
+        "google-play"
+
+    # The Play Store app is asked, not the network.
+    fn needs_network() -> bool:
+        false
+
+    fn installed() -> Result<InstalledIdentity, text>:
+        if (self.build.to_int() ?? 0) <= 0:
+            return Err("unknown build")
+        Ok(InstalledIdentity(pkg_id: "com.simple.office", owner: "google-play", build: self.build,
+            version: "{self.build}.0.0", channel: "play", install_root: "app"))
+
+    fn observe(identity: InstalledIdentity, limits: CheckLimits) -> ProviderObservation:
+        val offered = self.offered.to_int() ?? -1
+        if offered < 0:
+            return ProviderObservation.Unavailable("the store gave no answer", 0)
+        if offered == 0:
+            return ProviderObservation.Current
+        ProviderObservation.Release("play:{offered}", "{offered}.0.0", 0)
+
+    fn action(identity: InstalledIdentity, version: text) -> Result<OwnerAction, text>:
+        Ok(OwnerAction(summary: "Update in Google Play", command: ""))
+
+    fn apply(identity: InstalledIdentity, version: text) -> Result<InstalledIdentity, text>:
+        Err("Google Play installs updates")
+
+# facts: installed build, session id, session start, boot id, boot start (ms).
+fn _context(dir: text, facts: [text]) -> UpdateContext:
+    UpdateContext(
+        state_root: dir + "/.updates",
+        settings: UpdateSettings(enabled: true, check_interval_hours: 24, notification: NotificationMode.Once,
+            reminder_days: 30, later_days: 30, presentation: NoticePresentation.Banner, allow_metered: false),
+        clock: SessionClock(session_id: facts[1], session_start_us: (facts[2].to_int() ?? 0) * 1000,
+            boot_id: facts[3], boot_start_us: (facts[4].to_int() ?? 0) * 1000, now_us: time_now_unix_micros()),
+        network: NetworkState(offline: false, metered: false),
+        opted_out: false)
+
+# ask     -> "show" when this session may show the update found by an earlier one
+# seen    -> stores the store's answer (`offered`) for a later session
+# later   -> one reminder after 30 days        skip -> silent until a newer build
+pub fn store_update(dir: text, what: text, offered: text, facts: [text]) -> text:
+    if facts.len() < 5:
+        return ""
+    val ctx = _context(dir, facts)
+    val store = StoreProvider(build: facts[0], offered: offered)
+    if what == "ask":
+        return if present_cached_offer(ctx, store, fn(line: text) -> bool: true).shown: "show" else: ""
+    if what == "seen":
+        return run_update_check(ctx, store, false, time_now_unix_micros).reason
+    val done = if what == "later": snooze_offer(ctx, store) else: skip_offer(ctx, store)
+    if done.is_ok(): "ok" else: ""

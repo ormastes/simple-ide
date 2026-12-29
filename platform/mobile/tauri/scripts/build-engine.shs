@@ -24,6 +24,10 @@ cp -R "$SIMPLE_ROOT/src/lib" "$STAGE/src/lib"
 cp -R "$REPO/src/office/pocket" "$STAGE/src/office/pocket"
 mkdir -p "$STAGE/src/office/mobile"
 cp "$REPO/src/office/mobile/file_io.spl" "$STAGE/src/office/mobile/"
+# The update policy is SPM's own (src/office/pocket/store_update.spl).
+rm -rf "$STAGE/src/app" && mkdir -p "$STAGE/src/app/spm/updates"
+cp "$SIMPLE_ROOT/src/app/spm/durable_text.spl" "$STAGE/src/app/spm/"
+for f in types policy state_store coordinator; do cp "$SIMPLE_ROOT/src/app/spm/updates/$f.spl" "$STAGE/src/app/spm/updates/"; done
 cd "$STAGE"
 [ -d .git ] || git init -q
 git add -A .
@@ -42,7 +46,7 @@ for t in "$@"; do
     mkdir -p "$out"
     rm -f "$out"/*.a
     SIMPLE_PROJECT_ROOT=$SIMPLE_ROOT "$SIMPLE_BIN" native-build --entry src/office/pocket/main.spl \
-        --source src/office --source src/lib --emit-archive ${triple:+--target "$triple"} \
+        --source src/office --source src/app --source src/lib --emit-archive ${triple:+--target "$triple"} \
         --cache-dir "$WORK/cache-$t" -o "$out/libsimple_office_engine.a" >"$WORK/$t.log" 2>&1 || {
         tail -n 20 "$WORK/$t.log" >&2; echo "FAIL — engine for $t; log: $WORK/$t.log" >&2; exit 1; }
     if [ "$t" = aarch64-apple-ios-sim ]; then

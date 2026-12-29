@@ -9,6 +9,7 @@
 #   render | html          replace the screen
 #   status | text          only the status line changed (typing)
 #   export | name | mime | base64
+#   update | answer         what the update policy decided (store_update.spl)
 #   exit                   back was pressed on the library
 #   error  | message
 
@@ -18,6 +19,7 @@ use std.nogc_sync_mut.io.file_bytes.{file_atomic_write_raw}
 use office.mobile.file_io.{mobile_disk_exists, mobile_disk_read, mobile_disk_delete}
 use common.string_core.{char_from_code}
 use common.text_bytes.{bytes_to_text}
+use office.pocket.store_update.{store_update}
 use office.pocket.formula.{Calc, show, ref_at, col_name, tail}
 use office.pocket.convert.{csv_parse, csv_text, markdown_html, markdown_docx, docx_markdown, rows_xlsx, xlsx_rows}
 
@@ -90,6 +92,8 @@ class Suite:
             return self._shown(self._load(a))
         if ev == "import":
             return self._shown(self._import(a, b))
+        if ev == "update":
+            return ["update", store_update(self.dir, a, b, c.split(","))]
         if ev == "delete":
             return self._shown(self._delete(a))
         if self.name == "":

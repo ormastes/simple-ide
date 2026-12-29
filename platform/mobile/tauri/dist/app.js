@@ -54,6 +54,44 @@ function render(html) {
   if (next) { next.focus({ preventScroll: true }); if (next.id === 'cell') next.select(); else if (next.id === 'search') next.setSelectionRange(next.value.length, next.value.length); else if (next.id === 'editor' && caret) next.setSelectionRange(...caret) }
   root.querySelector('.grid [aria-selected]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   followBack(!!root.querySelector('[data-screen=doc]'))
+  offerUpdate()
+}
+
+// Updates. The engine decides whether to show anything; the store installs.
+// These calls stay out of the event queue, so a slow store never delays typing.
+const banner = $('update')
+const update = action => invoke('office_update', { action })
+let updateStep = 'notice'
+function showBanner(message, ...buttons) {
+  banner.querySelector('p').textContent = message
+  banner.querySelector('div').replaceChildren(...buttons.map(([label, act, cls]) => {
+    const b = document.createElement('button')
+    b.textContent = label; b.className = cls ?? ''
+    b.onclick = () => { banner.hidden = true; act() }
+    return b
+  }))
+  banner.hidden = false
+}
+const askRestart = () => showBanner('The update is ready. Your documents are saved.',
+  // Queued, so the last edit is stored before Play stops the app.
+  ['Restart now', () => { flush(); keepCell(); run(() => update('restart')) }, 'primary'],
+  ['Not now', () => {}])
+async function getUpdate() {
+  if (await update('start') === 'downloaded') askRestart()
+}
+// Once per start of the page, and only on the library, never over a document.
+async function offerUpdate() {
+  if (updateStep !== 'notice' || sheet.open || root.querySelector('[data-screen=doc]')) return
+  updateStep = 'asked'
+  try {
+    const show = await update('notice')
+    if (await update('check') === 'downloaded') askRestart()
+    else if (show === 'show') {
+      showBanner('A new version of Simple Office is available.',
+        ['Update', () => getUpdate().catch(e => say(String(e))), 'primary'],
+        ['Remind me later', () => update('later')], ['Skip this version', () => update('skip')])
+    }
+  } catch { /* An update question never disturbs the person's work. */ }
 }
 
 // Android: while a document is open, back closes the dialog, the preview or the

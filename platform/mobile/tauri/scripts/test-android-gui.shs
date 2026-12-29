@@ -4,15 +4,17 @@
 # Elements are found by label (accessibility text), never by position.
 #
 # Usage: sh test-android-gui.shs [--apk <file.apk>] [--serial <adb serial>] [--shots <dir>]
+#        sh test-android-gui.shs --updates [...]   the update notice, debug build only
 # The app's data on the device is ERASED at the start.
 set -eu
 PKG=com.simple.office
-APK= SHOTS= SERIAL=
+APK= SHOTS= SERIAL= UPDATES=
 while [ $# -gt 0 ]; do
     case "$1" in
         --apk) APK=${2:?}; shift 2 ;;
         --serial) SERIAL=${2:?}; shift 2 ;;
         --shots) SHOTS=${2:?}; mkdir -p "$SHOTS"; shift 2 ;;
+        --updates) UPDATES=1; shift ;;
         *) echo "error: unknown argument: $1" >&2; exit 2 ;;
     esac
 done
@@ -96,10 +98,51 @@ rename_() {
 if [ -n "$APK" ]; then "$ADB" -s "$SERIAL" install -r "$APK" >/dev/null; fi
 sh_ pm path "$PKG" >/dev/null 2>&1 || { echo "ERROR — nothing was checked ($PKG is not installed; pass --apk)"; exit 2; }
 sh_ settings put system accelerometer_rotation 0; sh_ settings put system user_rotation 0
+# The keyboard's stylus tutorial would open over the app and take the typed text.
+sh_ settings put secure stylus_handwriting_enabled 0
 sh_ pm clear "$PKG" >/dev/null
 sh_ rm -f "/sdcard/Download/GuiSheet*" "/sdcard/Download/GuiDoc*"
 sh_ content delete --uri content://media/external/file --where "\"_display_name LIKE 'Gui%'\"" >/dev/null
 sh_ logcat -c
+
+passed() {
+    step "nothing crashed"
+    crashes=$(sh_ logcat -d -b crash | grep -c "$PKG" || :)
+    [ "$crashes" -eq 0 ] || die "$crashes crash log line(s)"
+    CHECKS=$((CHECKS + 1))
+    echo "PASS — $CHECKS checks on $SERIAL (Android $(sh_ getprop ro.build.version.release | tr -d '\r'), page size $(sh_ getconf PAGE_SIZE | tr -d '\r'))"
+}
+
+# Google's fake Play offers the build in this property (UpdateManager.kt, debug).
+if [ -n "$UPDATES" ]; then
+    sh_ dumpsys package "$PKG" | grep -q 'flags=.*DEBUGGABLE' || { echo "ERROR — nothing was checked (--updates needs a debug build)"; exit 2; }
+    trap 'sh_ setprop debug.simple.office.update 0; rm -rf "$TMP"' EXIT INT TERM
+    NEW="A new version of Simple Office"
+    again() { sh_ am force-stop "$PKG"; launch; see "Search documents"; sleep 4; screen || :; }
+    quiet() { again; gone "$NEW"; }
+    offered() { again; see "$NEW"; }
+    step "the start that finds an update stays silent"
+    sh_ setprop debug.simple.office.update 900001; quiet
+    step "the next start shows it, also after a rotation"
+    offered; shot update-notice
+    sh_ settings put system user_rotation 1; see "$NEW"; sh_ settings put system user_rotation 0; see "$NEW"
+    step "the store downloads it and the app restarts only when asked"
+    tap "Update"; see "The update is ready"; shot update-ready
+    tap "Restart now"; gone "The update is ready"
+    until_ sh -c "$ADB -s $SERIAL logcat -d -s SimpleOffice | grep -q 'fake Play installs build 900001'" || die "the install was not started"
+    CHECKS=$((CHECKS + 1))
+    step "one release is shown once"
+    quiet; quiet
+    step "skip and remind later silence the notice"
+    sh_ pm clear "$PKG" >/dev/null; quiet; offered
+    tap "Skip this version"; gone "$NEW"; quiet
+    # The next check is due after a day, so a fresh install stands in for it.
+    sh_ pm clear "$PKG" >/dev/null; sh_ setprop debug.simple.office.update 900002; quiet; offered
+    tap "Remind me later"; gone "$NEW"; quiet
+    step "no newer build: silent"
+    sh_ pm clear "$PKG" >/dev/null; sh_ setprop debug.simple.office.update 0; quiet; quiet
+    passed; exit 0
+fi
 
 step "first launch shows the library"
 launch
@@ -202,8 +245,4 @@ sh_ am force-stop "$PKG"; launch
 see "# Welcome to Simple Office"
 sh_ cmd connectivity airplane-mode disable
 
-step "nothing crashed"
-crashes=$(sh_ logcat -d -b crash | grep -c "$PKG" || :)
-[ "$crashes" -eq 0 ] || die "$crashes crash log line(s)"
-CHECKS=$((CHECKS + 1))
-echo "PASS — $CHECKS checks on $SERIAL (Android $(sh_ getprop ro.build.version.release | tr -d '\r'), page size $(sh_ getconf PAGE_SIZE | tr -d '\r'))"
+passed

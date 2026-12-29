@@ -7,7 +7,7 @@ one file each, saved on every edit, exchanged with Word and Excel.
 """
 
 use std.spec.{describe, it, expect}
-use std.io_runtime.{dir_create, file_exists, file_read}
+use std.io_runtime.{dir_create, file_exists, file_read, thread_sleep, time_now_unix_micros}
 use common.base_encoding.base64.{base64_encode_bytes}
 use office.pocket.formula.{Calc, show}
 use office.pocket.convert.{csv_parse, csv_text, markdown_html, markdown_docx, docx_markdown, rows_xlsx, xlsx_rows}
@@ -90,3 +90,32 @@ describe "Pocket Office library":
         expect(_run(dir, [["import", "a.exe", base64_encode_bytes("x".bytes())]])[0]).to_equal("error")
         expect(_run(dir, [["import", "a.docx", base64_encode_bytes("x".bytes())]])[0]).to_equal("error")
         expect(_run(dir, [["import", "a.md", "not base64!"]])[0]).to_equal("error")
+
+describe "Simple Office store update notice":
+    it "shows a new build once, in a later session, and keeps quiet afterwards":
+        val dir = "build/test-pocket/updates-{time_now_unix_micros()}"
+        val now = time_now_unix_micros() / 1000
+        val first = "1000,s1,{now - 5000},b1,{now - 900000}"
+        # The session that finds the update never shows it.
+        expect(_run(dir, [["update", "ask", "", first]])[1]).to_equal("")
+        expect(_run(dir, [["update", "seen", "1002", first]])[1]).to_equal("offer 1002.0.0")
+        expect(_run(dir, [["update", "ask", "", first]])[1]).to_equal("")
+        # Started after that answer was stored: shown once, not again after a rotation or in another session.
+        val later = time_now_unix_micros() / 1000 + 1
+        thread_sleep(20)
+        val second = "1000,s2,{later},b1,{now - 900000}"
+        expect(_run(dir, [["update", "ask", "", second]])[1]).to_equal("show")
+        expect(_run(dir, [["update", "ask", "", second]])[1]).to_equal("")
+        expect(_run(dir, [["update", "ask", "", "1000,s3,{later},b1,{now - 900000}"]])[1]).to_equal("")
+        # The installed update ends the offer; the documents are untouched.
+        expect(_run(dir, [["update", "ask", "", "1002,s4,{later},b1,{now - 900000}"]])[1]).to_equal("")
+        expect(_run(dir, [["search", ""]])[1]).to_contain("Welcome")
+
+    it "stays silent when the store does not answer or has nothing newer":
+        val dir = "build/test-pocket/updates-none-{time_now_unix_micros()}"
+        val now = time_now_unix_micros() / 1000
+        val facts = "1000,s1,{now - 5000},b1,{now - 900000}"
+        expect(_run(dir, [["update", "seen", "", facts]])[1]).to_contain("unavailable")
+        expect(_run(dir, [["update", "seen", "1002", "1000"]])[1]).to_equal("")
+        val other = "build/test-pocket/updates-old-{time_now_unix_micros()}"
+        expect(_run(other, [["update", "seen", "900", facts]])[1]).to_equal("current")
