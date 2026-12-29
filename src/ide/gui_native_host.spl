@@ -7,7 +7,12 @@
 
 use std.editor.core.session.{EditSession}
 use std.editor.buffer.buffer.{EditorBuffer}
-use app.editor.commands.{editor_dispatch, editor_cmd, editor_cmd_with}
+use app.editor.commands.{editor_dispatch, editor_cmd, editor_cmd_with, editor_save_active}
+use app.editor.diagram_draw.{DiagramDraw, diagram_draw_list, diagram_node_at}
+use app.editor.diagram_viewport.{DiagramAction, DiagramView, DiagramViewports}
+use std.editor.extensions.host.{ExtensionHost, extension_host_with_builtins}
+use std.editor.extensions.viewport_admission.{viewport_document_kind}
+use std.editor.services.sdn_graph.{SdnGraphPoint}
 use app.editor.gui_shell_render.{IdeGuiFrame}
 use app.editor.ide_gui_frame.{IdeGuiFrameEngine, IdeGuiOverlay}
 use nogc_sync_mut.ui.studio_text_buffer.{
@@ -50,6 +55,8 @@ use common.ui.key_code.{
     CANON_DELETE,
     CANON_A,
     CANON_C,
+    CANON_S,
+    CANON_T,
     CANON_V,
     CANON_X,
     CANON_Y,
@@ -151,6 +158,14 @@ pub struct IdeNativeState:
     editor_redo_stack: [IdeEditorSnapshot] = []
     search_undo_stack: [IdeSearchSnapshot] = []
     search_redo_stack: [IdeSearchSnapshot] = []
+    # None until the first diagram document.
+    diagram_host: ExtensionHost? = None
+    diagrams: DiagramViewports? = None
+    # Where a node drag started and where the pointer is now.
+    diagram_drag_from: SdnGraphPoint? = None
+    diagram_drag_to: SdnGraphPoint? = None
+    # Last message for the user, shown in the status bar.
+    message: text = ""
 
 fn _ide_rect_hit(x: i64, y: i64, rx: i64, ry: i64, rw: i64, rh: i64) -> bool:
     x >= rx and x < rx + rw and y >= ry and y < ry + rh
@@ -530,7 +545,82 @@ fn _ide_search_delete_forward(state: IdeNativeState) -> IdeNativeState:
     s.search_sel_anchor = after_cp
     s
 
+# --- Diagram documents ---
+
+fn _ide_diagram(state: IdeNativeState) -> DiagramView?:
+    if val diagrams = state.diagrams:
+        return diagrams.active(state.session)
+    None
+
+fn _ide_diagram_pane() -> SdnGraphPoint:
+    SdnGraphPoint(x: IDE_WIN_W.to_i64() - IDE_MAIN_X, y: IDE_WIN_H.to_i64() - IDE_TAB_H - IDE_STATUS_H)
+
+# Open or close the viewports of diagram documents. The extension host is
+# created with the first diagram; text documents never pay for it.
+fn _ide_sync_diagrams(state: IdeNativeState) -> IdeNativeState:
+    var s = state
+    if s.diagram_host.is_none():
+        val path = s.session.active_document().path()
+        if viewport_document_kind(path, s.session.active_buffer().full_text(), None).is_none():
+            return s
+        s.diagram_host = Some(extension_host_with_builtins())
+        s.diagrams = Some(DiagramViewports.new())
+    if val host = s.diagram_host:
+        if val diagrams = s.diagrams:
+            if val message = diagrams.sync(host, s.session):
+                s.message = message
+    s
+
+fn _ide_diagram_act(state: IdeNativeState, action: DiagramAction) -> IdeNativeState:
+    var s = state
+    if val host = s.diagram_host:
+        if val diagrams = s.diagrams:
+            s.message = diagrams.act(host, s.session, action)
+    ide_native_rerender(s)
+
+fn _ide_toggle_diagram_text(state: IdeNativeState) -> IdeNativeState:
+    val shown = _ide_diagram(state)
+    var s = state
+    s.message = "not a diagram document"
+    if val host = s.diagram_host:
+        if val diagrams = s.diagrams:
+            s.message = diagrams.toggle_text(host, s.session)
+    # Text undo knows nothing of the diagram edits: make them its latest step.
+    if val view = shown:
+        if view.mirrored != view.source:
+            var steps = _ide_trim_editor_stack(s.editor_undo_stack)
+            steps.push(IdeEditorSnapshot(doc_index: s.session.active_index, text: view.source, cursor_row: 0, cursor_col: 0))
+            s.editor_undo_stack = steps
+            s.editor_redo_stack = []
+    ide_native_rerender(s)
+
+# Keys of a diagram document. Other keys do nothing: none may edit the text
+# behind the diagram.
+fn _ide_diagram_key(state: IdeNativeState, canon: i64, shift_down: bool, primary_accel: bool) -> (IdeNativeState, bool, text):
+    var action: DiagramAction? = None
+    if primary_accel:
+        if canon == CANON_Z:
+            action = Some(if shift_down: DiagramAction.Redo else: DiagramAction.Undo)
+        elif canon == CANON_Y:
+            action = Some(DiagramAction.Redo)
+    elif canon == CANON_TAB:
+        action = Some(if shift_down: DiagramAction.SelectPrevious else: DiagramAction.SelectNext)
+    elif canon == CANON_ESCAPE:
+        action = Some(DiagramAction.SelectNode(id: None))
+    elif canon == CANON_LEFT:
+        action = Some(DiagramAction.MoveBy(distance: SdnGraphPoint(x: -8, y: 0)))
+    elif canon == CANON_RIGHT:
+        action = Some(DiagramAction.MoveBy(distance: SdnGraphPoint(x: 8, y: 0)))
+    elif canon == CANON_UP:
+        action = Some(DiagramAction.MoveBy(distance: SdnGraphPoint(x: 0, y: -8)))
+    elif canon == CANON_DOWN:
+        action = Some(DiagramAction.MoveBy(distance: SdnGraphPoint(x: 0, y: 8)))
+    if val known = action:
+        return (_ide_diagram_act(state, known), true, "")
+    (state, false, "")
+
 fn _ide_build_overlay(state: IdeNativeState) -> IdeGuiOverlay:
+    val diagram: [DiagramDraw]? = if val view = _ide_diagram(state): Some(diagram_draw_list(view.session, _ide_diagram_pane())) else: None
     val srng = _ide_search_sel_range(state)
     IdeGuiOverlay(
         focused_target: state.focused_target,
@@ -540,7 +630,9 @@ fn _ide_build_overlay(state: IdeNativeState) -> IdeGuiOverlay:
         search_query: state.search_query,
         search_cursor: state.search_cursor,
         search_sel_start: srng.0,
-        search_sel_end: srng.1
+        search_sel_end: srng.1,
+        diagram: diagram,
+        message: state.message
     )
 
 # reason: computes exact physical-pixel IME cursor anchor rect (x, y, w, h) for active IDE input
@@ -574,7 +666,8 @@ fn _ide_with_ime_cursor_area(state: IdeNativeState) -> IdeNativeState:
     s.ime_cursor_y = area.1
     s.ime_cursor_w = area.2
     s.ime_cursor_h = area.3
-    s.ime_allowed = s.focused_target != "none"
+    # A diagram takes no text.
+    s.ime_allowed = s.focused_target != "none" and (s.focused_target != "editor" or _ide_diagram(s).is_none())
     s.ime_purpose = GUI_IME_PURPOSE_NORMAL
     s
 
@@ -600,8 +693,7 @@ pub fn ide_native_state_new(session: EditSession, profile: text, backend: text) 
     val prof = if profile != "": profile else: "editor"
     val bkd = if backend != "": backend else: "software"
     var frame_engine = IdeGuiFrameEngine.empty()
-    val overlay = IdeGuiOverlay.empty()
-    val frame = frame_engine.render_with_overlay(s, prof, IDE_WIN_W, IDE_WIN_H, bkd, overlay)
+    val frame = frame_engine.render(s, prof, IDE_WIN_W, IDE_WIN_H, bkd)
     val init_state = IdeNativeState(
         session: s,
         profile: prof,
@@ -613,10 +705,14 @@ pub fn ide_native_state_new(session: EditSession, profile: text, backend: text) 
         render_count: 1,
         focused_target: if prof == "search": "search" else: "editor"
     )
-    _ide_with_ime_cursor_area(init_state)
+    val ready = _ide_sync_diagrams(init_state)
+    if ready.diagram_host.is_none():
+        return _ide_with_ime_cursor_area(ready)
+    # A diagram, or a message about one, replaces the first frame.
+    ide_native_host_adopt(ready, ide_native_rerender(ready))
 
 pub fn ide_native_rerender(state: IdeNativeState) -> IdeNativeState:
-    val synced = _ide_with_ime_cursor_area(state)
+    val synced = _ide_with_ime_cursor_area(_ide_sync_diagrams(state))
     var frame_engine = synced.frame_engine
     val overlay = _ide_build_overlay(synced)
     val frame = frame_engine.render_with_overlay(synced.session, synced.profile, IDE_WIN_W, IDE_WIN_H, synced.backend, overlay)
@@ -679,7 +775,7 @@ pub fn ide_native_selected_text(state: IdeNativeState) -> text:
 # reason: updates inline IME preedit string & codepoint cursor range and refreshes frame
 @allow(primitive_api)
 pub fn ide_native_set_ime_preedit(state: IdeNativeState, preedit: text, byte_start: i64, byte_end: i64) -> IdeNativeState:
-    if state.focused_target == "none":
+    if not state.ime_allowed:
         return state
     var s = state
     s.suppress_next_text = ""
@@ -720,6 +816,8 @@ pub fn ide_native_mouse_down(state: IdeNativeState, x: i64, y: i64, shift_down: 
     s.suppress_next_text = ""
     s.editor_dragging = false
     s.search_dragging = false
+    s.diagram_drag_from = None
+    s.message = ""
     var hit = ""
 
     # Activity bar buttons
@@ -773,6 +871,17 @@ pub fn ide_native_mouse_down(state: IdeNativeState, x: i64, y: i64, shift_down: 
                 break
             ti = ti + 1
 
+    # Diagram canvas
+    if hit == "" and _ide_rect_hit(x, y, IDE_MAIN_X, IDE_TAB_H, _ide_diagram_pane().x, _ide_diagram_pane().y):
+        if val view = _ide_diagram(s):
+            s.focused_target = "editor"
+            val picked = diagram_node_at(view.session, _ide_diagram_pane(), SdnGraphPoint(x: x - IDE_MAIN_X, y: y - IDE_TAB_H))
+            if picked.is_some():
+                s.diagram_drag_from = Some(SdnGraphPoint(x: x, y: y))
+                s.diagram_drag_to = s.diagram_drag_from
+            s.last_hit = "diagram_canvas"
+            return (_ide_diagram_act(s, DiagramAction.SelectNode(id: picked)), "diagram_canvas")
+
     # Main editor canvas
     if hit == "" and _ide_rect_hit(x, y, IDE_MAIN_X + IDE_GUTTER_W, IDE_TAB_H, 960 - IDE_MAIN_X - IDE_GUTTER_W, 600 - IDE_TAB_H - IDE_STATUS_H):
         s.focused_target = "editor"
@@ -811,11 +920,16 @@ pub fn ide_native_click(state: IdeNativeState, x: i64, y: i64) -> (IdeNativeStat
     var s = res.0
     s.editor_dragging = false
     s.search_dragging = false
+    s.diagram_drag_from = None
     (s, res.1)
 
 # reason: extends drag selection while left pointer button is held
 @allow(primitive_api)
 pub fn ide_native_mouse_move(state: IdeNativeState, x: i64, y: i64) -> (IdeNativeState, bool):
+    if state.diagram_drag_from.is_some():
+        var dragged = state
+        dragged.diagram_drag_to = Some(SdnGraphPoint(x: x, y: y))
+        return (dragged, false)
     if state.search_dragging:
         var s = state
         val col = _ide_search_col_for_x(s.search_query, x)
@@ -843,6 +957,15 @@ pub fn ide_native_mouse_move(state: IdeNativeState, x: i64, y: i64) -> (IdeNativ
     (state, false)
 
 pub fn ide_native_mouse_up(state: IdeNativeState) -> (IdeNativeState, bool):
+    if val from = state.diagram_drag_from:
+        var dropped = state
+        dropped.diagram_drag_from = None
+        if val to = state.diagram_drag_to:
+            val distance = SdnGraphPoint(x: to.x - from.x, y: to.y - from.y)
+            # Less than 4 pixels is a click with an unsteady hand.
+            if distance.x.abs() >= 4 or distance.y.abs() >= 4:
+                return (_ide_diagram_act(dropped, DiagramAction.MoveBy(distance: distance)), true)
+        return (dropped, false)
     if not state.editor_dragging and not state.search_dragging:
         return (state, false)
     var s = state
@@ -859,6 +982,7 @@ pub fn ide_native_blur(state: IdeNativeState) -> IdeNativeState:
     s.suppress_next_text = ""
     s.editor_dragging = false
     s.search_dragging = false
+    s.diagram_drag_from = None
     if flushed.1:
         return ide_native_rerender(s)
     _ide_with_ime_cursor_area(s)
@@ -888,6 +1012,8 @@ fn _ide_move_editor_cursor(state: IdeNativeState, target_row: i64, target_col: i
 
 pub fn ide_native_type(state: IdeNativeState, input_text: text) -> IdeNativeState:
     var s = state
+    if s.focused_target == "editor" and _ide_diagram(s).is_some():
+        return ide_native_rerender(s)
     if s.focused_target == "none":
         return ide_native_rerender(s)
     if input_text == "enter":
@@ -1095,6 +1221,19 @@ pub fn ide_native_handle_key_with_mods(state: IdeNativeState, keycode: i64, mods
         return (s, false, "")
     val shift_down = s.shift_held or ((mods & 1) != 0)
     val primary_accel = s.ctrl_held or s.meta_held or ((mods & 2) != 0) or ((mods & 8) != 0)
+    s.message = ""
+
+    if primary_accel and canon == CANON_S:
+        s = _ide_flush_ime_no_render(s).0
+        s.suppress_next_text = "s"
+        s.message = editor_save_active(s.session).message
+        return (ide_native_rerender(s), true, "")
+    if primary_accel and canon == CANON_T:
+        s = _ide_flush_ime_no_render(s).0
+        s.suppress_next_text = "t"
+        return (_ide_toggle_diagram_text(s), true, "")
+    if s.focused_target == "editor" and _ide_diagram(s).is_some():
+        return _ide_diagram_key(s, canon, shift_down, primary_accel)
 
     if primary_accel and canon == CANON_Z:
         val fl = _ide_flush_ime_no_render(s)

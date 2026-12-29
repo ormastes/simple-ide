@@ -1,0 +1,156 @@
+# Diagram documents in the native IDE window.
+#
+# Drives the window's own event entry points and reads the frame's pixels. The
+# editor pane starts at (254, 36), so the first node, at (40, 40) in the
+# diagram and 120 x 48 in size, covers (294, 76) to (414, 124).
+
+use std.spec
+use std.io_runtime.{file_read, file_write, file_delete}
+use std.editor.core.session.{EditSession}
+use std.editor.services.sdn_graph.{sdn_graph_parse}
+use app.ide.gui_native_host.{IdeNativeState, ide_native_state_new, ide_native_apply_event, ide_native_click}
+use nogc_sync_mut.ui.gui_renderer.{GuiWindowEvent, GUI_EVT_KEYBOARD, GUI_EVT_TEXT_INPUT,
+    GUI_EVT_MOUSE_BUTTON, GUI_EVT_MOUSE_MOVED, GUI_EVT_IME_PREEDIT}
+use common.ui.key_code.{CANON_S, CANON_T, CANON_Z, CANON_TAB, CANON_RIGHT, CANON_END}
+
+val SOURCE = "graph: g\na: A\nb: B\na -> b\n"
+val NODE_FILL: u32 = 0xFFDBEAFEu32
+
+fn _event(kind: i64, keycode: i64, mods: i64, pressed: bool, x: f64, y: f64, typed: text) -> GuiWindowEvent:
+    GuiWindowEvent(native_id: 1, kind: kind, scancode: 0, keycode: keycode, btn: 0, pressed: pressed,
+        x: x, y: y, mods: mods, text_ch: typed)
+
+fn _send(state: IdeNativeState, event: GuiWindowEvent) -> IdeNativeState:
+    ide_native_apply_event(state, event, "").0
+
+fn _key(state: IdeNativeState, keycode: i64, mods: i64) -> IdeNativeState:
+    _send(state, _event(GUI_EVT_KEYBOARD, keycode, mods, true, 0.0, 0.0, ""))
+
+fn _type(state: IdeNativeState, typed: text) -> IdeNativeState:
+    _send(state, _event(GUI_EVT_TEXT_INPUT, 0, 0, true, 0.0, 0.0, typed))
+
+fn _open(path: text, content: text) -> IdeNativeState:
+    file_write(path, content)
+    var session = EditSession.new()
+    session.open_file(path)
+    ide_native_state_new(session, "editor", "software")
+
+fn _pixel(state: IdeNativeState, x: i64, y: i64) -> u32:
+    state.last_frame.pixels[y * 960 + x]
+
+fn _buffer(state: IdeNativeState) -> text:
+    state.session.active_buffer().full_text()
+
+fn _place(source: text, id: text) -> text:
+    for node in sdn_graph_parse(source).nodes:
+        if node.id == id:
+            if val at = node.position:
+                return "{at.x},{at.y}"
+            return "auto"
+    "absent"
+
+describe "diagram documents in the native IDE window":
+
+    it "draws the node boxes in the editor pane":
+        val path = "ide_diagram_spec_draw.sdn"
+        val state = _open(path, SOURCE)
+        expect(state.message).to_equal("diagram: 2 nodes, 1 edges")
+        # Inside a, between a and b, inside b (x 494..614), below a.
+        expect(_pixel(state, 300, 80)).to_equal(NODE_FILL)
+        expect(_pixel(state, 454, 80) == NODE_FILL).to_equal(false)
+        expect(_pixel(state, 500, 80)).to_equal(NODE_FILL)
+        expect(_pixel(state, 300, 130) == NODE_FILL).to_equal(false)
+        file_delete(path)
+
+    it "keeps a plain SDN file in the text editor without a message":
+        val path = "ide_diagram_spec_plain.sdn"
+        val state = _open(path, "package:\n  name: demo\n")
+        expect(state.message).to_equal("")
+        expect(state.diagram_host.is_none()).to_equal(true)
+        expect(_buffer(_type(state, "x"))).to_equal("xpackage:\n  name: demo\n")
+        file_delete(path)
+
+    it "shows a refused diagram as text with a message":
+        val path = "ide_diagram_spec_refused.sdn"
+        val source = "graph: g\na: A\na: B\n"
+        val state = _open(path, source)
+        expect(state.message).to_equal("opened as text: node 'a' is declared twice")
+        expect(_buffer(_type(state, "#"))).to_equal("#" + source)
+        file_delete(path)
+
+    it "selects and drags a node with the mouse as one undo step, and redraws it":
+        val path = "ide_diagram_spec_drag.sdn"
+        var state = _open(path, SOURCE)
+        state = _send(state, _event(GUI_EVT_MOUSE_BUTTON, 0, 0, true, 304.0, 86.0, ""))
+        expect(state.message).to_equal("selected a")
+        state = _send(state, _event(GUI_EVT_MOUSE_MOVED, 0, 0, false, 310.0, 100.0, ""))
+        state = _send(state, _event(GUI_EVT_MOUSE_MOVED, 0, 0, false, 304.0, 286.0, ""))
+        state = _send(state, _event(GUI_EVT_MOUSE_BUTTON, 0, 0, false, 304.0, 286.0, ""))
+        expect(_place(_buffer(state), "a")).to_equal("40,240")
+        expect(_pixel(state, 300, 80) == NODE_FILL).to_equal(false)
+        expect(_pixel(state, 300, 280)).to_equal(NODE_FILL)
+        state = _key(state, CANON_Z, 2)
+        expect(_buffer(state)).to_equal(SOURCE)
+        file_delete(path)
+
+    it "does not move a node on a click with an unsteady hand":
+        val path = "ide_diagram_spec_click.sdn"
+        var state = _open(path, SOURCE)
+        state = _send(state, _event(GUI_EVT_MOUSE_BUTTON, 0, 0, true, 304.0, 86.0, ""))
+        state = _send(state, _event(GUI_EVT_MOUSE_MOVED, 0, 0, false, 305.0, 88.0, ""))
+        state = _send(state, _event(GUI_EVT_MOUSE_BUTTON, 0, 0, false, 305.0, 88.0, ""))
+        expect(_buffer(state)).to_equal(SOURCE)
+        # A click from the control server has no release event.
+        state = ide_native_click(state, 304, 86).0
+        state = _send(state, _event(GUI_EVT_MOUSE_MOVED, 0, 0, false, 304.0, 286.0, ""))
+        state = _send(state, _event(GUI_EVT_MOUSE_BUTTON, 0, 0, false, 304.0, 286.0, ""))
+        expect(_buffer(state)).to_equal(SOURCE)
+        file_delete(path)
+
+    it "moves by arrow key and saves with Ctrl+S":
+        val path = "ide_diagram_spec_save.sdn"
+        var state = _open(path, SOURCE)
+        state = _key(state, CANON_TAB, 0)
+        state = _key(state, CANON_RIGHT, 0)
+        expect(file_read(path)).to_equal(SOURCE)
+        state = _key(state, CANON_S, 2)
+        expect(state.message).to_equal("saved")
+        expect(_place(file_read(path), "a")).to_equal("48,40")
+        file_delete(path)
+
+    it "undoes diagram edits before older typing after Ctrl+T":
+        val path = "ide_diagram_spec_undo.sdn"
+        var state = _key(_open(path, SOURCE), CANON_T, 2)
+        state = _type(_key(state, CANON_END, 0), "2")
+        val typed = "graph: g2\na: A\nb: B\na -> b\n"
+        expect(_buffer(state)).to_equal(typed)
+        state = _key(state, CANON_T, 2)
+        state = _key(_key(state, CANON_TAB, 0), CANON_RIGHT, 0)
+        expect(_place(_buffer(state), "a")).to_equal("48,40")
+        state = _key(state, CANON_T, 2)
+        state = _key(state, CANON_Z, 2)
+        expect(_buffer(state)).to_equal(typed)
+        state = _key(state, CANON_Z, 2)
+        expect(_buffer(state)).to_equal(SOURCE)
+        file_delete(path)
+
+    it "never types into the text behind a diagram":
+        val path = "ide_diagram_spec_type.sdn"
+        var state = _open(path, SOURCE)
+        state = _type(state, "x")
+        state = _send(state, _event(GUI_EVT_IME_PREEDIT, 0, 0, false, 0.0, 0.0, "ko"))
+        state = _key(state, CANON_TAB, 0)
+        expect(_buffer(state)).to_equal(SOURCE)
+        expect(state.ime_allowed).to_equal(false)
+        file_delete(path)
+
+    it "switches to text and back with Ctrl+T":
+        val path = "ide_diagram_spec_toggle.sdn"
+        var state = _key(_open(path, SOURCE), CANON_T, 2)
+        expect(_pixel(state, 300, 80) == NODE_FILL).to_equal(false)
+        state = _type(state, "#")
+        expect(_buffer(state)).to_equal("#" + SOURCE)
+        state = _key(state, CANON_Z, 2)
+        state = _key(state, CANON_T, 2)
+        expect(_pixel(state, 300, 80)).to_equal(NODE_FILL)
+        file_delete(path)

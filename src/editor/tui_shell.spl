@@ -24,6 +24,9 @@ use std.editor.view.lsp_result_panel.*
 use std.editor.view.wiki_panel.*
 use app.editor.editor_controller.*
 use app.editor.editor_controller_types.*
+use app.editor.editor_ctrl_core.{ctrl_sync_diagrams}
+use app.editor.diagram_viewport.{DiagramView}
+use std.editor.services.sdn_graph_ascii.{sdn_graph_render_ascii}
 use app.editor.tui_shell_panels.*
 use app.editor.ide_a2ui_shell_render.{ide_a2ui_resolve_view_id}
 use app.editor.profile_plan.{profile_apply, profile_sync_context, shell_view_ids}
@@ -79,6 +82,7 @@ pub fn editor_tui_run_profile(session: EditSession, profile: text):
         ctrl._poll_inlay_hint_refresh_after(100)
         ctrl._poll_debug_dap_client()
         ctrl._poll_build()
+        ctrl_sync_diagrams(ctrl)
         _tui_render_frame(ctrl, zones, size)
         terminal_flush()
 
@@ -129,6 +133,13 @@ fn _tui_render_frame(ctrl: EditorController, zones: LayoutZones, size: TerminalS
                 _tui_render_pane_content(pane_buf, rect.x, content_y, rect.w, content_h, line_num_width, pane_path, pane_diags, ctrl.config.theme)
             ri = ri + 1
         _tui_render_split_borders(ctrl.session.layout.tree, rects, ctrl.session.layout.active_group_id, zones.editor_x, zones.editor_y, zones.editor_w, zones.editor_h)
+    elif val view = ctrl.diagrams.active(ctrl.session):
+        val lines = tui_diagram_lines(view)
+        var row = 0
+        while row < zones.editor_h:
+            terminal_move_cursor(zones.editor_y + row, zones.editor_x)
+            terminal_write(if row < lines.len() then lines[row] else: "~")
+            row = row + 1
     else:
         val active_doc = ctrl.session.active_document()
         var buffer: EditorBuffer = nil
@@ -161,6 +172,16 @@ fn _tui_render_frame(ctrl: EditorController, zones: LayoutZones, size: TerminalS
     _tui_render_command_line(ctrl, zones)
     _tui_render_cursor(ctrl, cursor_buffer, zones, line_num_width)
 
+
+# A diagram as characters: the graph, then the places a terminal cannot draw.
+fn tui_diagram_lines(view: DiagramView) -> [text]:
+    val graph = view.session.graph
+    var lines = sdn_graph_render_ascii(graph, "", graph.direction).split("\n")
+    for node in graph.nodes:
+        val mark = if view.session.selected_nodes.contains(node.id) then "> " else: "  "
+        val place = if val at = node.position: "{at.x},{at.y}" else: "automatic"
+        lines.push(mark + node.id + "  " + place)
+    lines
 
 fn _tui_render_single_pane(buffer: EditorBuffer, x: i64, y: i64, w: i64, h: i64, line_num_width: i64, path: text, diagnostics: [EditorDiagnostic], theme: text):
     var row = 0

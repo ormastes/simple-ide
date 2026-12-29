@@ -9,6 +9,7 @@ use std.gc_async_mut.gpu.engine2d.engine.{Engine2D, engine2d_sfnt_resolve_path}
 use std.gc_async_mut.gpu.engine2d.color.{rgb, rgba}
 use std.io_runtime.{env_get, file_exists}
 use nogc_sync_mut.ui.studio_text_buffer.{StudioTextBuffer, stb_clamp, stb_cp_len}
+use app.editor.diagram_draw.{DiagramDraw}
 
 # reason: IME preedit & search overlay state passed from native IDE host to frame renderer
 @allow(primitive_api)
@@ -21,6 +22,10 @@ pub struct IdeGuiOverlay:
     search_cursor: i64
     search_sel_start: i64
     search_sel_end: i64
+    # Shown in place of the text when the active document is a diagram.
+    diagram: [DiagramDraw]?
+    # Last message for the user, in the status bar.
+    message: text
 
 impl IdeGuiOverlay:
     static fn empty() -> IdeGuiOverlay:
@@ -32,7 +37,9 @@ impl IdeGuiOverlay:
             search_query: "",
             search_cursor: 0,
             search_sel_start: 0,
-            search_sel_end: 0
+            search_sel_end: 0,
+            diagram: None,
+            message: ""
         )
 
 @allow(primitive_api)
@@ -186,6 +193,30 @@ class IdeGuiFrameEngine:
             self.release()
         frame
 
+# reason: pane origin in frame pixels, as everywhere in this renderer
+@allow(primitive_api)
+fn _ide_draw_diagram(mut eng: Engine2D, sfnt_path: text, items: [DiagramDraw], left: i32, top: i32):
+    val ink = rgb(31, 41, 55)
+    val on_pane = rgb(219, 228, 243)
+    for item in items:
+        match item:
+            case DiagramDraw.Line(from, to, kind):
+                eng.draw_line(left + from.x as i32, top + from.y as i32, left + to.x as i32, top + to.y as i32, _ide_edge_color(kind), 2)
+            case DiagramDraw.Arrow(tip, a, b, kind):
+                eng.draw_triangle_filled(left + tip.x as i32, top + tip.y as i32, left + a.x as i32, top + a.y as i32, left + b.x as i32, top + b.y as i32, _ide_edge_color(kind))
+            case DiagramDraw.Node(area, selected):
+                val x = left + area.x as i32
+                val y = top + area.y as i32
+                eng.draw_rect_filled(x, y, area.w as i32, area.h as i32, rgb(219, 234, 254))
+                eng.draw_rect_thick(x, y, area.w as i32, area.h as i32, if selected: rgb(245, 158, 11) else: ink, if selected: 3 else: 1)
+            case DiagramDraw.NodeLabel(at, content):
+                _ide_draw_text(eng, sfnt_path, left + at.x as i32, top + at.y as i32, content, ink, 13)
+            case DiagramDraw.EdgeLabel(at, content):
+                _ide_draw_text(eng, sfnt_path, left + at.x as i32, top + at.y as i32, content, on_pane, 13)
+
+fn _ide_edge_color(kind: text) -> u32:
+    if kind == "forbidden": rgb(248, 113, 113) else: rgb(148, 163, 184)
+
 # reason: frame extent in pixels, matching ide_render_gui_frame
 @allow(primitive_api)
 fn _ide_draw_gui_frame(mut eng: Engine2D, session: EditSession, profile: text, rw: i32, rh: i32, overlay: IdeGuiOverlay) -> IdeGuiFrame:
@@ -333,18 +364,20 @@ fn _ide_draw_gui_frame(mut eng: Engine2D, session: EditSession, profile: text, r
     val ed_y: i32 = tab_h
     val ed_h: i32 = body_h - tab_h
     eng.draw_rect_filled(main_x, ed_y, main_w, ed_h, bg_editor)
-    eng.draw_rect_filled(main_x, ed_y, gutter_w, ed_h, bg_gutter)
-    eng.draw_rect_filled(main_x + gutter_w - 1, ed_y, 1, ed_h, border_col)
+    val shows_text = overlay.diagram.is_none()
+    if shows_text:
+        eng.draw_rect_filled(main_x, ed_y, gutter_w, ed_h, bg_gutter)
+        eng.draw_rect_filled(main_x + gutter_w - 1, ed_y, 1, ed_h, border_col)
 
     val active_doc = session.active_document()
     val buf = session.active_buffer()
     val max_code_lines: i64 = if ((ed_h - 20) / 24) > 14: ((ed_h - 20) / 24) as i64 else: 14
-    var code_lines = buf.lines_window(0, max_code_lines)
+    var code_lines: [text] = if shows_text: buf.lines_window(0, max_code_lines) else: []
     var has_real_text = false
     for cl in code_lines:
         if cl.trim() != "":
             has_real_text = true
-    if not has_real_text:
+    if shows_text and not has_real_text:
         code_lines = [
             "# Simple IDE (" + prof_label + " profile)",
             "fn main() -> i64:",
@@ -414,6 +447,8 @@ fn _ide_draw_gui_frame(mut eng: Engine2D, session: EditSession, profile: text, r
             eng.draw_rect_filled(caret_x, cy, 2, line_step - 4, accent_blue)
         cy = cy + line_step
         row_idx = row_idx + 1
+    if val items = overlay.diagram:
+        _ide_draw_diagram(eng, sfnt_path, items, main_x, ed_y)
     eng.clear_clip()
 
     # Bottom Status Bar
@@ -421,7 +456,11 @@ fn _ide_draw_gui_frame(mut eng: Engine2D, session: EditSession, profile: text, r
     eng.draw_rect_filled(0, stat_y, rw, status_h, primary_blue)
     val active_name = active_doc.display_name()
     val lang_name = active_doc.language_id
-    val left_stat = "IDE [" + prof_label + "]  " + _ide_fit_text(active_name, 24) + " (" + lang_name + ")  Ln " + (buf.cursor_row + 1).to_text() + ", Col " + (buf.cursor_col + 1).to_text()
+    var left_stat = "IDE [" + prof_label + "]  " + _ide_fit_text(active_name, 24) + " (" + lang_name + ")"
+    if shows_text:
+        left_stat = left_stat + "  Ln " + (buf.cursor_row + 1).to_text() + ", Col " + (buf.cursor_col + 1).to_text()
+    if overlay.message != "":
+        left_stat = left_stat + "  " + _ide_fit_text(overlay.message, 60)
     _ide_draw_text(eng, sfnt_path, 14, stat_y + 6, left_stat, rgb(255, 255, 255), 11)
     _ide_draw_text(eng, sfnt_path, rw - 130, stat_y + 6, "UTF-8  Tabs:" + session.documents.len().to_text(), rgb(224, 242, 254), 11)
 

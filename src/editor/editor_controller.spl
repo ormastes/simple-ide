@@ -39,9 +39,12 @@ use app.editor.editor_workspace_symbols.*
 use app.editor.editor_keymap_dispatch.*
 use app.editor.editor_layout.*
 use app.editor.md_dispatch.*
+# Two of the glob imports provide this name.
+use std.editor.extensions.builtin.md_commands.{md_buffer_content}
 use app.editor.editor_extension_roots.*
 use app.editor.editor_controller_types.*
 use app.editor.ide_a2ui_shell_render.{ide_a2ui_poll_watcher_into_status}
+use app.editor.diagram_viewport.{DiagramViewports}
 
 use std.io_runtime.{time_now_monotonic_ms}
 use std.nogc_sync_mut.io.process_ops.{OwnedProcessLease}
@@ -175,6 +178,7 @@ class EditorController:
     simple_lsp_state: SimpleLspState
     a2ui_host: IdeA2uiHost
     a2ui_watcher: IdeA2uiFileWatchCoordinator
+    diagrams: DiagramViewports
 
 impl EditorController:
 
@@ -253,7 +257,8 @@ impl EditorController:
             md_lsp_state: md_lsp_state_new("."),
             simple_lsp_state: simple_lsp_state_new("."),
             a2ui_host: IdeA2uiHost.create(),
-            a2ui_watcher: IdeA2uiFileWatchCoordinator.create()
+            a2ui_watcher: IdeA2uiFileWatchCoordinator.create(),
+            diagrams: DiagramViewports.new()
         )
 
 
@@ -279,6 +284,13 @@ impl EditorController:
         me.session.status_message = session.status_message
 
     me handle_key(key: text, rects: [SplitRect]) -> EditorAction:
+        val action = me._handle_editor_key(key, rects)
+        # A key can open or close a document.
+        if val message = ctrl_sync_diagrams(me):
+            return EditorAction(redraw: true, quit: action.quit, status_msg: message)
+        action
+
+    me _handle_editor_key(key: text, rects: [SplitRect]) -> EditorAction:
         val key_text = key
         if me.session.mode == editor_mode_insert():
             return me._dispatch_insert_key(key_text)
@@ -2853,6 +2865,7 @@ impl EditorController:
         me.extension_host.activate_language(doc.language_id)
         me.extension_host.emit_event("onDidOpenTextDocument", doc.path())
         me.extension_host.emit_event("onLanguage:" + doc.language_id, doc.path())
+        ctrl_sync_diagrams(me)
         val buffer = me.session.buffers[me.session.active_index]
         val content = md_buffer_content(buffer)
         if doc.language_id == "markdown":

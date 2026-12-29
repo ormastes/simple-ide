@@ -1,0 +1,70 @@
+# Draw list of a diagram pane.
+#
+# Expected values are worked out by hand from the layout rule: a short label
+# gives a 120 x 48 box, the first layer starts at (40, 40), and the next one
+# starts 80 pixels after the first one ends.
+
+use std.spec
+use std.editor.services.sdn_graph.{SdnGraphPoint}
+use std.editor.services.sdn_graph_edit.{SdnGraphSession, sdn_session_open, sdn_session_select}
+use app.editor.diagram_draw.{DiagramDraw, diagram_draw_list, diagram_node_at}
+
+fn _pane() -> SdnGraphPoint:
+    SdnGraphPoint(x: 654, y: 538)
+
+fn _at(x: i64, y: i64) -> SdnGraphPoint:
+    SdnGraphPoint(x: x, y: y)
+
+fn _opened(source: text) -> SdnGraphSession:
+    sdn_session_open(source).unwrap()
+
+fn _line(item: DiagramDraw) -> text:
+    match item:
+        case DiagramDraw.Line(from, to, kind): "line {from.x},{from.y} {to.x},{to.y} {kind}"
+        case DiagramDraw.Arrow(tip, left, right, kind): "arrow {tip.x},{tip.y} {left.x},{left.y} {right.x},{right.y} {kind}"
+        case DiagramDraw.Node(area, selected): "node {area.x},{area.y} {area.w}x{area.h} {selected}"
+        case DiagramDraw.NodeLabel(at, content): "label {at.x},{at.y} {content}"
+        case DiagramDraw.EdgeLabel(at, content): "edge label {at.x},{at.y} {content}"
+
+fn _lines(session: SdnGraphSession) -> [text]:
+    var out: [text] = []
+    for item in diagram_draw_list(session, _pane()):
+        out.push(_line(item))
+    out
+
+describe "diagram draw list":
+
+    it "draws a lone node at the layout origin with a centred label":
+        # Box (40,40) 120x48; centre (100,64); one 8 px character, 16 px line.
+        expect(_lines(_opened("graph: g\na: A\n"))).to_equal(["node 40,40 120x48 false", "label 96,56 A"])
+
+    it "draws an edge from border to border with an arrowhead, below the nodes":
+        # b starts at 40 + 120 + 80 = 240. The edge runs along y = 64.
+        expect(_lines(_opened("graph: g\na: A\nb: B\na -> b\n"))).to_equal([
+            "line 160,64 240,64 normal", "arrow 240,64 230,69 230,59 normal",
+            "node 40,40 120x48 false", "label 96,56 A",
+            "node 240,40 120x48 false", "label 296,56 B"])
+
+    it "draws an edge to the same node as a loop with its label beside it":
+        # Right side x = 160, middle y = 64; the loop is 24 wide and 20 high.
+        expect(_lines(_opened("graph: g\na: A\na -> a: r\n"))).to_equal([
+            "line 160,54 184,54 normal", "line 184,54 184,74 normal", "line 184,74 160,74 normal",
+            "arrow 160,74 170,69 170,79 normal", "edge label 188,56 r",
+            "node 40,40 120x48 false", "label 96,56 A"])
+
+    it "marks the selected node":
+        val session = sdn_session_select(_opened("graph: g\na: A\n"), ["a"], []).unwrap()
+        expect(_lines(session)[0]).to_equal("node 40,40 120x48 true")
+
+    it "scrolls so that a selected node outside the pane becomes visible":
+        # Box at x 1000..1120; the pane ends at 654, with 40 px margin the
+        # origin moves by 1120 + 40 - 654 = 506, so the box is drawn at 494.
+        val source = "graph: g\n\nnodes |id, label, css, role, shape, x, y|\n    a, A, , , , 0, 0\n    b, B, , , , 1000, 40\n"
+        val session = sdn_session_select(_opened(source), ["b"], []).unwrap()
+        expect(_lines(session)[2]).to_equal("node 494,40 120x48 true")
+
+    it "finds the node under a pane position":
+        val session = _opened("graph: g\na: A\nb: B\n")
+        expect(diagram_node_at(session, _pane(), _at(41, 41)).unwrap_or("none")).to_equal("a")
+        expect(diagram_node_at(session, _pane(), _at(39, 41)).unwrap_or("none")).to_equal("none")
+        expect(diagram_node_at(session, _pane(), _at(160, 41)).unwrap_or("none")).to_equal("none")

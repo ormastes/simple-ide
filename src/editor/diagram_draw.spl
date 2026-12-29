@@ -1,0 +1,134 @@
+# Draw list of a diagram pane.
+#
+# Turns a diagram edit session into lines, arrowheads, node boxes and labels in
+# pane pixels, back to front. Pure: no drawing surface and no extension host, so
+# a renderer can use it without loading either. Every node shape is a rectangle.
+
+use std.editor.services.sdn_graph.{SdnGraphPoint}
+use std.editor.services.sdn_graph_edit.{SdnGraphSession}
+use std.editor.services.sdn_graph_layout.{SdnGraphBox, sdn_graph_layout}
+
+val DGD_MARGIN = 40
+val DGD_CHAR_W = 8
+val DGD_LINE_H = 16
+val DGD_ARROW_LENGTH = 10
+val DGD_ARROW_HALF_WIDTH = 5
+val DGD_LOOP = 24
+
+pub enum DiagramDraw:
+    Line(from: SdnGraphPoint, to: SdnGraphPoint, kind: text)
+    Arrow(tip: SdnGraphPoint, left: SdnGraphPoint, right: SdnGraphPoint, kind: text)
+    Node(area: SdnGraphBox, selected: bool)
+    # `at` is the top-left corner of the text.
+    NodeLabel(at: SdnGraphPoint, content: text)
+    EdgeLabel(at: SdnGraphPoint, content: text)
+
+# `pane` is the size of the pane.
+pub fn diagram_draw_list(session: SdnGraphSession, pane: SdnGraphPoint) -> [DiagramDraw]:
+    val boxes = _dgd_boxes(session, pane)
+    val nodes = session.graph.nodes
+    var out: [DiagramDraw] = []
+    for edge in session.graph.edges:
+        val a = boxes[_dgd_index(session, edge.from_id)]
+        val b = boxes[_dgd_index(session, edge.to_id)]
+        var start = _dgd_border(a, _dgd_center(b))
+        var end = _dgd_border(b, _dgd_center(a))
+        if edge.from_id == edge.to_id:
+            # A loop on the right side of the node.
+            val right = a.x + a.w
+            val middle = a.y + a.h / 2
+            val far = SdnGraphPoint(x: right + DGD_LOOP, y: middle - 10)
+            out.push(DiagramDraw.Line(from: SdnGraphPoint(x: right, y: middle - 10), to: far, kind: edge.kind))
+            start = SdnGraphPoint(x: right + DGD_LOOP, y: middle + 10)
+            out.push(DiagramDraw.Line(from: far, to: start, kind: edge.kind))
+            end = SdnGraphPoint(x: right, y: middle + 10)
+        out.push(DiagramDraw.Line(from: start, to: end, kind: edge.kind))
+        val dx = end.x - start.x
+        val dy = end.y - start.y
+        val length = _dgd_isqrt(dx * dx + dy * dy)
+        if length > 0:
+            val base_x = end.x - dx * DGD_ARROW_LENGTH / length
+            val base_y = end.y - dy * DGD_ARROW_LENGTH / length
+            val side_x = 0 - dy * DGD_ARROW_HALF_WIDTH / length
+            val side_y = dx * DGD_ARROW_HALF_WIDTH / length
+            out.push(DiagramDraw.Arrow(tip: end, left: SdnGraphPoint(x: base_x + side_x, y: base_y + side_y),
+                right: SdnGraphPoint(x: base_x - side_x, y: base_y - side_y), kind: edge.kind))
+        if edge.label != "":
+            val beside_loop = SdnGraphPoint(x: a.x + a.w + DGD_LOOP + 4, y: a.y + a.h / 2 - DGD_LINE_H / 2)
+            val above_line = _dgd_text_at(SdnGraphPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 - DGD_LINE_H / 2 - 2), edge.label)
+            out.push(DiagramDraw.EdgeLabel(at: if edge.from_id == edge.to_id then beside_loop else: above_line, content: edge.label))
+    var i = 0
+    while i < boxes.len():
+        out.push(DiagramDraw.Node(area: boxes[i], selected: session.selected_nodes.contains(nodes[i].id)))
+        out.push(DiagramDraw.NodeLabel(at: _dgd_text_at(_dgd_center(boxes[i]), nodes[i].label), content: nodes[i].label))
+        i = i + 1
+    out
+
+# The topmost node at a pane position.
+pub fn diagram_node_at(session: SdnGraphSession, pane: SdnGraphPoint, at: SdnGraphPoint) -> text?:
+    val boxes = _dgd_boxes(session, pane)
+    var i = boxes.len() - 1
+    while i >= 0:
+        val b = boxes[i]
+        if at.x >= b.x and at.x < b.x + b.w and at.y >= b.y and at.y < b.y + b.h:
+            return Some(session.graph.nodes[i].id)
+        i = i - 1
+    None
+
+# Node boxes in pane pixels. The view starts at the diagram origin, or further
+# out when a node lies there, and scrolls to show the first selected node.
+fn _dgd_boxes(session: SdnGraphSession, pane: SdnGraphPoint) -> [SdnGraphBox]:
+    val boxes = sdn_graph_layout(session.graph)
+    var left = 0
+    var top = 0
+    for b in boxes:
+        if b.x < left:
+            left = b.x - DGD_MARGIN
+        if b.y < top:
+            top = b.y - DGD_MARGIN
+    if session.selected_nodes.len() > 0:
+        val b = boxes[_dgd_index(session, session.selected_nodes[0])]
+        if b.x + b.w > left + pane.x:
+            left = b.x + b.w + DGD_MARGIN - pane.x
+        if b.y + b.h > top + pane.y:
+            top = b.y + b.h + DGD_MARGIN - pane.y
+    var out: [SdnGraphBox] = []
+    for b in boxes:
+        out.push(SdnGraphBox(x: b.x - left, y: b.y - top, w: b.w, h: b.h))
+    out
+
+fn _dgd_text_at(center: SdnGraphPoint, content: text) -> SdnGraphPoint:
+    SdnGraphPoint(x: center.x - content.len() * DGD_CHAR_W / 2, y: center.y - DGD_LINE_H / 2)
+
+fn _dgd_center(b: SdnGraphBox) -> SdnGraphPoint:
+    SdnGraphPoint(x: b.x + b.w / 2, y: b.y + b.h / 2)
+
+# Where the line from the centre of `b` towards `target` leaves the box.
+fn _dgd_border(b: SdnGraphBox, target: SdnGraphPoint) -> SdnGraphPoint:
+    val c = _dgd_center(b)
+    val dx = target.x - c.x
+    val dy = target.y - c.y
+    val across = (if dx < 0 then 0 - dx else: dx) * b.h
+    val down = (if dy < 0 then 0 - dy else: dy) * b.w
+    val reach = if across > down then across else: down
+    if reach == 0:
+        return c
+    SdnGraphPoint(x: c.x + dx * b.w * b.h / (2 * reach), y: c.y + dy * b.w * b.h / (2 * reach))
+
+# A session gives every edge end a node, so the search always finds one.
+fn _dgd_index(session: SdnGraphSession, id: text) -> i64:
+    var i = 0
+    while session.graph.nodes[i].id != id:
+        i = i + 1
+    i
+
+# Largest integer whose square is not above `n` (Newton).
+fn _dgd_isqrt(n: i64) -> i64:
+    var x = n
+    var y = (x + 1) / 2
+    while y < x:
+        x = y
+        y = (x + n / x) / 2
+    x
+
+export DiagramDraw, diagram_draw_list, diagram_node_at
