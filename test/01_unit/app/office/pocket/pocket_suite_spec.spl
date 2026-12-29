@@ -90,6 +90,9 @@ describe "Pocket Office library":
         expect(_run(dir, [["import", "a.exe", base64_encode_bytes("x".bytes())]])[0]).to_equal("error")
         expect(_run(dir, [["import", "a.docx", base64_encode_bytes("x".bytes())]])[0]).to_equal("error")
         expect(_run(dir, [["import", "a.md", "not base64!"]])[0]).to_equal("error")
+        # "caf\u{E9}" in Latin-1, and "a" in UTF-16 with its byte order mark
+        expect(_run(dir, [["import", "a.csv", "Y2Fm6Q=="]])[1]).to_contain("not UTF-8")
+        expect(_run(dir, [["import", "a.txt", "//5hAA=="]])[1]).to_contain("not UTF-8")
 
 describe "Simple Office store update notice":
     it "shows a new build once, in a later session, and keeps quiet afterwards":

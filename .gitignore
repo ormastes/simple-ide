@@ -6,3 +6,4 @@ platform/mobile/tauri/src-tauri/target/
 *.log
 .DS_Store
 platform/mobile/tauri/src-tauri/engine/
+platform/mobile/tauri/src-tauri/.cargo/

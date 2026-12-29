@@ -83,7 +83,7 @@ class UpdatePlugin(private val activity: Activity) : Plugin(activity) {
         }
         waiting = listener
         play.registerListener(listener)
-        play.startUpdateFlow(info, activity, flexible)
+        play.startUpdateFlow(info, invoke.activity ?: activity, flexible)
           .addOnSuccessListener { result -> if (result != Activity.RESULT_OK) answer("") }
           .addOnFailureListener { answer("") }
       }
