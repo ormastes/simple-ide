@@ -231,7 +231,9 @@ describe "paint documents without losing work":
         save_paint_file(path, doc.with_active_layer(doc.layers[0].layer_id))
         val bench = _reopen(path)
         val view = _view(bench)
-        val before = paint_image(view)
+        # A copy: a compiled program changes the array of the view in place.
+        var before: [u32] = []
+        for pixel in paint_image(view): before.push(pixel)
         # From the canvas edge across the edge of the mask.
         _act(bench, [PaintAction.Tool(tool: DrawingTool.PencilTool), PaintAction.Size(pixels: 3.0),
             PaintAction.Press(at: _at(0, 0)), PaintAction.Drag(at: _at(23, 19)), PaintAction.Release])
