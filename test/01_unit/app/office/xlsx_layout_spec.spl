@@ -70,3 +70,10 @@ describe "XLSX layout":
         val ws = "<worksheet><sheetData/><mergeCells count=\"1\"><mergeCell ref=\"A1:B1\"/></mergeCells></worksheet>"
         val z = zip_write_stored([zip_text_file("xl/workbook.xml", wb), zip_text_file("xl/_rels/workbook.xml.rels", rels), zip_text_file("xl/worksheets/sheet1.xml", ws)])
         expect(xlsx_layout(z, 100, 20).lost).to_equal(["merged cells"])
+
+    it "names what the workbook and style parts have that Sheets cannot keep":
+        val wb = "<workbook><sheets><sheet name=\"S\" sheetId=\"1\" state=\"hidden\" r:id=\"rId1\"/></sheets><definedNames><definedName name=\"N\">S!A1</definedName></definedNames></workbook>"
+        val rels = "<Relationships><Relationship Id=\"rId1\" Target=\"worksheets/sheet1.xml\"/></Relationships>"
+        val styles = "<styleSheet><borders><border><left/></border><border><left style=\"thin\"/></border></borders></styleSheet>"
+        val z = zip_write_stored([zip_text_file("xl/workbook.xml", wb), zip_text_file("xl/_rels/workbook.xml.rels", rels), zip_text_file("xl/worksheets/sheet1.xml", "<worksheet><sheetData/></worksheet>"), zip_text_file("xl/styles.xml", styles)])
+        expect(xlsx_layout(z, 100, 20).lost).to_equal(["named ranges", "hidden sheets", "cell borders"])

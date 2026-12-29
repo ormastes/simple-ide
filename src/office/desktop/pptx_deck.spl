@@ -382,7 +382,9 @@ fn placeholder_box(xml: text, kind: text, idx: text, theme: Theme) -> (i64, i64,
 fn text_of(xml: text) -> text:
     var lines: [text] = []
     val ps = xml.replace("<a:p/>", "<a:p></a:p>").split("</a:p>")
-    for p in ps[0:ps.len() - 1]:
+    # By index: a slice of a list that is not used again loses its text in compiled builds.
+    for i in 0..ps.len() - 1:
+        val p = ps[i]
         var line = ""
         for piece in p.replace("<a:br>", "<a:t>\n</a:t>").replace("<a:br/>", "<a:t>\n</a:t>").split("<a:t>"):
             if piece.contains("</a:t>"):
@@ -393,11 +395,12 @@ fn text_of(xml: text) -> text:
 fn rows_of(xml: text) -> text:
     var out: [text] = []
     val trs = xml.split("</a:tr>")
-    for tr in trs[0:trs.len() - 1]:
+    # By index: a slice of a list that is not used again loses its text in compiled builds.
+    for i in 0..trs.len() - 1:
         var cells: [text] = []
-        val tcs = tr.split("</a:tc>")
-        for tc in tcs[0:tcs.len() - 1]:
-            cells.push(text_of(tc).replace("\n", " ").replace("|", "¦"))
+        val tcs = trs[i].split("</a:tc>")
+        for k in 0..tcs.len() - 1:
+            cells.push(text_of(tcs[k]).replace("\n", " ").replace("|", "¦"))
         out.push("| " + cells.join(" | ") + " |")
         if out.len() == 1:
             out.push("|" + " --- |".repeat(cells.len()))

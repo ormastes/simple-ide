@@ -10,6 +10,7 @@ fi
 if "$client" "$port" snapshot 2>/dev/null | grep -q '"app"'; then
   echo "ERROR — nothing was checked (port $port is in use)"; exit 2
 fi
+here="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 dir="$(mktemp -d)" || exit 2
 trap '"$client" "$port" quit "{}" >/dev/null 2>&1; rm -rf "${dir:?}"' EXIT
 printf 'item,qty\npen,2\nbook,5\n' > "$dir/one.csv"
@@ -48,4 +49,27 @@ open -a "$app" "$dir/one.csv"; sleep 3
 press cmd:dlg:discard; sleep 1
 is "Don't save" '"document":"one.csv"' '"b2_value":"10"'
 grep -q '^Seoul,9' "$dir/two.csv" || { echo "wrong: discarded work was written"; bad=$((bad + 1)); }
+# Merged cells, which Sheets cannot keep: saving asks first.
+mkdir "$dir/merged"
+(cd "$dir/merged" && unzip -q "$here/fixtures/two_sheets.xlsx" &&
+  sed 's#</sheetData>#</sheetData><mergeCells count="1"><mergeCell ref="C1:D1"/></mergeCells>#' xl/worksheets/sheet1.xml > new && mv new xl/worksheets/sheet1.xml && zip -qr0 ../merged.xlsx .)
+cp "$dir/merged.xlsx" "$dir/before.xlsx"
+open -a "$app" "$dir/merged.xlsx"; sleep 3
+edit_b2 5
+press cmd:save
+is "warns about merged cells" '"dialog":"lossy"' 'merged cells'
+cmp -s "$dir/merged.xlsx" "$dir/before.xlsx" || { echo "wrong: merged.xlsx was written before asking"; bad=$((bad + 1)); }
+press cmd:dlg:cancel
+# Opening and saving keeps the text of slides and of tables in both formats.
+printf '제목\n\n- first point\n\n---\n\nTwo\n\n| a | b |\n| - | - |\n| 1 | 2 |\n' > "$dir/t.md"
+words() { unzip -p "$1" 'ppt/slides/slide*.xml' word/document.xml 2>/dev/null | grep -oE '<(a|w):t( [^>]*)?>[^<]+'; }
+for kind in slides:pptx word:docx; do
+  f="$dir/t.${kind#*:}"
+  "$app/Contents/MacOS/office" convert "${kind%:*}" "$dir/t.md" "$f" >/dev/null; words "$f" > "$dir/want"
+  open -a "$app" "$f"; sleep 3
+  "$client" "$port" command '{"command":"save"}' >/dev/null
+  is "saved t.${kind#*:}" "\"status\":\"Saved t.${kind#*:}\""
+  words "$f" > "$dir/got"
+  { [ -s "$dir/want" ] && cmp -s "$dir/want" "$dir/got"; } || { echo "wrong: t.${kind#*:} lost text"; bad=$((bad + 1)); }
+done
 if [ "$bad" = 0 ]; then echo "PASS — $n window state(s) checked"; else echo "FAIL — $bad problem(s) in $n window state(s)"; exit 1; fi

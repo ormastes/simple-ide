@@ -14,11 +14,8 @@ use app.office.sheets.spreadsheet.{Sheet}
 use app.office.sheets.cell.{cell_input_backspace, cell_display_text, CellRef, cell_ref_to_string, parse_cell_ref, col_to_letter}
 use common.ui.spreadsheet_grid.{spreadsheet_grid_default_metrics, spreadsheet_grid_width}
 use app.office.sheets.grid_render.{office_grid_body}
-use app.office.file_formats.{parse_csv_sheet, sheet_to_csv, recalculate_formula_cells}
-use app.office.odf_ooxml.{ods_bytes_to_sheet, xlsx_bytes_to_sheet, sheet_to_ods_bytes, sheet_to_xlsx_bytes}
-use app.office.odf_export.{sheet_to_fods}
-use std.io_runtime.{write_file, read_file, file_exists}
-use std.nogc_sync_mut.sffi.io.{file_read_bytes, file_write_bytes}
+use app.office.file_formats.{recalculate_formula_cells}
+use app.office.sheets.sheet_io.{sheet_load, sheet_save_problem}
 use std.common.string_core.{char_from_code}
 use std.common.encoding.utf8.{text_truncate_bytes}
 use app.office.gui.{SheetGuiSession, SheetGuiView, session_new, sheet_gui_view_with_selection, office_gui_sheet_session_pixels, office_gui_non_background_pixel_count, office_gui_frame_width, office_gui_frame_height, run_gui_live_step, SlideGuiSession, SlideGuiView, slide_session_new, slide_session_view, slide_gui_step, office_gui_slide_pixels}
@@ -91,30 +88,12 @@ fn _pad(s: text, w: i32) -> text:
     out
 
 fn editor_load_sheet(path: text) -> Sheet:
-    """Load csv/.ods/.xlsx by extension; missing file yields an empty sheet."""
-    if not file_exists(path):
-        return Sheet.new(path)
-    if path.ends_with(".ods"):
-        val b = file_read_bytes(path)
-        if b != nil:
-            return ods_bytes_to_sheet(b, path)
-        return Sheet.new(path)
-    if path.ends_with(".xlsx"):
-        val b = file_read_bytes(path)
-        if b != nil:
-            return xlsx_bytes_to_sheet(b, path)
-        return Sheet.new(path)
-    parse_csv_sheet(read_file(path), path)
+    """Load a sheet by extension; missing file yields an empty sheet."""
+    sheet_load(path)
 
-fn editor_save_sheet(sheet: Sheet, path: text) -> bool:
-    """Save to csv/.fods/.ods/.xlsx by extension."""
-    if path.ends_with(".ods"):
-        return file_write_bytes(path, sheet_to_ods_bytes(sheet))
-    if path.ends_with(".xlsx"):
-        return file_write_bytes(path, sheet_to_xlsx_bytes(sheet))
-    if path.ends_with(".fods"):
-        return write_file(path, sheet_to_fods(sheet))
-    write_file(path, sheet_to_csv(sheet))
+fn editor_save_sheet(sheet: Sheet, path: text) -> text:
+    """Save by extension; "" or why it was not saved."""
+    sheet_save_problem(sheet, path)
 
 fn editor_apply(sheet: Sheet, line: text) -> EditorStep:
     """Apply one editor command. Pure over (sheet, line) — the whole editing
@@ -163,9 +142,8 @@ fn editor_apply(sheet: Sheet, line: text) -> EditorStep:
         sh.unhide_row(row_num)
         return _step(sh, "unhid row {row_num}", false)
     if cmd == "save" and parts.len() >= 2:
-        if editor_save_sheet(sheet, parts[1]):
-            return _step(sheet, "saved {parts[1]}", false)
-        return _step(sheet, "error: could not save {parts[1]}", false)
+        val problem = editor_save_sheet(sheet, parts[1])
+        return _step(sheet, if problem == "": "saved {parts[1]}" else: "error: " + problem, false)
     _step(sheet, "error: unknown command (try 'help')", false)
 
 fn sheet_screen_frame(sheet: Sheet, file_label: text, status: text) -> text:
@@ -414,7 +392,9 @@ fn run_sheet_tui_mode(in_path: text) -> i32:
         val b = rt_stdin_read_byte()
         state = tui_apply_key(state, b)
         if state.dirty:
-            editor_save_sheet(state.sheet, in_path)
+            val problem = editor_save_sheet(state.sheet, in_path)
+            if problem != "":
+                state.status = "error: " + problem
         if not state.quit and state.pending_esc == 0:
             print tui_frame(state, in_path)
     rt_terminal_disable_raw_mode()

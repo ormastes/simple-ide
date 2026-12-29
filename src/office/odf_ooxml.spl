@@ -461,7 +461,9 @@ fn _docx_table_blocks(table_xml: text, rels: [_DocxRelEntry], start_id: i32) -> 
     for tr in table_xml.split("</w:tr>"):
         var cells: [[TextSpan]] = []
         val tcs = tr.split("</w:tc>")
-        for tc in tcs[0:tcs.len() - 1]:
+        # By index: a slice of a list that is not used again loses its text in compiled builds.
+        for k in 0..tcs.len() - 1:
+            val tc = tcs[k]
             var spans: [TextSpan] = []
             var i = 0
             while true:

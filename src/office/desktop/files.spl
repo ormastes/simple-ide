@@ -9,6 +9,7 @@ use app.office.desktop.slide_fill.{office_dir}
 use app.office.slides.deck_templates.{picture_of, slide_fill}
 use app.office.desktop.pptx_deck.{DeckFile, deck_from_file, deck_file_bytes}
 use app.office.xlsx_layout.{WorkbookLayout, xlsx_layout}
+use app.office.zip_text.{zip_extract_text}
 use app.office.sheets.cell.{cell_display_text}
 use app.office.sheets.sheet_links.{link_sheets}
 use app.office.sheets.chart.{ChartView}
@@ -54,7 +55,7 @@ pub fn parent_dir(path: text) -> text:
     val parts = path.split("/")
     if parts.len() <= 2:
         return "/"
-    parts[0:parts.len() - 1].join("/")
+    path.slice(0, path.byte_len() - parts[parts.len() - 1].byte_len() - 1)
 
 pub fn app_formats(app: text) -> [text]:
     """Extensions an app saves; the first is its default."""
@@ -132,6 +133,8 @@ pub fn open_path(state: OfficeNativeState, path: text) -> (OfficeNativeState, te
                     formats.push(one.formats)
             elif ext == "ods":
                 sheets.push(ods_bytes_to_sheet(file_read_bytes(path), "Sheet1"))
+                if zip_extract_text(file_read_bytes(path), "content.xml").split("<table:table ").len() > 2:
+                    layout.lost = ["the other sheets, which were not opened"]
             elif ext == "swbk":
                 match workbook_load(file_read(path)):
                     Ok(book): sheets = book.sheets
@@ -284,12 +287,11 @@ pub fn save_losses(s: OfficeNativeState, ext: text) -> [text]:
             for f in writer_dropped_features(word_to_document("", s.word_text, s.word), ext):
                 out.push(f.replace("_", " "))
         "sheets":
-            if ext == "xlsx":
-                # What the opened file had and Sheets never loaded.
-                for f in field_get(s, "lost").split("\n"):
-                    if f != "":
-                        out.push(f)
-            else:
+            # What the opened file had and Sheets never loaded.
+            for f in field_get(s, "lost").split("\n"):
+                if f != "":
+                    out.push(f)
+            if ext != "xlsx":
                 for f in calc_dropped_features(workbook_of(s), ext, "Sheet1"):
                     if f != "sheet_name" and f != "cell_styles":
                         out.push(f.replace("_", " "))
