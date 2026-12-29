@@ -32,12 +32,11 @@ LC_ALL=C comm -23 "$tmp/all" "$tmp/listed" > "$tmp/run"
 # One program for each group. The compiler holds a whole program in memory:
 # about 13 MB for each module, and 6.5 GB more while it compiles
 # src/office/sheets/formula.spl. Specs that load the same modules go together.
-groups="sheets office parts gui ide ide-office documents"
+groups="sheets office parts gui ide documents"
 group_of() { # <spec>
     case $1 in
         */paint_* | */diagram_* | */ide_paint_* | */ide_diagram_*) echo documents ;;
-        */capability_truth_spec.spl | */ide_feature_check_width_spec.spl | */ide_sheets_harden_spec.spl | \
-        */ide_tui_profile_parity_spec.spl | */ide_office_plugin_suite_spec.spl) echo ide-office ;;
+        */ide_sheets_harden_spec.spl) echo sheets ;;
         test/*/app/ide/* | test/*/app/ide_* | test/*/app/editor/*) echo ide ;;
         */*_gui_* | */office/desktop/* | */formula_essentials_spec.spl | */counter_route_spec.spl | \
         */cursor_hidden_row_invariant_spec.spl | */erp_bridge_spec.spl | */office/interactive_spec.spl | \
