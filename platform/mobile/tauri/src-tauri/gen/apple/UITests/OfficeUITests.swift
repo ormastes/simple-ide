@@ -115,6 +115,9 @@ final class OfficeUITests: XCTestCase {
         XCTAssertTrue(editor.waitForExistence(timeout: 15))
         editor.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10))
+        // A new device covers the keyboard with an introduction that takes the taps.
+        let intro = app.buttons.matching(NSPredicate(format: "label IN {'Continue', '계속'}")).firstMatch
+        if intro.waitForExistence(timeout: 3) { intro.tap(); XCTAssertTrue(intro.waitForNonExistence(timeout: 5)) }
         try XCTSkipUnless(app.keyboards.keys["ㅎ"].exists, "no Korean keyboard on this device")
         hangul("ㅎㅏㄴㄱㅡㄹ")
         sleep(2)  // longer than the save delay
