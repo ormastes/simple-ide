@@ -11,7 +11,7 @@ use std.editor.services.sdn_graph.{sdn_graph_parse}
 use app.ide.gui_native_host.{IdeNativeState, ide_native_state_new, ide_native_apply_event, ide_native_click}
 use nogc_sync_mut.ui.gui_renderer.{GuiWindowEvent, GUI_EVT_KEYBOARD, GUI_EVT_TEXT_INPUT,
     GUI_EVT_MOUSE_BUTTON, GUI_EVT_MOUSE_MOVED, GUI_EVT_IME_PREEDIT}
-use common.ui.key_code.{CANON_S, CANON_T, CANON_Z, CANON_TAB, CANON_RIGHT}
+use common.ui.key_code.{CANON_S, CANON_T, CANON_Z, CANON_TAB, CANON_RIGHT, CANON_END}
 
 val SOURCE = "graph: g\na: A\nb: B\na -> b\n"
 val NODE_FILL: u32 = 0xFFDBEAFEu32
@@ -116,6 +116,22 @@ describe "diagram documents in the native IDE window":
         state = _key(state, CANON_S, 2)
         expect(state.message).to_equal("saved")
         expect(_place(file_read(path), "a")).to_equal("48,40")
+        file_delete(path)
+
+    it "undoes diagram edits before older typing after Ctrl+T":
+        val path = "ide_diagram_spec_undo.sdn"
+        var state = _key(_open(path, SOURCE), CANON_T, 2)
+        state = _type(_key(state, CANON_END, 0), "2")
+        val typed = "graph: g2\na: A\nb: B\na -> b\n"
+        expect(_buffer(state)).to_equal(typed)
+        state = _key(state, CANON_T, 2)
+        state = _key(_key(state, CANON_TAB, 0), CANON_RIGHT, 0)
+        expect(_place(_buffer(state), "a")).to_equal("48,40")
+        state = _key(state, CANON_T, 2)
+        state = _key(state, CANON_Z, 2)
+        expect(_buffer(state)).to_equal(typed)
+        state = _key(state, CANON_Z, 2)
+        expect(_buffer(state)).to_equal(SOURCE)
         file_delete(path)
 
     it "never types into the text behind a diagram":

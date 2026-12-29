@@ -68,7 +68,7 @@ fn ctrl_dispatch_diagram_key(ctrl: mut EditorController, key: text) -> EditorAct
     elif key == "t":
         ctrl.status_msg = ctrl.diagrams.toggle_text(ctrl.extension_host, ctrl.session)
     else:
-        ctrl.status_msg = "diagram: n/p select, h/j/k/l move, u undo, Ctrl+R redo, t edit as text, :diagram back, :w save"
+        ctrl.status_msg = "diagram: n/p select, h/j/k/l move, u undo, Ctrl+R redo, t edit as text (back: :diagram, in the GUI Ctrl+T), :w save"
     EditorAction(redraw: true, quit: false, status_msg: ctrl.status_msg)
 
 fn ctrl_toggle_file_tree(ctrl: mut EditorController):
@@ -559,8 +559,12 @@ fn ctrl_dispatch_normal_key(ctrl: mut EditorController, key: text, rects: [Split
     if ctrl.focus_panel == "file_tree":
         return ctrl_dispatch_file_tree_key(ctrl, key)
 
-    if ctrl.diagrams.active(ctrl.session).is_some() and key != ":" and key != "q":
-        return ctrl_dispatch_diagram_key(ctrl, key)
+    if ctrl.diagrams.active(ctrl.session).is_some():
+        if key == "q" and ctrl.session.active_buffer().dirty:
+            ctrl.status_msg = "unsaved changes: :w saves, :q! quits without saving"
+            return EditorAction(redraw: true, quit: false, status_msg: ctrl.status_msg)
+        if key != ":" and key != "q":
+            return ctrl_dispatch_diagram_key(ctrl, key)
 
     var buffer = ctrl.session.active_buffer()
     if buffer == nil:

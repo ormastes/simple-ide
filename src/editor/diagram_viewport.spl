@@ -72,6 +72,8 @@ impl DiagramViewports:
                 host.close_viewport(view.lease)
             elif val Err(reason) = host.admit_viewport_result(view.lease):
                 self._drop(session, view.path)
+                # Closed already unless only the revision was stale.
+                host.close_viewport(view.lease)
                 self.as_text.push(view.path)
                 message = Some("diagram closed (" + viewport_refusal_text(reason) + "); editing as text")
         val path = session.active_document().path()
@@ -186,6 +188,7 @@ impl DiagramViewports:
                 done
 
     # Store a view whose document changed, under the next document revision.
+    # Both callers have just admitted the lease, so the advance cannot fail.
     me _put(host: ExtensionHost, view: DiagramView):
         var changed = view
         if val Ok(lease) = host.advance_viewport_revision(view.lease, ViewportRevision(value: view.lease.revision.value + 1u64)):

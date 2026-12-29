@@ -523,15 +523,30 @@ fn _gui_shell_editor_mouse_move(state: GuiShellState, data: text) -> GuiShellSta
 fn _gui_shell_diagram_event(state: GuiShellState, event_kind: text, event_data: text) -> bool:
     if state.ctrl.diagrams.active(state.ctrl.session).is_none():
         return false
+    val on_command_line = state.ctrl.session.mode == editor_mode_command()
     if ["text", "ime-preedit", "ime-commit", "editor-mouse-down", "editor-mouse-move"].contains(event_kind):
-        if event_kind == "text" and state.ctrl.session.mode == editor_mode_command():
-            return false
-        if event_kind == "text":
+        if on_command_line and (event_kind == "text" or event_kind == "ime-commit"):
+            for i in 0..event_data.len():
+                val ch = event_data.char_at(i)
+                # Only the Enter key runs a command, not a pasted line end.
+                if ch >= " ":
+                    state.ctrl.handle_key(ch, [])
+        elif event_kind == "text":
+            val running = state.ctrl.running
             state.ctrl.handle_key(event_data, [])
+            # Typing never closes this shell; a text document takes q as a letter.
+            if running and not state.ctrl.running:
+                state.ctrl.running = true
+                ctrl_dispatch_diagram_key(state.ctrl, event_data)
         return true
     if event_kind != "key":
         return false
     val name = event_data.replace("Cmd+", "Ctrl+").replace("Shift+Ctrl+", "Ctrl+Shift+")
+    if on_command_line:
+        if name == "Backspace":
+            state.ctrl.handle_key("\x7f", [])
+        # The command line has no cursor, selection or undo.
+        return ["Backspace", "Delete", "Ctrl+A", "Ctrl+X", "Ctrl+V", "Ctrl+Z", "Ctrl+z", "Ctrl+Shift+Z", "Ctrl+Y", "Ctrl+y"].contains(name)
     if name == "Ctrl+Z" or name == "Ctrl+z":
         ctrl_dispatch_diagram_key(state.ctrl, "u")
         return true
@@ -1167,6 +1182,9 @@ fn _gui_handle_key(mut state: GuiShellState, key: text):
         state.ctrl._open_palette()
         state.ctrl.status_msg = "command palette"
         return
+    if gui_key == "Ctrl+T":
+        state.ctrl.status_msg = state.ctrl.diagrams.toggle_text(state.ctrl.extension_host, state.ctrl.session)
+        return
     if gui_key == "Ctrl+Shift+V":
         state.ctrl._toggle_md_preview()
         return
@@ -1424,7 +1442,7 @@ fn gui_shell_render_frame(state: GuiShellState, spatial_dock: bool = false) -> G
     val preedit_html = if state.ime_preedit != "": "<span class=\"ime-preedit\" data-cursor-start=\"" + state.ime_cursor_start.to_text() + "\" data-cursor-end=\"" + state.ime_cursor_end.to_text() + "\" style=\"text-decoration:underline;border-bottom:2px solid #60a5fa;\">" + _gui_shell_escape_html(state.ime_preedit) + "</span>" else: ""
     val view_ids = gui_shell_view_ids(state)
     val views_extra = if view_ids.len() > 0 then " | views: " + view_ids.join(" ") else: ""
-    val status_html = "<div class=\"status\">" + mode_str + " | " + state.ctrl.status_msg + status_extra + views_extra + "</div>"
+    val status_html = "<div class=\"status\">" + mode_str + " | " + _gui_shell_escape_html(state.ctrl.status_msg) + status_extra + views_extra + "</div>"
     val legacy_panel_html = if state.ctrl.session.dock_layout.panel_zone(state.ctrl.session.dock_layout.active_right) < 0 then gui_render_side_panel_html(state, state.ctrl.session.dock_layout.active_right) else: ""
     if spatial_dock:
         return GuiFrame(

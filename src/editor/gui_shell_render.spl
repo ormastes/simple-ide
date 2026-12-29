@@ -83,7 +83,7 @@ fn gui_shell_render_frame(state: GuiShellState, spatial_dock: bool = false) -> G
     val hover_html = gui_render_lsp_hover_popup_html(state.ctrl.lsp_hover_popup)
     val signature_html = gui_render_lsp_signature_popup_html(state.ctrl.lsp_signature_popup)
     val preedit_html = if state.ime_preedit != "": "<span class=\"ime-preedit\" data-cursor-start=\"" + state.ime_cursor_start.to_text() + "\" data-cursor-end=\"" + state.ime_cursor_end.to_text() + "\" style=\"text-decoration:underline;border-bottom:2px solid #60a5fa;\">" + _gui_shell_escape_html(state.ime_preedit) + "</span>" else: ""
-    val status_html = "<div class=\"status\">" + mode_str + " | " + state.ctrl.status_msg + status_extra + "</div>"
+    val status_html = "<div class=\"status\">" + mode_str + " | " + _gui_shell_escape_html(state.ctrl.status_msg) + status_extra + "</div>"
     val legacy_panel_html = if state.ctrl.session.dock_layout.panel_zone(state.ctrl.session.dock_layout.active_right) < 0 then gui_render_side_panel_html(state, state.ctrl.session.dock_layout.active_right) else: ""
     if spatial_dock:
         return GuiFrame(

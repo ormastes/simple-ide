@@ -1,0 +1,17 @@
+# The second HTML frame renderer (gui_shell_render) escapes the status line too.
+
+use std.spec
+use std.editor.core.session.{EditSession}
+use app.editor.gui_shell.{gui_shell_new}
+use app.editor.gui_shell_render.{gui_shell_render_frame}
+
+describe "status line of the HTML frame renderer":
+
+    it "escapes file content":
+        val session = EditSession.new()
+        session.open_empty()
+        val state = gui_shell_new(session)
+        state.ctrl.status_msg = "view only: an edit would lose comment: # <img src=x>"
+        val html = gui_shell_render_frame(state).status_html
+        expect(html.contains("# &lt;img src=x&gt;")).to_equal(true)
+        expect(html.contains("<img")).to_equal(false)

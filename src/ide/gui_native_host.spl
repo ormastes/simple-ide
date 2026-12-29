@@ -579,11 +579,19 @@ fn _ide_diagram_act(state: IdeNativeState, action: DiagramAction) -> IdeNativeSt
     ide_native_rerender(s)
 
 fn _ide_toggle_diagram_text(state: IdeNativeState) -> IdeNativeState:
+    val shown = _ide_diagram(state)
     var s = state
     s.message = "not a diagram document"
     if val host = s.diagram_host:
         if val diagrams = s.diagrams:
             s.message = diagrams.toggle_text(host, s.session)
+    # Text undo knows nothing of the diagram edits: make them its latest step.
+    if val view = shown:
+        if view.mirrored != view.source:
+            var steps = _ide_trim_editor_stack(s.editor_undo_stack)
+            steps.push(IdeEditorSnapshot(doc_index: s.session.active_index, text: view.source, cursor_row: 0, cursor_col: 0))
+            s.editor_undo_stack = steps
+            s.editor_redo_stack = []
     ide_native_rerender(s)
 
 # Keys of a diagram document. Other keys do nothing: none may edit the text
