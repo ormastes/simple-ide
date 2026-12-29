@@ -6,8 +6,6 @@ test/03_system/app/office/feature/office_cli_tui_ui_access_spec.spl | environmen
 test/03_system/plan_acceptance/office_cli_tui_ui_access_spec.spl | environment: OFFICE_GATE_BINARY must name a compiled evidence gate
 test/02_integration/app/ide/ide_feature_check_integration_spec.spl | environment: runs bin/simple, which this repository does not have
 test/03_system/app/ide/feature/simple_ide_gui_liquid_working_spec.spl | environment: lines 127-139 read Electron files that are only in ormastes/simple
-test/01_unit/app/ide/ide_plugin_hardening_spec.spl | FAILS at line 138: the editor profile still activates the markdown extension (src/editor/profile_plan.spl)
-test/01_unit/app/ide/ide_profile_launch_spec.spl | FAILS at line 61: the editor profile still activates the markdown extension (src/editor/profile_plan.spl)
 test/01_unit/app/editor/diagram_status_escape_spec.spl | not yet run natively
 test/01_unit/app/editor/diagram_viewport_spec.spl | not yet run natively
 test/01_unit/app/editor/paint_shell_spec.spl | not yet run natively

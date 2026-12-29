@@ -60,6 +60,15 @@ describe "ide profile launch: --profile parsing and extension narrowing":
         expect(state.ctrl.extension_host.is_active("simple-language")).to_equal(true)
         expect(state.ctrl.extension_host.is_active("markdown-language")).to_equal(false)
 
+    it "editor profile activates markdown-language for a Markdown file named at launch":
+        # @req REQ-SSPEC-UNIT
+        step("editor profile activates markdown-language for a Markdown file named at launch")
+        var session = EditSession.new()
+        session.open_file("README.md")
+        val state = gui_shell_new(session)
+        gui_shell_apply_profile(state, "editor")
+        expect(state.ctrl.extension_host.is_active("markdown-language")).to_equal(true)
+
     it "caret profile activates simple-language but NOT markdown-language":
         # @req REQ-SSPEC-UNIT
         step("caret profile activates simple-language but NOT markdown-language")
