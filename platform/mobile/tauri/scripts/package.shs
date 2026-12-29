@@ -1,0 +1,63 @@
+#!/bin/sh
+# Build the release artifact of Simple Office. `spm app pack` calls this through
+# gui.project in packages/simple-office/mobile.sdn; it also runs on its own.
+#
+# Usage: SIMPLE_ROOT=<ormastes/simple> SIMPLE_BIN=<compiler> sh package.shs \
+#          --target android|ios --format aab|apk|ipa --out <file> [--id <id>] [--version <v>] [--unsigned]
+# Signing: SIMPLE_ANDROID_KEYSTORE_PROPERTIES=<file> or APPLE_DEVELOPMENT_TEAM=<id>.
+# Without it the build stops, unless --unsigned asks for an artifact no store accepts.
+set -eu
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+TARGET= FORMAT= OUT= ID= VERSION= UNSIGNED=
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --target) TARGET=${2:?}; shift 2 ;;
+        --format) FORMAT=${2:?}; shift 2 ;;
+        --out) OUT=${2:?}; shift 2 ;;
+        --id) ID=${2:?}; shift 2 ;;
+        --version) VERSION=${2:?}; shift 2 ;;
+        --unsigned) UNSIGNED=1; shift ;;
+        *) echo "error: unknown argument: $1" >&2; exit 2 ;;
+    esac
+done
+fail() { echo "error: $1" >&2; exit 2; }
+[ -n "$OUT" ] || fail "--out is required"
+conf() { sed -n "s/^  \"$1\": \"\(.*\)\",*$/\1/p" "$HERE/src-tauri/tauri.conf.json"; }
+[ -z "$ID" ] || [ "$ID" = "$(conf identifier)" ] || fail "mobile.sdn says $ID, tauri.conf.json $(conf identifier)"
+[ -z "$VERSION" ] || [ "$VERSION" = "$(conf version)" ] || fail "mobile.sdn says version $VERSION, tauri.conf.json $(conf version)"
+case "$OUT" in /*) ;; *) OUT=$PWD/$OUT ;; esac
+GEN=$HERE/src-tauri/gen
+
+case "$TARGET/$FORMAT" in
+    android/aab | android/apk)
+        if [ -n "$UNSIGNED" ]; then
+            SIMPLE_ANDROID_KEYSTORE_PROPERTIES=/dev/null; export SIMPLE_ANDROID_KEYSTORE_PROPERTIES
+        else
+            [ -f "${SIMPLE_ANDROID_KEYSTORE_PROPERTIES:-}" ] || fail "SIMPLE_ANDROID_KEYSTORE_PROPERTIES names no file"
+        fi
+        outputs=$GEN/android/app/build/outputs
+        rm -rf "$OUT" "$outputs/bundle/universalRelease" "$outputs/apk/universal/release"
+        sh "$HERE/scripts/build-engine.shs" aarch64-linux-android x86_64-linux-android
+        (cd "$HERE" && cargo tauri android build "--$FORMAT" --target aarch64 --target x86_64 --ci)
+        built=$(ls "$outputs"/bundle/universalRelease/*.aab "$outputs"/apk/universal/release/*.apk 2>/dev/null | head -1) || :
+        ;;
+    ios/ipa)
+        rm -rf "$OUT" "$GEN/apple/build/arm64"
+        if [ -n "$UNSIGNED" ]; then set -- --no-sign; else
+            [ -n "${APPLE_DEVELOPMENT_TEAM:-}" ] || fail "APPLE_DEVELOPMENT_TEAM is not set"
+            set -- --export-method app-store-connect
+        fi
+        sh "$HERE/scripts/build-engine.shs" aarch64-apple-ios
+        (cd "$HERE" && cargo tauri ios build --target aarch64 "$@" --ci)
+        built=$(ls "$GEN"/apple/build/arm64/*.ipa 2>/dev/null | head -1) || :
+        ;;
+    *) fail "unsupported: $TARGET/$FORMAT" ;;
+esac
+[ -s "${built:-}" ] || fail "the build left no $FORMAT"
+mkdir -p "$(dirname -- "$OUT")"
+cp "$built" "$OUT"
+# A store bundle leaves here only after its own checks pass.
+if [ "$FORMAT" = aab ] && [ -z "$UNSIGNED" ]; then
+    sh "$HERE/scripts/check-android-bundle.shs" "$OUT" || { rm -f "$OUT"; exit 1; }
+fi
+echo "PASS — packaged $OUT"

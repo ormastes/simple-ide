@@ -58,18 +58,81 @@ fn office_export(format: String, app: AppHandle, engine: State<'_, engine::Engin
     Ok(true)
 }
 
+/// The store's side of updates. Only Android has one; elsewhere every question
+/// is answered with nothing, so nothing is ever shown.
+struct Store(#[cfg(target_os = "android")] tauri::plugin::PluginHandle<tauri::Wry>);
+
+impl Store {
+    #[cfg(target_os = "android")]
+    async fn ask(&self, command: &str) -> Result<String, String> {
+        #[derive(serde::Deserialize)]
+        struct Answer {
+            value: String,
+        }
+        self.0.run_mobile_plugin_async::<Answer>(command, ()).await.map(|a| a.value).map_err(|e| e.to_string())
+    }
+    #[cfg(not(target_os = "android"))]
+    async fn ask(&self, _: &str) -> Result<String, String> {
+        Ok(String::new())
+    }
+}
+
+fn store_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
+    tauri::plugin::Builder::new("store")
+        .setup(|app, _api| {
+            #[cfg(target_os = "android")]
+            app.manage(Store(_api.register_android_plugin("com.simple.office", "UpdatePlugin")?));
+            #[cfg(not(target_os = "android"))]
+            app.manage(Store());
+            Ok(())
+        })
+        .build()
+}
+
+/// notice: "show" when an update found earlier may be offered now.
+/// check: asks the store and stores the answer for a later start.
+/// start | restart: the store's own flow. later | skip: the person's choice.
+/// "downloaded" means an update waits for a restart.
+#[tauri::command]
+async fn office_update(action: String, store: State<'_, Store>, engine: State<'_, engine::Engine>) -> Result<String, String> {
+    if action == "start" || action == "restart" {
+        return store.ask(&action).await;
+    }
+    let facts = store.ask("facts").await?;
+    if facts.is_empty() {
+        return Ok(facts);
+    }
+    let tell = |what: &str, offered: String| {
+        engine.send(&["update".into(), what.into(), offered, facts.clone()]).map(|r| r.last().cloned().unwrap_or_default())
+    };
+    match action.as_str() {
+        "notice" => tell("ask", String::new()),
+        "check" => {
+            let found = store.ask("check").await?;
+            if found != "downloaded" {
+                tell("seen", found)?;
+                return Ok(String::new());
+            }
+            Ok(found)
+        }
+        "later" | "skip" => tell(&action, String::new()),
+        _ => Err(format!("Unknown action: {action}")),
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
+        .plugin(store_plugin())
         .setup(|app| {
             let folder = app.path().app_data_dir()?.join("documents");
             std::fs::create_dir_all(&folder)?;
             app.manage(engine::Engine::start(folder.to_string_lossy().into_owned())?);
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![office_event, office_import, office_export])
+        .invoke_handler(tauri::generate_handler![office_event, office_import, office_export, office_update])
         .run(tauri::generate_context!())
         .expect("Simple Office could not start");
 }

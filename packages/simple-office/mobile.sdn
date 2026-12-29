@@ -8,6 +8,7 @@ gui:
   renderer: tauri
   gpu: auto
   adaptive: true
+  project: platform/mobile/tauri
 
 android:
   min_sdk: 24

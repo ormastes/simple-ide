@@ -86,3 +86,7 @@ dialog menu { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5
   /* Apart: a web view that does not know :has drops the whole rule. */
   .work.slides:not(:has(.present)) .slide { display: none; }
 }
+
+#update { position: fixed; z-index: 1; left: 1rem; right: 1rem; bottom: calc(1rem + env(safe-area-inset-bottom)); max-width: 34rem; margin: 0 auto; padding: .75rem 1rem; border: 1px solid var(--line); border-radius: 14px; background: var(--card); box-shadow: 0 4px 20px #0004; }
+#update p { margin: 0 0 .5rem; }
+#update div { display: flex; flex-wrap: wrap; gap: .5rem; }
