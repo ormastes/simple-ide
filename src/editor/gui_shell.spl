@@ -30,8 +30,9 @@ use std.editor.view.dock_zone.{dock_pixel_drop_target, dock_pixel_tab_at, dock_p
 use app.editor.editor_controller.{EditorController}
 use app.editor.profile_plan.{profile_apply, profile_sync_context, shell_view_ids}
 use app.editor.commands.{editor_dispatch_session, editor_save_active}
-use app.editor.editor_ctrl_core.{ctrl_sync_diagrams, ctrl_dispatch_diagram_key}
+use app.editor.editor_ctrl_core.{ctrl_sync_diagrams, ctrl_dispatch_diagram_key, ctrl_dispatch_paint_key, ctrl_dispatch_session, ctrl_keep_open}
 use std.editor.services.sdn_graph_edit.{sdn_session_export_svg}
+use app.editor.paint_viewport.{paint_html}
 use app.editor.desktop_commands.{editor_clipboard_copy, editor_clipboard_paste}
 use nogc_sync_mut.ui.gui_renderer.{gui_ime_preedit_cp_range}
 use nogc_sync_mut.ui.studio_text_buffer.{StudioTextBuffer, stb_clamp, stb_cp_len, stb_normalize_newlines}
@@ -518,10 +519,11 @@ fn _gui_shell_editor_mouse_move(state: GuiShellState, data: text) -> GuiShellSta
     s.ctrl = ctrl
     s
 
-# Text editing events have no meaning on a diagram. Returns false for events that
+# Text editing events have no meaning on a diagram or a picture. Returns false for events that
 # keep their ordinary handling (tabs, file tree, resize, save, palette).
 fn _gui_shell_diagram_event(state: GuiShellState, event_kind: text, event_data: text) -> bool:
-    if state.ctrl.diagrams.active(state.ctrl.session).is_none():
+    val picture = state.ctrl.paints.active(state.ctrl.session).is_some()
+    if not picture and state.ctrl.diagrams.active(state.ctrl.session).is_none():
         return false
     val on_command_line = state.ctrl.session.mode == editor_mode_command()
     if ["text", "ime-preedit", "ime-commit", "editor-mouse-down", "editor-mouse-move"].contains(event_kind):
@@ -531,6 +533,9 @@ fn _gui_shell_diagram_event(state: GuiShellState, event_kind: text, event_data: 
                 # Only the Enter key runs a command, not a pasted line end.
                 if ch >= " ":
                     state.ctrl.handle_key(ch, [])
+        elif event_kind == "text" and picture and event_data != ":":
+            # The pen of the terminal is not visible in this shell.
+            state.ctrl.status_msg = "paint: type :paint tool, size, color, stroke, select, fill, undo, redo, zoom, export or discard; Ctrl+S saves"
         elif event_kind == "text":
             val running = state.ctrl.running
             state.ctrl.handle_key(event_data, [])
@@ -548,12 +553,15 @@ fn _gui_shell_diagram_event(state: GuiShellState, event_kind: text, event_data: 
         # The command line has no cursor, selection or undo.
         return ["Backspace", "Delete", "Ctrl+A", "Ctrl+X", "Ctrl+V", "Ctrl+Z", "Ctrl+z", "Ctrl+Shift+Z", "Ctrl+Y", "Ctrl+y"].contains(name)
     if name == "Ctrl+Z" or name == "Ctrl+z":
-        ctrl_dispatch_diagram_key(state.ctrl, "u")
+        _gui_shell_viewport_key(state, picture, "u")
         return true
     if name == "Ctrl+Shift+Z" or name == "Ctrl+Y" or name == "Ctrl+y":
-        ctrl_dispatch_diagram_key(state.ctrl, "\x12")
+        _gui_shell_viewport_key(state, picture, "\x12")
         return true
     ["Backspace", "Delete", "Ctrl+A", "Ctrl+X", "Ctrl+V"].contains(name)
+
+fn _gui_shell_viewport_key(state: GuiShellState, picture: bool, key: text):
+    if picture: ctrl_dispatch_paint_key(state.ctrl, key) else: ctrl_dispatch_diagram_key(state.ctrl, key)
 
 fn gui_shell_handle_event(state: GuiShellState, event_kind: text, event_data: text) -> GuiShellState:
     var state = state
@@ -583,6 +591,7 @@ fn gui_shell_handle_event(state: GuiShellState, event_kind: text, event_data: te
         state = _gui_shell_flush_ime_preedit(state)
         state.editor_dragging = false
         state.ctrl.running = false
+        ctrl_keep_open(state.ctrl)
     elif event_kind == "focus":
         state.ctrl.status_msg = "focused"
     elif event_kind == "blur" or event_kind == "unfocused":
@@ -1216,7 +1225,7 @@ fn _gui_handle_key(mut state: GuiShellState, key: text):
         state.ctrl.status_msg = action_debug.status_msg
         return
     if gui_key == "Ctrl+S":
-        val save_gs = editor_save_active(state.ctrl.session)
+        val save_gs = if state.ctrl.paints.active(state.ctrl.session).is_some(): ctrl_dispatch_session(state.ctrl, EditCommand(name: "save", count: 1, payload: "")) else: editor_save_active(state.ctrl.session)
         val doc_gs = state.ctrl.session.active_document()
         if doc_gs != nil and doc_gs.language_id == "markdown":
             val buf_gs = state.ctrl.session.active_buffer()
@@ -1416,6 +1425,8 @@ fn gui_shell_render_frame(state: GuiShellState, spatial_dock: bool = false) -> G
     var editor_html = ""
     if state.ctrl.settings_view.is_some():
         editor_html = gui_render_settings_html(state.ctrl.settings_view, state.ctrl.config)
+    elif val picture = state.ctrl.paints.active(state.ctrl.session):
+        editor_html = "<div class=\"paint-viewport\">" + paint_html(picture) + "</div>"
     elif val view = state.ctrl.diagrams.active(state.ctrl.session):
         editor_html = "<div class=\"diagram-viewport\" data-selected=\"" + _gui_shell_escape_html(view.session.selected_nodes.join(" ")) + "\">" + sdn_session_export_svg(view.session) + "</div>"
     elif buffer != nil:

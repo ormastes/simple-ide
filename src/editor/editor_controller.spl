@@ -45,6 +45,7 @@ use app.editor.editor_extension_roots.*
 use app.editor.editor_controller_types.*
 use app.editor.ide_a2ui_shell_render.{ide_a2ui_poll_watcher_into_status}
 use app.editor.diagram_viewport.{DiagramViewports}
+use app.editor.paint_viewport.{PaintViewports}
 
 use std.io_runtime.{time_now_monotonic_ms}
 use std.nogc_sync_mut.io.process_ops.{OwnedProcessLease}
@@ -179,6 +180,7 @@ class EditorController:
     a2ui_host: IdeA2uiHost
     a2ui_watcher: IdeA2uiFileWatchCoordinator
     diagrams: DiagramViewports
+    paints: PaintViewports
 
 impl EditorController:
 
@@ -258,7 +260,8 @@ impl EditorController:
             simple_lsp_state: simple_lsp_state_new("."),
             a2ui_host: IdeA2uiHost.create(),
             a2ui_watcher: IdeA2uiFileWatchCoordinator.create(),
-            diagrams: DiagramViewports.new()
+            diagrams: DiagramViewports.new(),
+            paints: PaintViewports.new()
         )
 
 
@@ -284,7 +287,10 @@ impl EditorController:
         me.session.status_message = session.status_message
 
     me handle_key(key: text, rects: [SplitRect]) -> EditorAction:
+        val was_running = me.running
         val action = me._handle_editor_key(key, rects)
+        if was_running and not me.running and ctrl_keep_open(me):
+            return EditorAction(redraw: true, quit: false, status_msg: me.status_msg)
         # A key can open or close a document.
         if val message = ctrl_sync_diagrams(me):
             return EditorAction(redraw: true, quit: action.quit, status_msg: message)

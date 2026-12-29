@@ -26,6 +26,7 @@ use app.editor.editor_controller.*
 use app.editor.editor_controller_types.*
 use app.editor.editor_ctrl_core.{ctrl_sync_diagrams}
 use app.editor.diagram_viewport.{DiagramView}
+use app.editor.paint_viewport.{PaintView, paint_image}
 use std.editor.services.sdn_graph_ascii.{sdn_graph_render_ascii}
 use app.editor.tui_shell_panels.*
 use app.editor.ide_a2ui_shell_render.{ide_a2ui_resolve_view_id}
@@ -135,11 +136,9 @@ fn _tui_render_frame(ctrl: EditorController, zones: LayoutZones, size: TerminalS
         _tui_render_split_borders(ctrl.session.layout.tree, rects, ctrl.session.layout.active_group_id, zones.editor_x, zones.editor_y, zones.editor_w, zones.editor_h)
     elif val view = ctrl.diagrams.active(ctrl.session):
         val lines = tui_diagram_lines(view)
-        var row = 0
-        while row < zones.editor_h:
-            terminal_move_cursor(zones.editor_y + row, zones.editor_x)
-            terminal_write(if row < lines.len() then lines[row] else: "~")
-            row = row + 1
+        _tui_write_lines(lines, zones)
+    elif val picture = ctrl.paints.active(ctrl.session):
+        _tui_write_lines(tui_paint_lines(picture, zones.editor_w, zones.editor_h), zones)
     else:
         val active_doc = ctrl.session.active_document()
         var buffer: EditorBuffer = nil
@@ -172,6 +171,60 @@ fn _tui_render_frame(ctrl: EditorController, zones: LayoutZones, size: TerminalS
     _tui_render_command_line(ctrl, zones)
     _tui_render_cursor(ctrl, cursor_buffer, zones, line_num_width)
 
+
+fn _tui_write_lines(lines: [text], zones: LayoutZones):
+    var row = 0
+    while row < zones.editor_h:
+        terminal_move_cursor(zones.editor_y + row, zones.editor_x)
+        terminal_write(if row < lines.len() then lines[row] else: "~")
+        row = row + 1
+
+# A picture in half blocks: a character shows two canvas pixels, the upper one
+# as ink. Zoomed out, it shows every second, fourth ... pixel. The part around
+# the pen is shown; the pen is a cross.
+fn tui_paint_lines(view: PaintView, columns: i64, rows: i64) -> [text]:
+    val image = paint_image(view)
+    val width = view.app.document.width.to_i64()
+    val height = view.app.document.height.to_i64()
+    val zoom = view.app.viewport.zoom
+    val step = if zoom < 1.0: (1.0 / zoom).to_i64() else: 1
+    val pen_x = view.pen.x.to_i64() / step
+    val pen_y = view.pen.y.to_i64() / step / 2
+    val left = _tui_paint_origin(pen_x, columns, (width + step - 1) / step)
+    val top = _tui_paint_origin(pen_y, rows, (height + step * 2 - 1) / (step * 2))
+    var lines: [text] = []
+    for row in top..top + rows:
+        val y = row * 2 * step
+        if y >= height:
+            break
+        var line = ""
+        var colors = ""
+        for column in left..left + columns:
+            val x = column * step
+            if x >= width:
+                break
+            val upper = image[y * width + x]
+            val lower = if y + step < height: image[(y + step) * width + x] else: upper
+            val wanted = "\x1b[38;2;" + _tui_rgb(upper) + "m\x1b[48;2;" + _tui_rgb(lower) + "m"
+            if column == pen_x and row == pen_y:
+                line = line + "\x1b[0m+"
+                colors = ""
+            else:
+                if wanted != colors:
+                    line = line + wanted
+                    colors = wanted
+                line = line + "▀"
+        lines.push(line + "\x1b[0m")
+    lines
+
+fn _tui_paint_origin(pen: i64, shown: i64, total: i64) -> i64:
+    if total <= shown or pen < shown / 2:
+        return 0
+    if pen - shown / 2 > total - shown: total - shown else: pen - shown / 2
+
+fn _tui_rgb(argb: u32) -> text:
+    val word = argb.to_i64()
+    "{word / 65536 % 256};{word / 256 % 256};{word % 256}"
 
 # A diagram as characters: the graph, then the places a terminal cannot draw.
 fn tui_diagram_lines(view: DiagramView) -> [text]:

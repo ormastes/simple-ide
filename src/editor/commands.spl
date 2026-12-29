@@ -229,6 +229,8 @@ fn editor_parse_commandline(line: text) -> EditCommand:
         return editor_cmd("close-other-groups")
     if trimmed == "open":
         return editor_cmd("open-dialog")
+    if trimmed == "paint" or trimmed.starts_with("paint "):
+        return editor_cmd_with("paint", trimmed.slice(5, trimmed.len()).trim())
     if trimmed == "diagram":
         return editor_cmd("diagram")
     if trimmed == "saveas":
