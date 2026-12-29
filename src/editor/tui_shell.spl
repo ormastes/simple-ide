@@ -187,7 +187,7 @@ fn tui_paint_lines(view: PaintView, columns: i64, rows: i64) -> [text]:
     val width = view.app.document.width.to_i64()
     val height = view.app.document.height.to_i64()
     val zoom = view.app.viewport.zoom
-    val step = if zoom < 1.0: (1.0 / zoom).to_i64() else: 1
+    val step = if zoom < 1.0: ((1.0 / zoom) as i64) else: 1
     val pen_x = view.pen.x.to_i64() / step
     val pen_y = view.pen.y.to_i64() / step / 2
     val left = _tui_paint_origin(pen_x, columns, (width + step - 1) / step)

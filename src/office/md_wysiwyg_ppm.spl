@@ -32,7 +32,7 @@ fn int_env(key: text, fallback: i32) -> i32:
     val v = env_get(key) ?? ""
     if v == "":
         return fallback
-    v.to_i32()
+    v.to_i64().to_i32()
 
 # Build the WYSIWYG styled preview HTML from raw markdown source.
 fn markdown_preview_html(md_source: text) -> text:

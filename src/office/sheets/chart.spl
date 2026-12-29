@@ -115,14 +115,14 @@ fn _nice_step(range_v: f64, target_ticks: i64) -> f64:
     nice * mag
 
 fn _floor_to_step(v: f64, step: f64) -> f64:
-    var k = (v / step).to_i64()
+    var k = (v / step) as i64
     val kf = k.to_f64() * step
     if kf > v:
         k = k - 1
     k.to_f64() * step
 
 fn _ceil_to_step(v: f64, step: f64) -> f64:
-    var k = (v / step).to_i64()
+    var k = (v / step) as i64
     val kf = k.to_f64() * step
     if kf < v:
         k = k + 1
@@ -154,7 +154,7 @@ fn _y_axis_svg(ml: i64, plot_w: i64, baseline: i64, plot_h: i64, axis_max: f64, 
     var s = ""
     for t in ticks:
         val frac = t / axis_max
-        val off = (frac * plot_h.to_f64()).to_i64()
+        val off = (frac * plot_h.to_f64()) as i64
         val gy = baseline - off
         val lx = ml + plot_w
         s = "{s}<line x1=\"{ml}\" y1=\"{gy}\" x2=\"{lx}\" y2=\"{gy}\" stroke=\"#e5e7eb\" stroke-width=\"1\"/>"
@@ -219,7 +219,7 @@ fn render_bar_chart_svg(series: ChartSeries, title: text) -> text:
         val v = series.values[i]
         val cx = ml + i * slot + slot / 2
         val bar_x = cx - bar_w / 2
-        val bh = ((v / axis_max) * plot_h.to_f64()).to_i64()
+        val bh = ((v / axis_max) * plot_h.to_f64()) as i64
         val bar_y = baseline - bh
         out = "{out}<rect x=\"{bar_x}\" y=\"{bar_y}\" width=\"{bar_w}\" height=\"{bh}\" fill=\"{color}\" rx=\"2\"/>"
         val vlab = _fmt_val(v)
@@ -269,7 +269,7 @@ fn render_line_chart_svg(series: ChartSeries, title: text) -> text:
     var i = 0
     while i < n:
         val x = ml + i * step_x
-        val off = ((series.values[i] / axis_max) * plot_h.to_f64()).to_i64()
+        val off = ((series.values[i] / axis_max) * plot_h.to_f64()) as i64
         val y = baseline - off
         points = if i == 0: "{x},{y}" else: "{points} {x},{y}"
         i = i + 1
@@ -330,7 +330,7 @@ fn render_area_chart_svg(series: ChartSeries, title: text) -> text:
     var i = 0
     while i < n:
         val x = ml + i * step_x
-        val off = ((series.values[i] / axis_max) * plot_h.to_f64()).to_i64()
+        val off = ((series.values[i] / axis_max) * plot_h.to_f64()) as i64
         val y = baseline - off
         line_pts = if i == 0: "{x},{y}" else: "{line_pts} {x},{y}"
         poly = "{poly} {x},{y}"
@@ -416,7 +416,7 @@ fn render_scatter_chart_svg(xy: ChartXY, title: text) -> text:
     # X axis ticks + labels
     for t in xticks:
         val fx = (t - x_axis_min) / x_span
-        val px = ml + (fx * plot_w.to_f64()).to_i64()
+        val px = ml + ((fx * plot_w.to_f64()) as i64)
         val ty = baseline + 16
         val xlab = _fmt_val(t)
         out = "{out}<text x=\"{px}\" y=\"{ty}\" font-size=\"11\" fill=\"#6b7280\" text-anchor=\"middle\">{xlab}</text>"
@@ -426,8 +426,8 @@ fn render_scatter_chart_svg(xy: ChartXY, title: text) -> text:
         val xv = xy.xs[i]
         val yv = xy.ys[i]
         val fx = (xv - x_axis_min) / x_span
-        val px = ml + (fx * plot_w.to_f64()).to_i64()
-        val off = ((yv / y_axis_max) * plot_h.to_f64()).to_i64()
+        val px = ml + ((fx * plot_w.to_f64()) as i64)
+        val off = ((yv / y_axis_max) * plot_h.to_f64()) as i64
         val py = baseline - off
         out = "{out}<circle cx=\"{px}\" cy=\"{py}\" r=\"4\" fill=\"{color}\"/>"
         i = i + 1
@@ -563,8 +563,8 @@ fn render_stacked_bar_chart_svg(all: [ChartSeries], title: text) -> text:
                 val v = all[s].values[i]
                 val seg_top = (acc / axis_max) * plot_h.to_f64()
                 val seg_bottom = ((acc + v) / axis_max) * plot_h.to_f64()
-                val seg_h = (seg_bottom - seg_top).to_i64()
-                val seg_y = (baseline.to_f64() - seg_bottom).to_i64()
+                val seg_h = (seg_bottom - seg_top) as i64
+                val seg_y = (baseline.to_f64() - seg_bottom) as i64
                 val color = _PIE_COLORS[s % _PIE_COLORS.len()]
                 out = "{out}<rect class=\"seg\" x=\"{bar_x}\" y=\"{seg_y}\" width=\"{bar_w}\" height=\"{seg_h}\" fill=\"{color}\" rx=\"2\"/>"
                 acc = acc + v
@@ -615,7 +615,7 @@ fn render_hbar_chart_svg(series: ChartSeries, title: text) -> text:
     var out = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{h}\" font-family=\"sans-serif\">"
     out = "{out}<text x=\"10\" y=\"22\" font-size=\"15\" font-weight=\"600\">{safe_title}</text>"
     for t in ticks:
-        val gx = ml + ((t / axis_max) * plot_w.to_f64()).to_i64()
+        val gx = ml + (((t / axis_max) * plot_w.to_f64()) as i64)
         out = "{out}<line x1=\"{gx}\" y1=\"{mt}\" x2=\"{gx}\" y2=\"{axis_bottom}\" stroke=\"#e5e7eb\" stroke-width=\"1\"/>"
         val lab = _fmt_val(t)
         out = "{out}<text x=\"{gx}\" y=\"{axis_bottom + 16}\" font-size=\"11\" fill=\"#6b7280\" text-anchor=\"middle\">{lab}</text>"
@@ -628,7 +628,7 @@ fn render_hbar_chart_svg(series: ChartSeries, title: text) -> text:
     while i < n:
         val v = series.values[i]
         val cy = mt + i * slot + slot / 2
-        val bw = ((v / axis_max) * plot_w.to_f64()).to_i64()
+        val bw = ((v / axis_max) * plot_w.to_f64()) as i64
         val bar_y = cy - bar_h / 2
         out = "{out}<rect class=\"hbar\" x=\"{ml}\" y=\"{bar_y}\" width=\"{bw}\" height=\"{bar_h}\" fill=\"{color}\" rx=\"2\"/>"
         val label = _svg_escape(if i < series.labels.len(): series.labels[i] else: "")

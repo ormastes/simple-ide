@@ -661,11 +661,11 @@ fn _ide_picture_overlay(view: PaintView) -> IdeGuiPicture:
     var selection: [i64] = []
     if not view.app.selection.is_empty:
         val area = view.app.selection.bounds
-        selection = [at_x + (area.left * port.zoom).to_i64(), at_y + (area.top * port.zoom).to_i64(),
-            ((area.right - area.left) * port.zoom).to_i64(), ((area.bottom - area.top) * port.zoom).to_i64()]
+        selection = [at_x + ((area.left * port.zoom) as i64), at_y + ((area.top * port.zoom) as i64),
+            ((area.right - area.left) * port.zoom) as i64, ((area.bottom - area.top) * port.zoom) as i64]
     if port.zoom <= 1.0:
         return IdeGuiPicture(pixels: image, width: width, height: height, left: at_x, top: at_y,
-            shown_width: _ide_at_least_one((width.to_f64() * port.zoom).to_i64()), shown_height: _ide_at_least_one((height.to_f64() * port.zoom).to_i64()), selection: selection)
+            shown_width: _ide_at_least_one((width.to_f64() * port.zoom) as i64), shown_height: _ide_at_least_one((height.to_f64() * port.zoom) as i64), selection: selection)
     val scale = port.zoom.to_i64()
     val left = stb_clamp((0 - at_x) / scale, 0, width - 1)
     val top = stb_clamp((0 - at_y) / scale, 0, height - 1)

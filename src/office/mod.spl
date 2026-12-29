@@ -1249,7 +1249,7 @@ fn _run_toc_command(args: [text]) -> i32:
         if args[3] != "--depth" or args.len() < 5 or not _is_office_cli_non_negative_i32_token(args[4]):
             print "office-toc: rejected (invalid-option; expected --depth N)"
             return 1
-        depth = args[4].to_i32()
+        depth = args[4].to_i64().to_i32()
     val doc = parse_markdown_document(read_file(in_path), _basename(in_path))
     val with_toc = toc_generate(doc, depth, "Contents")
     val serialized = document_to_markdown(with_toc)
@@ -1338,7 +1338,7 @@ fn _run_mail_merge_command(args: [text]) -> i32:
     while i < args.len():
         val opt = args[i]
         if opt == "--preview" and i + 1 < args.len() and _is_office_cli_non_negative_i32_token(args[i + 1]):
-            preview_index = args[i + 1].to_i32()
+            preview_index = args[i + 1].to_i64().to_i32()
             i = i + 2
         elif opt == "--out" and i + 1 < args.len():
             out_dir = args[i + 1]
@@ -1393,7 +1393,7 @@ fn _run_sort_sheet_command(args: [text]) -> i32:
     if not _is_office_cli_non_negative_i32_token(key_col_token):
         print "office-sort-sheet: rejected (invalid-key-col: {key_col_token})"
         return 2
-    val key_col = key_col_token.to_i32()
+    val key_col = key_col_token.to_i64().to_i32()
     var ascending = true
     var has_header = false
     var i = 5
@@ -1614,9 +1614,9 @@ fn _run_pivot_command(args_in: [text]) -> i32:
         return 2
     var col_key_col = -1
     if have_col:
-        col_key_col = col_key_token.to_i32()
+        col_key_col = col_key_token.to_i64().to_i32()
     val sheet = parse_csv_sheet(read_file(in_path), _basename(in_path))
-    val result = pivot_build(sheet, range_a1, row_col_token.to_i32(), col_key_col, val_col_token.to_i32(), agg)
+    val result = pivot_build(sheet, range_a1, row_col_token.to_i64().to_i32(), col_key_col, val_col_token.to_i64().to_i32(), agg)
     if result.len() == 0:
         print "office-pivot: rejected (empty-result: bad range/column/agg or no data rows)"
         return 2
@@ -1680,7 +1680,7 @@ fn _run_erp_invoice_command(args: [text]) -> i32:
     if not _is_office_cli_non_negative_i32_token(row_token):
         print "office-erp-invoice: rejected (invalid-row: {row_token})"
         return 2
-    val row = row_token.to_i32()
+    val row = row_token.to_i64().to_i32()
     val sheet = erp_records_to_sheet(read_file(in_path), _basename(in_path))
     val doc = erp_invoice_from_sheet(sheet, row, default_invoice_template())
     if out_path.ends_with(".docx"):
@@ -1722,7 +1722,7 @@ fn _run_markdown_edit_command(args: [text]) -> i32:
         print "office-md-edit: rejected (invalid-line)"
         print "@@ line {args[1]} @@\nexpected: {args[2]}\nactual: <invalid-line>\nrejected: {args[3]}"
         return 2
-    val line_no = args[1].to_i32()
+    val line_no = args[1].to_i64().to_i32()
     val expected = _decode_office_cli_text(args[2])
     val replacement = _decode_office_cli_text(args[3])
     val source = _decode_office_cli_text(args[4])

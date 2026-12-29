@@ -477,9 +477,9 @@ fn get_terminal_size() -> (i32, i32):
     var w = 80
     var h = 24
     if cols != "" and cols != nil:
-        w = cols.to_int()
+        w = cols.to_i64()
     if rows != "" and rows != nil:
-        h = rows.to_int()
+        h = rows.to_i64()
     if w > 0 and h > 0:
         return (w, h)
     # Platform-specific fallback
@@ -498,8 +498,8 @@ fn get_terminal_size() -> (i32, i32):
         if code == 0 and stdout.trim() != "":
             val parts = stdout.trim().split(" ")
             if parts.len() == 2:
-                h = parts[0].to_int()
-                w = parts[1].to_int()
+                h = parts[0].to_i64()
+                w = parts[1].to_i64()
     if w <= 0:
         w = 80
     if h <= 0:
@@ -520,5 +520,5 @@ fn parse_mode_con_value(output: text, key: text) -> i32:
                 if label.contains(key_lower):
                     val num_str = parts[1].trim()
                     if num_str != "":
-                        return num_str.to_int()
+                        return num_str.to_i64().to_i32()
     return 0

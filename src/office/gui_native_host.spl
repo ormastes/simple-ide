@@ -168,8 +168,8 @@ pub fn office_native_step(state: OfficeNativeState, ev: GuiWindowEvent, os_clip_
         val res = drag(s, x, y)
         return (res.0, res.1, "")
     if ev.kind == GUI_EVT_MOUSE_WHEEL:
-        val dx = host_wheel_scroll_px((ev.x * 1000.0).to_i64(), ev.wheel_unit).to_i64()
-        val dy = host_wheel_scroll_px((ev.y * 1000.0).to_i64(), ev.wheel_unit).to_i64()
+        val dx = host_wheel_scroll_px((ev.x * 1000.0) as i64, ev.wheel_unit).to_i64()
+        val dy = host_wheel_scroll_px((ev.y * 1000.0) as i64, ev.wheel_unit).to_i64()
         val shift = s.shift_held or (ev.mods & 1) != 0
         return (scroll(s, if shift and dx == 0: dy else: dx, if shift and dx == 0: 0 else: dy), true, "")
     if ev.kind == GUI_EVT_MOUSE_BUTTON:

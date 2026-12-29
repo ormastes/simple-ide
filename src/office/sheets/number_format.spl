@@ -426,7 +426,7 @@ fn _nf_fixed_grouped(v: f64, decimals: i32, grouped: bool) -> text:
     Callers own the sign -- see `format_number`."""
     val scale = office_pow10_f64(decimals)
     val scaled = _nf_floor(v * scale + 0.5)
-    val int_part = (scaled / scale).to_i64()
+    val int_part = (scaled / scale) as i64
     val frac_scaled = scaled.to_i64() - int_part * scale.to_i64()
     var int_txt = "{int_part}"
     if grouped:

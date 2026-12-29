@@ -438,7 +438,7 @@ fn chart_gui_view(sheet: Sheet, chart_kind: text, value_range: text, labels_rang
             val cval = series.values[ci]
             val clabel = series.labels[ci]
             val cvlab = _chart_gui_fmt_val(cval)
-            val cpct = ((cval / col_axis) * 100.0).to_i64()
+            val cpct = ((cval / col_axis) * 100.0) as i64
             var cell_h = (cpct * h.to_i64()) / 100
             if cell_h < 1:
                 # Keep every column at least 1 unit tall so a tiny-but-
@@ -483,7 +483,7 @@ fn chart_gui_view(sheet: Sheet, chart_kind: text, value_range: text, labels_rang
             val pval = series.values[pi]
             val plabel = series.labels[pi]
             val pvlab = _chart_gui_fmt_val(pval)
-            val pshare = ((pval / pie_denom) * 100.0).to_i64()
+            val pshare = ((pval / pie_denom) * 100.0) as i64
             var seg_w = (pshare * w.to_i64()) / 100
             if seg_w < 1:
                 # Same minimum-visibility floor as the column branch; the
@@ -526,7 +526,7 @@ fn chart_gui_view(sheet: Sheet, chart_kind: text, value_range: text, labels_rang
         val v = series.values[i]
         val label = series.labels[i]
         val vlab = _chart_gui_fmt_val(v)
-        val pct = ((v / axis_max) * 100.0).to_i64()
+        val pct = ((v / axis_max) * 100.0) as i64
         var pct_i32 = pct.to_i32()
         if pct_i32 < 0:
             pct_i32 = 0

@@ -1459,7 +1459,7 @@ fn _bahttext_convert(amount: f64) -> text:
         return "ลบ{_bahttext_convert(0.0 - amount)}"
 
     # Round to satang (2 decimals), then split into whole baht and satang
-    val total_satang = (amount * 100.0 + 0.5).to_i64()
+    val total_satang = (amount * 100.0 + 0.5) as i64
     val whole = total_satang / 100
     val satang = total_satang % 100
 
@@ -4126,7 +4126,7 @@ fn _fmt_decimals_grouped(v_in: f64, decimals: i32, grouped: bool) -> text:
         v = 0.0 - v
     val scale = _pow_f64(10.0, decimals.to_f64())
     val scaled = _floor_f64(v * scale + 0.5)
-    var int_part = (scaled / scale).to_i64()
+    var int_part = (scaled / scale) as i64
     val frac_scaled = scaled.to_i64() - int_part * scale.to_i64()
     var int_txt = "{int_part}"
     if grouped:
@@ -8878,9 +8878,9 @@ fn _round_half_away(v: f64, factor: f64) -> f64:
     val scaled = v * factor
     var rounded_scaled = 0.0
     if scaled >= 0.0:
-        rounded_scaled = (scaled + 0.5).to_i64().to_f64()
+        rounded_scaled = ((scaled + 0.5) as i64).to_f64()
     else:
-        rounded_scaled = (scaled - 0.5).to_i64().to_f64()
+        rounded_scaled = ((scaled - 0.5) as i64).to_f64()
     rounded_scaled / factor
 
 fn _floor_f64(x: f64) -> f64:
@@ -9211,7 +9211,7 @@ fn _time_total_seconds(serial: f64) -> i64:
     """Seconds-of-day from a non-negative serial's fraction, rounded to the
     nearest second (Excel HOUR/MINUTE/SECOND behavior), wrapped mod 86400."""
     val frac = serial - serial.to_i64().to_f64()
-    (frac * 86400.0 + 0.5).to_i64() % 86400
+    ((frac * 86400.0 + 0.5) as i64) % 86400
 
 
 fn _agg_apply(fname: text, vals: [f64]) -> f64:

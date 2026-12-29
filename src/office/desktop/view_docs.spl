@@ -435,7 +435,7 @@ pub fn short_num(v: f64) -> text:
     one_decimal(v)
 
 pub fn one_decimal(v: f64) -> text:
-    val t = (v * 10.0 + (if v < 0.0: -0.5 else: 0.5)).to_i64()
+    val t = (v * 10.0 + (if v < 0.0: -0.5 else: 0.5)) as i64
     val a = if t < 0: -t else: t
     (if t < 0: "-" else: "") + (a / 10).to_text() + (if a % 10 == 0: "" else: "." + (a % 10).to_text())
 
@@ -474,19 +474,19 @@ fn draw_chart(ui: Ui, s: OfficeNativeState, ch: ChartView, idx: i64):
     val ph = h - 80
     var g = low
     while g <= top + step / 2.0:
-        val gy = py + ph - ((g - low) * ph.to_f64() / (top - low)).to_i64()
+        val gy = py + ph - (((g - low) * ph.to_f64() / (top - low)) as i64)
         ui.rect(px, gy, pw, 1, if g == 0.0: pal.dim else: pal.line)
         ui.right(x + 4, gy - 8, 48, 16, short_num(g), pal.dim, 11)
         g = g + step
     val slot = pw / n
-    val zero = py + ph - ((0.0 - low) * ph.to_f64() / (top - low)).to_i64()
+    val zero = py + ph - (((0.0 - low) * ph.to_f64() / (top - low)) as i64)
     val col = chart_color(0, pal.light)
     var i: i64 = 0
     var last_x: i64 = 0
     var last_y: i64 = 0
     while i < n:
         val cx = px + i * pw / n + slot / 2
-        val vy = py + ph - ((ser.values[i] - low) * ph.to_f64() / (top - low)).to_i64()
+        val vy = py + ph - (((ser.values[i] - low) * ph.to_f64() / (top - low)) as i64)
         if ch.kind == "line":
             if i > 0:
                 ui.line(last_x, last_y, cx, vy, col, 2)
@@ -513,7 +513,7 @@ fn nice_step(span: f64) -> f64:
 fn ceil_to(v: f64, step: f64) -> f64:
     if v <= 0.0:
         return 0.0
-    var k = (v / step).to_i64()
+    var k = (v / step) as i64
     if k.to_f64() * step < v - step / 1000.0:
         k = k + 1
     k.to_f64() * step
@@ -529,7 +529,7 @@ fn draw_pie(ui: Ui, labels: [text], values: [f64], total: f64, x: i64, y: i64, w
         val part = if values[i] > 0.0: values[i] / total else: 0.0
         val c = chart_color(i, ui.pal.light)
         # Fan of thin triangles, 2 degrees each.
-        val parts = (part * 180.0).to_i64() + 1
+        val parts = ((part * 180.0) as i64) + 1
         var j: i64 = 0
         while j < parts:
             val a0 = (turn + part * j.to_f64() / parts.to_f64()) * 6.283185307
@@ -542,7 +542,7 @@ fn draw_pie(ui: Ui, labels: [text], values: [f64], total: f64, x: i64, y: i64, w
             )
             j = j + 1
         val edge = turn * 6.283185307
-        ui.line(cx, cy, cx + (math_cos(edge) * r.to_f64()).to_i64(), cy + (math_sin(edge) * r.to_f64()).to_i64(), ui.pal.card, 2)
+        ui.line(cx, cy, cx + ((math_cos(edge) * r.to_f64()) as i64), cy + ((math_sin(edge) * r.to_f64()) as i64), ui.pal.card, 2)
         turn = turn + part
         if ly < y + h - 20:
             ui.rect(x + 266, ly + 4, 10, 10, c)

@@ -430,7 +430,7 @@ fn _pnt_selection_text(view: PaintView) -> text:
     if selection.is_empty:
         return "nothing selected"
     val area = selection.bounds
-    "selected {(area.right - area.left).to_i64()} x {(area.bottom - area.top).to_i64()} at {area.left.to_i64()},{area.top.to_i64()}"
+    "selected {(area.right - area.left) as i64} x {(area.bottom - area.top) as i64} at {area.left.to_i64()},{area.top.to_i64()}"
 
 pub fn paint_tool_text(view: PaintView) -> text:
     val brush = view.app.brush_config
@@ -575,7 +575,7 @@ pub fn paint_zoom(view: PaintView, closer: bool) -> text:
     val zoom = if closer: port.zoom * 2.0 else: port.zoom / 2.0
     if zoom <= PAINT_MAX_ZOOM and zoom >= PAINT_MIN_ZOOM:
         view.app.viewport = ViewportState(offset_x: port.offset_x, offset_y: port.offset_y, zoom: zoom)
-    "zoom {(view.app.viewport.zoom * 100.0).to_i64()} %"
+    "zoom {(view.app.viewport.zoom * 100.0) as i64} %"
 
 pub fn paint_pan(view: PaintView, by: SkPoint) -> text:
     view.app.pan(by.x, by.y)
@@ -587,8 +587,8 @@ pub fn paint_html(view: PaintView) -> text:
             case Ok(bytes): "data:image/png;base64," + base64_encode_bytes(bytes)
             case Err(error): return "<p>" + error.message().replace("&", "&amp;").replace("<", "&lt;") + "</p>"
     val zoom = view.app.viewport.zoom
-    val width = (view.app.document.width.to_f64() * zoom).to_i64()
-    val height = (view.app.document.height.to_f64() * zoom).to_i64()
+    val width = (view.app.document.width.to_f64() * zoom) as i64
+    val height = (view.app.document.height.to_f64() * zoom) as i64
     "<img alt=\"picture\" width=\"{width}\" height=\"{height}\" style=\"image-rendering:pixelated\" src=\"" + view.html + "\">"
 
 fn _pnt_export(view: PaintView, path: text) -> text:

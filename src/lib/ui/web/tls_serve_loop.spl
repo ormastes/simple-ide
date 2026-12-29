@@ -393,7 +393,7 @@ fn _tls_read_body(conn: ConnStream, headers: text) -> text:
         val trimmed = line.trim()
         if trimmed.starts_with("Content-Length:"):
             val len_str = trimmed.slice(15, trimmed.len())
-            content_length = len_str.trim().to_int()
+            content_length = len_str.trim().to_i64()
     if content_length <= 0:
         return ""
     match conn.read_exact(content_length as i64):

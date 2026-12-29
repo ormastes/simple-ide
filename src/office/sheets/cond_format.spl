@@ -382,7 +382,7 @@ fn _data_bar_percent(sheet: Sheet, rule: CondRule, cell_a1: text) -> i64:
 
     if hi != lo:
         val ratio = (cell_num - lo) / (hi - lo)
-        return (ratio * 100.0 + 0.5).to_i64()
+        return (ratio * 100.0 + 0.5) as i64
     100i64
 
 fn _data_bar_css(sheet: Sheet, rule: CondRule, cell_a1: text) -> text:
@@ -556,5 +556,5 @@ fn _interpolate_color(min_val: f64, max_val: f64, cell_val: f64) -> text:
 
 fn _lerp_channel(a: i64, b: i64, ratio: f64) -> text:
     """Interpolate one RGB channel and return its 2-char hex."""
-    val v = (a.to_f64() + ratio * (b.to_f64() - a.to_f64()) + 0.5).to_i64()
+    val v = (a.to_f64() + ratio * (b.to_f64() - a.to_f64()) + 0.5) as i64
     _hex2(v)
