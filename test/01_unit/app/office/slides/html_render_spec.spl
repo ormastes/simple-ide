@@ -79,7 +79,8 @@ describe "slide HTML render: content slide":
             layout: SlideLayout.Blank,
             elements: [],
             notes: "",
-            background: "url(javascript:bad)"
+            background: "url(javascript:bad)",
+            transition: ""
         )
         val html = render_slide_html(slide)
         expect(html).to_contain("background: #ffffff;")
@@ -99,7 +100,8 @@ describe "slide HTML render: content slide":
                 height: -40
             )],
             notes: "",
-            background: "#112233"
+            background: "#112233",
+            transition: ""
         )
         val html = render_slide_html(slide)
         expect(html).to_contain("position: relative; width: 960px; height: 540px;")

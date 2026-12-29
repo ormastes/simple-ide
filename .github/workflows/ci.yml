@@ -148,7 +148,7 @@ jobs:
           set -eu
           export SIMPLE_HOME="$PWD/_simple_stdlib" SIMPLE_LIB="$PWD/_simple_stdlib/src" SIMPLE_BINARY="$SIMPLE_BIN"
           sh scripts/ci_specs.shs check
-          sh scripts/ci_specs.shs wrong test/01_unit/app/editor/diagram_draw_spec.spl
+          sh scripts/ci_specs.shs wrong test/01_unit/app/office/word/page_setup_spec.spl
 
       - name: Mobile static firewall and SDK guard
         run: |
