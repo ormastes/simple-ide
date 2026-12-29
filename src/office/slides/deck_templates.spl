@@ -40,7 +40,15 @@ pub struct GradientStop:
 fn plain_side() -> TemplateSide:
     TemplateSide(fill: "#ffffff", ink: "#181c24", dim: "#4a525e", accent: "#be461c", bars: [])
 
+# Built once: every slide drawn asks for its template.
+var _templates: [DeckTemplate] = []
+
 pub fn deck_templates() -> [DeckTemplate]:
+    if _templates.len() == 0:
+        _templates = _build_templates()
+    _templates
+
+fn _build_templates() -> [DeckTemplate]:
     [
         DeckTemplate(id: "", label: "Plain", front: plain_side(), page: plain_side()),
         DeckTemplate(

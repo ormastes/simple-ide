@@ -10,7 +10,7 @@ use app.office.gui_native_host.{office_native_state_new, office_native_click, of
 use app.office.desktop.state.{OfficeNativeState, slide_text_of, doc_dirty, set_dirty, field_get, with_pending}
 use app.office.desktop.render.{render}
 use app.office.desktop.commands.{run_command, paste_cmd}
-use app.office.desktop.geometry.{hit_box, col_x, row_y, caret_box, slide_canvas}
+use app.office.desktop.geometry.{word_flow, hit_box, col_x, row_y, caret_box, slide_canvas}
 use app.office.desktop.files.{plan_text, parse_plan, mbox_text, parse_mbox}
 use app.office.desktop.word_model.{word_style_at}
 use app.office.desktop.state.{sheet_raw}
@@ -525,3 +525,29 @@ describe "Memory":
         val full = kept_by_changes(s)
         print "100 changes kept {fresh} objects, with a full history {full}"
         expect(full < fresh * 2 + 1000).to_equal(true)
+
+    it "keeps few objects when a window is only painted again":
+        for app in ["word", "sheets", "slides"]:
+            var s = render(start(app))
+            val before = heap_registry_count()
+            var i = 0
+            while i < 10:
+                s = render(s)
+                i = i + 1
+            val each = (heap_registry_count() - before) / 10
+            print "{app}: {each} objects kept by a repaint"
+            expect(each < 3700).to_equal(true)
+
+    it "lays Word text out again when the text, a list or the zoom changes":
+        var s = start("word")
+        s.word_text = "The quick brown fox jumps\nthree"
+        s.word.kinds = [0, 0]
+        val plain = word_flow(s, s.word_text)
+        expect(plain.len()).to_equal(2)
+        expect(word_flow(s, "a\nb\nc").len()).to_equal(3)
+        s.word.kinds = [104, 0]
+        expect(word_flow(s, s.word_text)[0].x > plain[0].x).to_equal(true)
+        s.word.kinds = [0, 0]
+        expect(word_flow(s, s.word_text)[0].x).to_equal(plain[0].x)
+        s.word_zoom = 400
+        expect(word_flow(s, s.word_text)[0].xs == plain[0].xs).to_equal(false)

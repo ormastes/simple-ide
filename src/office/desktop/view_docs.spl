@@ -16,7 +16,7 @@ use app.office.desktop.sheet_ops.{Area, a1, ref_col, ref_row}
 use app.office.desktop.commands.{selected_area, word_find_range}
 use app.office.desktop.view_shell.{draw_field}
 use app.office.sheets.cell.{Cell, CellValue, cell_display_text, col_to_letter}
-use app.office.sheets.cell_format.{formats_get, format_cell_display, FormatSpec}
+use app.office.sheets.cell_format.{formats_get, cell_shown, FormatSpec}
 use app.office.sheets.chart.{ChartView, chart_series_from_ranges}
 use app.office.slides.slide.{Slide, SlideElementKind}
 use app.office.slides.deck_format.{table_row_cells, is_table_separator_line}
@@ -292,15 +292,17 @@ pub fn draw_sheets(ui: Ui, s: OfficeNativeState):
         while x < s.win_w and c <= MAX_COL:
             val w = col_width(s, c)
             val ref_str = a1(c, r)
-            val cell = sheet.get_cell(ref_str)
-            val spec = formats_get(fmt, ref_str)
-            if spec.bg != "":
-                ui.rect(x, y, w - 1, ROW_H - 1, hex_color(spec.bg, pal.well))
-            val shown = if is_blank_result(cell): "" else: short_number(format_cell_display(sheet, fmt, ref_str))
-            if shown != "":
-                draw_cell_text(ui, cell, spec, shown, x, y, w, sheet.get_cell(a1(c + 1, r)))
-            if s.dlg == "find" and s.focus != "" and shown != "" and ref_str == sess.selected_ref:
-                ui.rect(x, y, w, ROW_H, argb(255, 196, 0, 90))
+            # Most of the grid is empty: nothing to look up or draw there.
+            if sheet.cells.contains_key(ref_str) or fmt.keys.contains(ref_str):
+                val cell = sheet.get_cell(ref_str)
+                val spec = formats_get(fmt, ref_str)
+                if spec.bg != "":
+                    ui.rect(x, y, w - 1, ROW_H - 1, hex_color(spec.bg, pal.well))
+                val shown = if is_blank_result(cell): "" else: short_number(cell_shown(cell, spec))
+                if shown != "":
+                    draw_cell_text(ui, cell, spec, shown, x, y, w, sheet.get_cell(a1(c + 1, r)))
+                if s.dlg == "find" and s.focus != "" and shown != "" and ref_str == sess.selected_ref:
+                    ui.rect(x, y, w, ROW_H, argb(255, 196, 0, 90))
             x = x + w
             ui.rect(x - 1, y, 1, ROW_H, grid)
             c = c + 1

@@ -93,8 +93,21 @@ pub fn field_origin(name: text, x: i64, y: i64, h: i64) -> (i64, i64):
 fn word_kinds(s: OfficeNativeState) -> [i64]:
     s.word.kinds
 
+# The last layout: one repaint asks for it for the page, the status line and the
+# caret, and most repaints leave the text alone.
+var _flow_text = ""
+var _flow_kinds: [i64] = []
+var _flow_k: i64 = 0
+var _flow_lines: [FlowLine] = []
+
 pub fn word_flow(s: OfficeNativeState, content: text) -> [FlowLine]:
-    flow(content, s.word.kinds, PAGE_TEXT_W, 15, s.scale * s.word_zoom / 100, PAGE_TEXT_H, PAGE_H - PAGE_TEXT_H + PAGE_GAP)
+    val k = s.scale * s.word_zoom / 100
+    if _flow_lines.len() == 0 or k != _flow_k or content != _flow_text or s.word.kinds != _flow_kinds:
+        _flow_lines = flow(content, s.word.kinds, PAGE_TEXT_W, 15, k, PAGE_TEXT_H, PAGE_H - PAGE_TEXT_H + PAGE_GAP)
+        _flow_text = content
+        _flow_kinds = s.word.kinds
+        _flow_k = k
+    _flow_lines
 
 pub fn word_pages(lines: [FlowLine]) -> i64:
     if lines.len() == 0: 1 else: lines[lines.len() - 1].y / (PAGE_H + PAGE_GAP) + 1

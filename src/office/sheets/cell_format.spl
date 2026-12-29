@@ -111,8 +111,10 @@ pub fn format_cell_display(sheet: Sheet, formats: SheetFormats, cell_a1: text) -
 
     Non-numeric cells (and numeric cells with num_fmt == "") fall back to the
     sheet's own `cell_display_text` (general display)."""
-    val cell = sheet.get_cell(cell_a1)
-    val spec = formats_get(formats, cell_a1)
+    cell_shown(sheet.get_cell(cell_a1), formats_get(formats, cell_a1))
+
+pub fn cell_shown(cell: Cell, spec: FormatSpec) -> text:
+    """`format_cell_display` for a cell and format already looked up."""
     if spec.num_fmt != "":
         match cell.value:
             CellValue.NumberVal(v):
