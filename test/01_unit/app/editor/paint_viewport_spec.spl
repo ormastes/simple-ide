@@ -218,6 +218,36 @@ describe "paint documents without losing work":
         expect(file_read(path)).to_equal("SPLPAINT and then nothing")
         file_delete(path)
 
+    it "shows the same after a stroke under a masked layer as a full redraw":
+        val path = "paint_viewport_spec_layers.spaint"
+        # A half transparent upper layer, masked to the left half.
+        var doc = DrawingDocument.create(24, 20).add_layer("glaze")
+        var red: [i64] = []
+        var left_half: [i64] = []
+        for i in 0..WIDE * HIGH:
+            red.push(4278190335)
+            left_half.push(if i % WIDE < 12: 255 else: 0)
+        doc.layers[1] = doc.layers[1].with_pixels(red).with_mask(Some(left_half)).with_opacity(0.5)
+        save_paint_file(path, doc.with_active_layer(doc.layers[0].layer_id))
+        val bench = _reopen(path)
+        val view = _view(bench)
+        val before = paint_image(view)
+        # From the canvas edge across the edge of the mask.
+        _act(bench, [PaintAction.Tool(tool: DrawingTool.PencilTool), PaintAction.Size(pixels: 3.0),
+            PaintAction.Press(at: _at(0, 0)), PaintAction.Drag(at: _at(23, 19)), PaintAction.Release])
+        val partial = paint_image(view)
+        view.image = []
+        val full = paint_image(view)
+        expect(partial.len()).to_equal(WIDE * HIGH)
+        var wrong = 0
+        var changed = 0
+        for i in 0..full.len():
+            if partial[i] != full[i]: wrong = wrong + 1
+            if before[i] != full[i]: changed = changed + 1
+        expect(wrong).to_equal(0)
+        expect(changed).to_be_greater_than(40)
+        file_delete(path)
+
 describe "paint commands":
 
     it "starts an empty picture for a new name":

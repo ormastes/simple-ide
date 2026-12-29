@@ -62,13 +62,19 @@ fn ctrl_keep_open(ctrl: mut EditorController) -> bool:
         case None: false
         case Some(path):
             ctrl.running = true
-            ctrl.status_msg = "unsaved changes in " + path + ": :w saves, :q! quits without saving"
+            ctrl.status_msg = _ctrl_unsaved_text(path)
             true
+
+fn _ctrl_unsaved_text(path: text) -> text:
+    "unsaved changes in " + path + ": :w saves, :q! quits without saving"
 
 # Session commands, with those a picture handles itself.
 fn ctrl_dispatch_session(ctrl: mut EditorController, command: EditCommand) -> EditResult:
     if command.name == "force-quit":
         ctrl.paints.abandon()
+    if command.name == "quit":
+        if val path = ctrl.paints.unsaved():
+            return edit_fail(_ctrl_unsaved_text(path))
     if ctrl.paints.active(ctrl.session).is_none():
         return editor_dispatch_session(ctrl.session, command)
     match command.name:
@@ -1003,14 +1009,14 @@ fn ctrl_execute_palette_command(ctrl: mut EditorController, command_name: text, 
     if command_name == "markdown-table-cell-prev":
         return ctrl_markdown_table_cell_nav(ctrl, "prev")
     val registered_command = ctrl.extension_host.find_command(command_name)
-    val registered_command_id = extension_command_entry_command_id(registered_command)
-    if registered_command_id != "" and extension_command_entry_name(registered_command) == "markdown-language":
+    val registered_command_id = registered_command.command.id
+    if registered_command_id != "" and registered_command.extension_name == "markdown-language":
         val action = ctrl_execute_markdown_extension_command(ctrl, command_name)
         ctrl.extension_host.emit_event("onDidExecuteCommand", command_name)
         return action
     if registered_command_id != "":
         val invocation = ctrl.extension_host.dispatch_external_command(command_name, command_payload)
-        ctrl.status_msg = "extension command queued: " + extension_command_invocation_command_id(invocation)
+        ctrl.status_msg = "extension command queued: " + invocation.command_id
         return EditorAction(redraw: true, quit: false, status_msg: ctrl.status_msg)
     if command_name.starts_with("markdown."):
         ctrl.status_msg = "extension command not registered: " + command_name

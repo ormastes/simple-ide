@@ -6,9 +6,10 @@ use std.common.drawing.document.{DrawingDocument}
 use std.nogc_sync_mut.drawing.compositor.{default_compositor_config}
 use std.nogc_sync_mut.drawing.paint_file.{export_png_bytes, open_paint_file, save_paint_file}
 use std.editor.core.session.{EditSession}
-use std.io_runtime.{file_delete}
+use std.editor.common.types.{EditCommand}
+use std.io_runtime.{file_delete, file_exists, file_read, file_write}
 use app.editor.editor_controller.{EditorController}
-use app.editor.editor_ctrl_core.{ctrl_activate_active_language}
+use app.editor.editor_ctrl_core.{ctrl_activate_active_language, ctrl_dispatch_session}
 use app.editor.gui_shell.{GuiShellState, gui_shell_new, gui_shell_render_frame, gui_shell_handle_event}
 use app.editor.paint_viewport.{paint_image}
 use app.editor.tui_shell.{tui_paint_lines}
@@ -94,6 +95,46 @@ describe "paint documents in the terminal":
         expect(_picture("paint_shell_spec_other.spaint")).to_equal("######/######/######/######")
         expect(_picture(path)).to_equal("....../....../....../......")
         file_delete("paint_shell_spec_other.spaint")
+        file_delete(path)
+
+    it "never writes text over a picture, damaged or not":
+        val damaged = "paint_shell_spec_damaged.spaint"
+        file_write(damaged, "SPLPAINT and then nothing")
+        val refusal = "save failed: a picture is not saved as text"
+        val ctrl = _controller(damaged)
+        for line in ["w", "w {damaged}", "w paint_shell_spec_copy.txt"]:
+            _run(ctrl, line)
+            expect(ctrl.status_msg).to_equal(refusal)
+        expect(file_read(damaged)).to_equal("SPLPAINT and then nothing")
+        expect(file_exists("paint_shell_spec_copy.txt")).to_equal(false)
+        file_delete(damaged)
+        step("A text document cannot take the place of a picture either")
+        val path = _file("target")
+        val note = "paint_shell_spec_note.txt"
+        file_write(note, "words")
+        val text_ctrl = _controller(note)
+        _run(text_ctrl, "w " + path)
+        expect(text_ctrl.status_msg).to_equal(refusal)
+        expect(_picture(path)).to_equal("....../....../....../......")
+        file_delete(note)
+        file_delete(path)
+
+    it "does not quit over unsaved strokes by a command that is no key":
+        val path = _file("lens")
+        val ctrl = _controller(path)
+        _run(ctrl, "paint fill")
+        val asked = ctrl_dispatch_session(ctrl, EditCommand(name: "quit", count: 1, payload: ""))
+        expect(ctrl.running).to_equal(true)
+        expect(asked.quit).to_equal(false)
+        expect(asked.message).to_equal("unsaved changes in {path}: :w saves, :q! quits without saving")
+        step("The palette asks as well")
+        ctrl._execute_palette_command("quit", "")
+        expect(ctrl.running).to_equal(true)
+        expect(ctrl.status_msg).to_equal(asked.message)
+        ctrl._execute_palette_command("save", "")
+        expect(ctrl.status_msg).to_equal("saved")
+        _run(ctrl, "q!")
+        expect(ctrl.running).to_equal(false)
         file_delete(path)
 
     it "shows two pixels per character, and the pen":

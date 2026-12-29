@@ -711,7 +711,11 @@ fn _ide_paint_type(state: IdeNativeState, view: PaintView, typed: text) -> IdeNa
         _: "b p e s tool, [ ] size, 1-8 colour, f fill, +/- zoom"
     ide_native_rerender(s)
 
-fn _ide_paint_key(state: IdeNativeState, view: PaintView, canon: i64, shift_down: bool, primary_accel: bool) -> (IdeNativeState, bool, text):
+fn _ide_discard_question(view: PaintView) -> text:
+    "Enter discards the changes - " + view.path
+
+# `asked` is the message that was shown when the key was pressed.
+fn _ide_paint_key(state: IdeNativeState, view: PaintView, asked: text, canon: i64, shift_down: bool, primary_accel: bool) -> (IdeNativeState, bool, text):
     if primary_accel:
         if canon == CANON_Z:
             return (_ide_paint_act(state, if shift_down: PaintAction.Redo else: PaintAction.Undo), true, "")
@@ -726,9 +730,16 @@ fn _ide_paint_key(state: IdeNativeState, view: PaintView, canon: i64, shift_down
                     return (ide_native_rerender(s), true, "")
                 if canon == CANON_D:
                     s.suppress_next_text = "d"
-                    s.message = paints.command(host, s.session, "discard")
+                    # Asked first; a held Ctrl+D is no answer.
+                    s.message = _ide_discard_question(view)
                     return (ide_native_rerender(s), true, "")
         return (state, false, "")
+    if canon == CANON_ENTER and asked == _ide_discard_question(view):
+        var s = state
+        if val host = s.diagram_host:
+            if val paints = s.paints:
+                s.message = paints.command(host, s.session, "discard")
+        return (ide_native_rerender(s), true, "")
     if canon == CANON_ESCAPE:
         return (_ide_paint_act(state, PaintAction.SelectNone), true, "")
     val by: SkPoint? = if canon == CANON_LEFT: Some(SkPoint(x: 32.0, y: 0.0)) elif canon == CANON_RIGHT: Some(SkPoint(x: -32.0, y: 0.0)) elif canon == CANON_UP: Some(SkPoint(x: 0.0, y: 32.0)) elif canon == CANON_DOWN: Some(SkPoint(x: 0.0, y: -32.0)) else: None
@@ -1392,7 +1403,7 @@ pub fn ide_native_handle_key_with_mods(state: IdeNativeState, keycode: i64, mods
         return (_ide_toggle_diagram_text(s), true, "")
     if s.focused_target == "editor":
         if val view = _ide_picture(s):
-            return _ide_paint_key(s, view, canon, shift_down, primary_accel)
+            return _ide_paint_key(s, view, state.message, canon, shift_down, primary_accel)
     if s.focused_target == "editor" and _ide_diagram(s).is_some():
         return _ide_diagram_key(s, canon, shift_down, primary_accel)
 

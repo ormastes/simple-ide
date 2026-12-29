@@ -13,7 +13,7 @@ use std.io_runtime.{file_delete, file_exists, file_read, file_write}
 use app.ide.gui_native_host.{IdeNativeState, ide_native_state_new, ide_native_apply_event}
 use nogc_sync_mut.ui.gui_renderer.{GuiWindowEvent, GUI_EVT_CLOSE, GUI_EVT_KEYBOARD, GUI_EVT_TEXT_INPUT,
     GUI_EVT_MOUSE_BUTTON, GUI_EVT_MOUSE_MOVED}
-use common.ui.key_code.{CANON_D, CANON_E, CANON_S, CANON_Y, CANON_Z}
+use common.ui.key_code.{CANON_D, CANON_E, CANON_ENTER, CANON_S, CANON_Y, CANON_Z}
 
 val BLACK: u32 = 0xFF000000u32
 
@@ -123,6 +123,11 @@ describe "paint documents in the native IDE window":
         expect(state.running).to_equal(true)
         expect(state.message).to_equal("unsaved: Ctrl+S saves, Ctrl+D discards - {path}")
         state = _ctrl(state, CANON_D)
+        expect(state.message).to_equal("Enter discards the changes - {path}")
+        step("Any other key keeps them")
+        state = _ctrl(_type(state, "+"), CANON_ENTER)
+        expect(state.session.active_buffer().dirty).to_equal(true)
+        state = _send(_ctrl(state, CANON_D), _event(GUI_EVT_KEYBOARD, CANON_ENTER, 0, true, 0, 0, ""))
         expect(state.message).to_equal("changes discarded")
         state = _send(state, _event(GUI_EVT_CLOSE, 0, 0, false, 0, 0, ""))
         expect(state.running).to_equal(false)

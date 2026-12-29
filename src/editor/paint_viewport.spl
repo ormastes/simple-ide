@@ -557,6 +557,9 @@ pub fn paint_image(view: PaintView) -> [u32]:
             for word in flat.pixels:
                 argb.push(_pnt_argb(word))
             view.image = argb
+        else:
+            # Cannot be drawn: grey, so that the canvas keeps its size.
+            view.image = [0xFFC0C0C0u32; view.app.document.width.to_i64() * view.app.document.height.to_i64()]
     view.image
 
 # The canvas position under a position of the pane.
@@ -582,7 +585,7 @@ pub fn paint_html(view: PaintView) -> text:
     if view.html == "":
         view.html = match export_png_bytes(view.app.document, default_compositor_config()):
             case Ok(bytes): "data:image/png;base64," + base64_encode_bytes(bytes)
-            case Err(error): return "<p>" + error.message() + "</p>"
+            case Err(error): return "<p>" + error.message().replace("&", "&amp;").replace("<", "&lt;") + "</p>"
     val zoom = view.app.viewport.zoom
     val width = (view.app.document.width.to_f64() * zoom).to_i64()
     val height = (view.app.document.height.to_f64() * zoom).to_i64()
