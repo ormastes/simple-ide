@@ -1,0 +1,67 @@
+"""
+## Purpose and audience
+Purpose: Prove that every old Calc command keeps its meaning and that
+`--mode=` selects the same modes from one parser.
+Audience: engineers who change the Office command line.
+"""
+# @req: REQ-APP-OFFICE-001 — stable requirement identity for this spec.
+
+use std.spec.*
+use app.office.calc_cli_options.{CalcCliOptions, parse_calc_cli, parse_calc_suite, calc_modes, calc_mode_unavailable}
+
+fn _show(parsed: Result<CalcCliOptions, text>) -> text:
+    match parsed:
+        case Ok(o): "{o.mode} {o.path} {o.access_port} {o.operation.join("+")}".trim()
+        case Err(message): "error: {message}"
+
+fn _office(line: text) -> text: _show(parse_calc_cli(line.split(" ")))
+fn _suite(line: text) -> text: _show(parse_calc_suite(line.split(" ")))
+
+describe "Calc command routes":
+    it "keeps the old office calc commands":
+        expect(_office("b.csv --tui")).to_equal("tui b.csv 0")
+        expect(_office("b.csv --gui")).to_equal("web b.csv 3000")
+        expect(_office("b.csv --gui --ui-access-port 38124")).to_equal("web b.csv 38124")
+        expect(_office("--frame-once")).to_equal("render untitled.csv 0")
+        expect(_office("--tui --gui")).to_equal("error: --tui, --gui, and --frame-once are mutually exclusive")
+        expect(_office("b.csv")).to_equal("error: one of --tui, --gui, or --frame-once is required")
+        expect(_office("--frame-once --ui-access-port 38123")).to_equal("error: --ui-access-port requires --tui or --gui")
+        expect(_office("--tui --backend metal")).to_equal("error: unknown option '--backend'")
+
+    it "keeps the old suite commands":
+        expect(_suite("b.csv --gui")).to_equal("frame b.csv 0")
+        expect(_suite("b.csv --frame-once --backend software")).to_equal("frame b.csv 0")
+        expect(_suite("b.csv --gui --ui-access-port=38123")).to_equal("gui b.csv 38123")
+        expect(_suite("b.csv --gui --capture-png a.png")).to_equal("gui b.csv 0")
+        expect(_suite("b.csv --gui-native")).to_equal("gui b.csv 0")
+        expect(_suite("a.csv b.csv --tui")).to_equal("tui b.csv 0")
+        expect(_suite("b.csv --tui --ui-access-port 38123")).to_equal("tui b.csv 38123")
+        expect(_suite("--tui --ui-access-port 0")).to_equal("error: Calc UI access port must be between 1 and 65535")
+        expect(_suite("--tui --ui-access-port")).to_equal("error: --ui-access-port requires a port")
+        expect(_suite("b.csv --frame-once --gui-native")).to_equal("error: unknown Calc option '--gui-native'")
+        expect(_suite("--not-real")).to_equal("error: unknown Calc option '--not-real'")
+        expect(_suite("b.csv")).to_equal("error: help")
+
+    it "selects every mode by name on both routes":
+        for mode in ["gui", "tui", "render"]:
+            expect(_office("b.csv --mode={mode}")).to_equal("{mode} b.csv 0")
+            expect(_suite("--mode {mode} b.csv")).to_equal("{mode} b.csv 0")
+        expect(_office("--mode=web b.csv")).to_equal("web b.csv 3000")
+        expect(_office("--mode=tui --tui b.csv")).to_equal("tui b.csv 0")
+        expect(_office("--mode=gui --backend metal b.csv")).to_equal("gui b.csv 0")
+        expect(_office("--mode=gui --tui")).to_equal("error: --tui, --gui, and --frame-once are mutually exclusive")
+
+    it "accepts both spellings of the access port":
+        expect(_office("--tui --ui-access-port=38123")).to_equal("tui untitled.csv 38123")
+        expect(_suite("--tui --ui-access-port=38123")).to_equal("tui untitled.csv 38123")
+        expect(_office("--tui --ui-access-port=0")).to_equal("error: UI access port must be between 1 and 65535")
+
+    it "passes an operation through unchanged":
+        expect(_office("--mode=cli convert a.csv b.xlsx --gui")).to_equal("cli untitled.csv 0 convert+a.csv+b.xlsx+--gui")
+        expect(_office("--mode=cli")).to_contain("requires an operation")
+
+    it "names the available modes when a mode is missing":
+        val shown = _office("--mode=hologram b.csv")
+        expect(shown).to_equal("error: mode 'hologram' is not in this build; modes: gui, tui, cli, web, render")
+        expect(calc_mode_unavailable(shown.replace("error: ", ""))).to_be(true)
+        expect(calc_mode_unavailable("--mode requires a value")).to_be(false)

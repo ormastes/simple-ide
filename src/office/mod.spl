@@ -29,8 +29,8 @@ use app.office.pptx_export.{deck_to_pptx_bytes, pptx_bytes_to_deck}
 use app.office.odf_ooxml.{odt_bytes_to_document, docx_bytes_to_document, document_to_odt_bytes, document_to_docx_bytes, ods_bytes_to_sheet, xlsx_bytes_to_sheet, sheet_to_ods_bytes, sheet_to_xlsx_bytes, sheet_to_xlsx_bytes_formatted}
 use app.office.interactive.{run_sheet_editor_mode, run_sheet_tui_mode, run_sheet_gui_live, run_slides_gui_live}
 use app.office.gui_native_host.{run_office_native_gui}
-use app.office.sheets.access_server.{run_calc_access_server}
-use app.office.sheets.calc_session_host.{run_calc_session_host}
+use app.office.calc_cli_options.{CalcCliOptions, parse_calc_cli, parse_calc_suite}
+use app.office.calc_cli.{calc_cli_error, run_calc_mode}
 use app.office.word.toc.{toc_generate}
 use app.office.word.mail_merge.{merge_all_markdown, merge_all}
 use app.office.word.mail_merge_ui.{merge_fields_of, merge_preview, merge_validate}
@@ -880,6 +880,25 @@ fn _run_office_engine2d_gui_command(app_name: text, args: [text]) -> i32:
     print "office-gui: {app_name} backend={frame.resolved_backend} source={frame.readback_source} cpu_fallback={frame.cpu_fallback_used} frame {frame.width}x{frame.height} checksum={frame.checksum}"
     0
 
+fn _args_after_first(args: [text]) -> [text]:
+    if args.len() > 1: args[1:args.len()] else: []
+
+fn _run_calc(args: [text], parsed: Result<CalcCliOptions, text>) -> i32:
+    match parsed:
+        case Err(message):
+            return calc_cli_error(message)
+        case Ok(options):
+            if options.mode == "frame":
+                return _run_office_engine2d_gui_command("calc", args)
+            if options.mode == "cli":
+                return run_office(options.operation)
+            return run_calc_mode(options, args)
+
+# @allow(primitive_api): CLI entrypoint returns POSIX i32 exit code
+pub fn run_office_calc(args: [text]) -> i32:
+    """`office calc`: like `run_office(["calc", ...])` with the standalone defaults."""
+    _run_calc(args, parse_calc_cli(_args_after_first(args)))
+
 # @allow(primitive_api): CLI/GUI entrypoint returns POSIX i32 exit code
 pub fn run_office(args: [text]) -> i32:
     """Dispatch to the requested office app or show the launcher."""
@@ -924,45 +943,7 @@ pub fn run_office(args: [text]) -> i32:
             print "Simple Sheets loaded (root={ui.root_id}, sheets={app.workbook.sheets.len()}, active={active_ref})"
             return 0
         "calc" =>
-            if _office_has_native_gui_flag(args):
-                return run_office_native_gui("sheets", args)
-            var in_path = "untitled.csv"
-            var tui_mode = false
-            var gui_mode = false
-            var access_port = 0
-            var access_requested = false
-            var i = 1
-            while i < args.len():
-                if args[i] == "--tui":
-                    tui_mode = true
-                elif args[i] == "--gui" or args[i] == "--frame-once":
-                    gui_mode = true
-                elif args[i] == "--backend" and i + 1 < args.len():
-                    i = i + 1
-                elif args[i].starts_with("--backend="):
-                    pass_do_nothing("backend flag handled by _office_backend_flag")
-                elif args[i] == "--ui-access-port":
-                    if i + 1 >= args.len():
-                        print "Error: --ui-access-port requires a port"
-                        return 1
-                    access_requested = true
-                    access_port = args[i + 1].to_i32()
-                    i = i + 1
-                elif args[i].starts_with("--"):
-                    print "Error: unknown Calc option '{args[i]}'"
-                    print "Usage: simple office calc [file.csv|.ods|.xlsx] --tui [--ui-access-port N]"
-                    return 1
-                else:
-                    in_path = args[i]
-                i = i + 1
-            if gui_mode and not access_requested and not tui_mode:
-                return _run_office_engine2d_gui_command("calc", args)
-            if tui_mode:
-                if access_requested:
-                    return run_calc_access_server(access_port, in_path)
-                return run_calc_session_host(in_path)
-            print "Usage: simple office calc [file.csv|.ods|.xlsx] --tui [--ui-access-port N]"
-            return 1
+            return _run_calc(args, parse_calc_suite(_args_after_first(args)))
         "slides" =>
             if _office_has_native_gui_flag(args):
                 return run_office_native_gui("slides", args)
