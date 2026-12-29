@@ -21,7 +21,8 @@ The click opens Sheets. It crashes with the unmodified
 `office_native_state_new("sheets", "software")` also exits 139 before its
 first frame. That run used the R5 tree, whose only change to the file is the
 `office_native_host_adopt` helper and its call sites in the window loop and
-the HTTP handler, none of which that call reaches.
+the HTTP handler, none of which that call reaches. (The helper was removed on
+2026-12-29, when the window state became a class.)
 
 `launcher` and `word` render and re-render (`office_native_type`) cleanly.
 

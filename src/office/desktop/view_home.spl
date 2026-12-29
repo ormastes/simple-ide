@@ -25,6 +25,7 @@ use app.office.ooxml_text.{esc_xml}
 use app.office.planner.html_render.{render_board_html}
 use app.office.planner.planner_app.{PlannerApp}
 use std.gc_async_mut.gpu.browser_engine.simple_web_layout_engine2d_fast.{simple_web_layout_render_html_pixels_engine2d_with_images}
+use std.gc_async_mut.gpu.browser_engine.simple_web_html_layout_renderer_geometry.{simple_web_layout_element_geometry_lines}
 use std.common.gpu.simpleos_host_gpu_draw_ir.{SimpleOsHostGpuImageResource}
 use nogc_sync_mut.ui.studio_text_buffer.{StudioTextBuffer}
 
@@ -560,10 +561,24 @@ fn page_pictures(s: OfficeNativeState, k: i64) -> [SimpleOsHostGpuImageResource]
             _: pass_do_nothing
     out
 
+# The page height, from layout alone: a drawing of the page costs far more.
+pub fn page_height(html: text, w: i32, h: i32) -> i32:
+    var bottom = h
+    for line in simple_web_layout_element_geometry_lines(html, w, h):
+        val f = line.split("|")
+        if f.len() == 7:
+            val end = (f[4].to_i64() + f[6].to_i64()).to_i32()
+            if end > bottom:
+                bottom = end
+    bottom
+
 # The page is drawn once, tall enough for its content, and scrolled by copying.
+# The loop is for ink below the last box.
 # ponytail: stops at 16 screens; render per screen if longer previews matter.
 fn draw_page(html: text, images: [SimpleOsHostGpuImageResource], w: i32, h: i32) -> [u32]:
-    var tall = h
+    val high = page_height(html, w, h)
+    # An eighth of a screen stays free: the loop takes ink there for more page.
+    var tall = if high <= h: h elif high > h * 15: h * 16 else: high + h / 4
     var pixels = simple_web_layout_render_html_pixels_engine2d_with_images(html, w, tall, "software", images)
     while inked_rows(pixels, w.to_i64()) > (tall - h / 8).to_i64() and tall < h * 16:
         tall = tall * 2

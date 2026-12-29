@@ -32,13 +32,20 @@ simple compile src/office/counter.spl --format=smf
 
 Entry points: `src/ide/main.spl` (IDE) and `src/office/mod.spl` (office suite), as declared in `package.sdn`.
 
+To build the office suite as a Mac app that runs without the compiler:
+
+```bash
+SIMPLE_ROOT=<ormastes/simple checkout> SIMPLE_BIN=<simple with native-build> \
+  sh platform/desktop/build-mac-app.shs      # build/desktop/Simple Office.app
+```
+
 ## Layout
 
 ```
 src/       editor, ide, dap, office, office_cli, dashboard, llm_dashboard,
            file_explorer, console, scm, pdf_viewer, simple_viewer, game, test_runner
 packages/  simple-ide, simple-office package manifests
-platform/  vscode extension
+platform/  vscode extension, mobile app, Mac desktop app
 scripts/   spec conversion for CI
 test/      01_unit, 02_integration, 03_system
 doc/       research, plans, specs

@@ -4,25 +4,31 @@ use app.office.sheets.calc_tui.{run_calc_frame_once}
 use app.office.sheets.calc_tui_host.{run_calc_tui}
 use app.office.sheets.calc_access_session_host.{run_calc_access_session_host}
 use app.office.sheets.calc_gui_host.{run_calc_gui_host}
-export use office.calc_cli_options.{CalcCliOptions, parse_calc_cli}
+use app.office.gui_native_host.{run_office_native_gui}
+use app.office.calc_cli_options.{CalcCliOptions, calc_mode_unavailable, calc_exit_mode_unavailable}
 
 fn calc_cli_usage():
-    print "Usage: office calc [FILE.csv|.ods|.xlsx] (--tui [--ui-access-port N]|--gui [--ui-access-port N]|--frame-once)"
+    print "Usage: office calc [FILE.csv|.ods|.xlsx] --mode=gui|tui|web|render [--ui-access-port N]"
+    print "       office calc --mode=cli OPERATION [ARGS]"
+    print "       older names: --tui, --gui (= --mode=web), --frame-once (= --mode=render)"
 
-fn run_calc_cli(args: [text]) -> i32:
-    val parsed = parse_calc_cli(args)
-    match parsed:
-        case Err(message):
-            if message != "help": print "Error: {message}"
-            calc_cli_usage()
-            return if message == "help": 0 else: 1
-        case Ok(options):
-            if options.frame_once:
-                return run_calc_frame_once(options.path)
-            if options.gui:
-                return run_calc_gui_host(options.access_port, options.path)
-            if options.access_port > 0:
-                return run_calc_access_session_host(options.access_port, options.path)
-            run_calc_tui(options.path)
+# Report a parse error and return the exit status.
+fn calc_cli_error(message: text) -> i32:
+    if message != "help": print "Error: {message}"
+    if calc_mode_unavailable(message): return calc_exit_mode_unavailable()
+    calc_cli_usage()
+    if message == "help": 0 else: 1
 
-export calc_cli_usage, run_calc_cli
+# Every mode except "cli" and "frame", which belong to the suite's operations.
+fn run_calc_mode(options: CalcCliOptions, args: [text]) -> i32:
+    if options.mode == "gui":
+        return run_office_native_gui("sheets", args)
+    if options.mode == "render":
+        return run_calc_frame_once(options.path)
+    if options.mode == "web":
+        return run_calc_gui_host(options.access_port, options.path)
+    if options.access_port > 0:
+        return run_calc_access_session_host(options.access_port, options.path)
+    run_calc_tui(options.path)
+
+export calc_cli_usage, calc_cli_error, run_calc_mode

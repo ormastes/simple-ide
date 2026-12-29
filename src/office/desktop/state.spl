@@ -19,6 +19,7 @@ use app.office.mail.message.{Email}
 use app.office.planner.board.{Project}
 use app.office.planner.task.{Task}
 use nogc_sync_mut.ui.studio_text_buffer.{StudioTextBuffer, stb_clamp, stb_cp_len, stb_sanitize_single_line, stb_normalize_newlines}
+use std.gc_async_mut.gpu.engine2d.backend.{Engine2DReadback, engine2d_readback}
 
 val OFFICE_UNDO_MAX: i64 = 64
 
@@ -48,7 +49,8 @@ pub class OfficeUndo:
 # reason: native Office rendered frame buffer shared with host and spec
 @allow(primitive_api)
 pub class OfficeNativeFrame:
-    pixels: [u32]
+    # Held whole: native code copies an array taken out of one object into another.
+    readback: Engine2DReadback
     width: i32
     height: i32
     checksum: i64
@@ -57,7 +59,10 @@ pub class OfficeNativeFrame:
 
 # reason: native Office host state shared with system spec
 @allow(primitive_api)
-pub struct OfficeNativeState:
+# One object for the whole run. Functions change it and return it, so the state
+# passed in and the state returned are the same: as a struct, native code copied
+# all of it into every call.
+pub class OfficeNativeState:
     active_app: text
     backend: text
     running: bool
@@ -642,7 +647,7 @@ pub fn new_state(app: text, backend: text) -> OfficeNativeState:
     val mail = MailApp.new()
     OfficeNativeState(
         active_app: office_canonical(app), backend: backend, running: true,
-        last_frame: OfficeNativeFrame(pixels: [], width: 0, height: 0, checksum: 0, resolved_backend: "", readback_source: ""),
+        last_frame: OfficeNativeFrame(readback: engine2d_readback([], ""), width: 0, height: 0, checksum: 0, resolved_backend: "", readback_source: ""),
         render_count: 0, last_hit: "", hits: [],
         win_w: 1280, win_h: 800, scale: 1000, mouse_x: -1, mouse_y: -1,
         theme_id: "aqua_light", status: "",

@@ -10,6 +10,8 @@ use app.office.desktop.view_docs.{draw_word, draw_sheets, draw_slides, short_num
 use app.office.desktop.view_home.{draw_home, draw_counter, draw_mail, draw_planner, draw_preview}
 use app.office.desktop.sheet_ops.{area_stats, area_text}
 use app.office.desktop.commands.{selected_area}
+use std.nogc_sync_mut.sffi.host_heap.{heap_release_sole_u32_array}
+use std.gc_async_mut.gpu.engine2d.backend.{engine2d_readback_pixels_are_callers}
 use std.gc_async_mut.gpu.engine2d.engine.{Engine2D}
 
 # The live engine. Creating a GPU device per frame costs more than the frame.
@@ -98,16 +100,21 @@ pub fn render(state: OfficeNativeState) -> OfficeNativeState:
             if s.active_app != "launcher" and s.active_app != "counter":
                 draw_toolbar(ui, s)
         draw_menu_bar(ui, s)
-        var shown = s
+        val own_status = s.status
         if hint != "":
-            shown.status = hint
-        draw_status(ui, shown, status_detail(s))
+            s.status = hint
+        draw_status(ui, s, status_detail(s))
+        s.status = own_status
         draw_open_menu(ui, s)
         draw_dialog(ui, s)
     val rb = eng.read_pixels_with_source()
     eng.present()
+    # The picture being replaced is this object's own: give it back now.
+    if engine2d_readback_pixels_are_callers(s.last_frame.resolved_backend):
+        unsafe(capabilities: [ffi]):
+            heap_release_sole_u32_array(s.last_frame.readback.pixels)
     s.last_frame = OfficeNativeFrame(
-        pixels: rb.pixels, width: dw.to_i32(), height: dh.to_i32(), checksum: rb.checksum,
+        readback: rb, width: dw.to_i32(), height: dh.to_i32(), checksum: rb.checksum,
         resolved_backend: eng.backend_name(), readback_source: rb.source
     )
     s.hits = ui.hits

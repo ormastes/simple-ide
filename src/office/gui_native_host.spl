@@ -23,8 +23,6 @@ use app.ui.native_gui_control.{
 }
 use std.nogc_sync_mut.io.tcp.{tcp_listener_bind_fd, tcp_listener_accept_fd_timeout, tcp_fd_set_read_timeout, tcp_fd_close}
 use std.io_runtime.{env_get, platform_name, thread_sleep, time_now_unix_micros}
-use std.nogc_sync_mut.sffi.host_heap.{heap_release_sole_u32_array}
-use std.gc_async_mut.gpu.engine2d.backend.{engine2d_readback_pixels_are_callers}
 
 # Smallest window the layouts are drawn for, logical pixels.
 val OFFICE_MIN_W: i64 = 900
@@ -275,14 +273,8 @@ pub fn office_native_snapshot_json(state: OfficeNativeState) -> text:
 
 fn _office_present(renderer: GuiRenderer, frame: OfficeNativeFrame) -> bool:
     if renderer.supports_packed_argb():
-        return renderer.present_argb_u32(frame.width.to_i64(), frame.height.to_i64(), frame.pixels)
-    renderer.present_rgba(frame.width.to_i64(), frame.height.to_i64(), argb_u32_to_xrgb_i64(frame.pixels))
-
-pub fn office_native_host_adopt(held: OfficeNativeState, next: OfficeNativeState) -> OfficeNativeState:
-    if next.render_count != held.render_count and engine2d_readback_pixels_are_callers(held.last_frame.resolved_backend):
-        unsafe(capabilities: [ffi]):
-            heap_release_sole_u32_array(held.last_frame.pixels)
-    next
+        return renderer.present_argb_u32(frame.width.to_i64(), frame.height.to_i64(), frame.readback.pixels)
+    renderer.present_rgba(frame.width.to_i64(), frame.height.to_i64(), argb_u32_to_xrgb_i64(frame.readback.pixels))
 
 # Match the frame to the drawable: size and backing scale can both change.
 fn _fit_window(state: OfficeNativeState, renderer: GuiRenderer) -> OfficeNativeState:
@@ -349,7 +341,7 @@ fn _office_handle_http(fd: i64, state: OfficeNativeState, renderer: GuiRenderer)
         else:
             known = false
         if known:
-            s = office_native_host_adopt(s, next)
+            s = next
             val t1 = time_now_unix_micros()
             _ = _office_present(renderer, s.last_frame)
             val timing = json_kv_int("update_us", t1 - t0) + "," + json_kv_int("present_us", time_now_unix_micros() - t1)
@@ -358,7 +350,7 @@ fn _office_handle_http(fd: i64, state: OfficeNativeState, renderer: GuiRenderer)
 
     if req.method == "POST" and http_path_matches(req.path, "/api/test/ui/capture"):
         val out_path = json_field_text(req.body, "path")
-        val ok = save_argb_png(out_path, s.last_frame.pixels, s.last_frame.width, s.last_frame.height)
+        val ok = save_argb_png(out_path, s.last_frame.readback.pixels, s.last_frame.width, s.last_frame.height)
         val status: i32 = if ok: 200i32 else: 400i32
         val body = "{" + [
             json_kv_bool("ok", ok),
@@ -459,7 +451,7 @@ pub fn run_office_native_gui(initial_app: text, args: [text]) -> i32:
     last_ime_allowed = office_native_sync_ime(renderer, state, last_ime_allowed)
 
     if capture_png != "":
-        _ = save_argb_png(capture_png, state.last_frame.pixels, state.last_frame.width, state.last_frame.height)
+        _ = save_argb_png(capture_png, state.last_frame.readback.pixels, state.last_frame.width, state.last_frame.height)
 
     var listener_fd: i64 = -1
     if access_port > 0:
@@ -497,15 +489,14 @@ pub fn run_office_native_gui(initial_app: text, args: [text]) -> i32:
             break
         changed = changed or dirty
         if dirty:
-            state = office_native_host_adopt(state, render(state))
+            state = render(state)
             last_ime_allowed = office_native_sync_ime(renderer, state, last_ime_allowed)
             _ = _office_present(renderer, state.last_frame)
 
         # The status line above is on screen; now do what it says. Only a change
-        # can start a job, and an idle pass must not copy the state: JIT code
-        # never frees such copies.
+        # can start a job.
         if changed and field_get(state, "mail_job") != "":
-            state = office_native_host_adopt(state, render(run_mail_job(state)))
+            state = render(run_mail_job(state))
             _ = _office_present(renderer, state.last_frame)
         # Poll fast while in use and slower after half a second without a change:
         # each poll runs the whole window event loop.
