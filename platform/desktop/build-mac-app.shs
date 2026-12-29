@@ -1,0 +1,84 @@
+#!/bin/sh
+# Build "Simple Office.app" for this Mac: one native program, no compiler and
+# no source tree needed to run it.
+#
+# Usage: SIMPLE_ROOT=<checkout of ormastes/simple> SIMPLE_BIN=<simple with native-build> \
+#          sh platform/desktop/build-mac-app.shs [--binary FILE] [OUT_DIR]
+#   --binary FILE  package an already built office program instead of compiling
+#                  (a first compile takes about 90 minutes, a later one less)
+set -eu
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+REPO=$(CDPATH= cd -- "$HERE/../.." && pwd)
+: "${SIMPLE_ROOT:?set SIMPLE_ROOT to a checkout of ormastes/simple}"
+[ "$(uname -s)" = Darwin ] || { echo "error: a Mac app is built on a Mac" >&2; exit 2; }
+BIN=
+if [ "${1:-}" = --binary ]; then BIN=${2:?--binary needs a file}; shift 2; fi
+WORK=$REPO/build/desktop
+OUT=${1:-$WORK}
+mkdir -p "$WORK" "$OUT"
+
+for lib in winit metal; do
+    [ -f "$SIMPLE_ROOT/build/sffi/libspl_$lib.dylib" ] || (cd "$SIMPLE_ROOT" && sh "scripts/build/build_spl_$lib.shs")
+done
+
+if [ -z "$BIN" ]; then
+    SIMPLE_BIN=${SIMPLE_BIN:-$SIMPLE_ROOT/bin/simple}
+    [ -x "$SIMPLE_BIN" ] || { echo "error: SIMPLE_BIN is not executable: $SIMPLE_BIN" >&2; exit 2; }
+    # The compiler admits only committed sources from one git checkout.
+    STAGE=$WORK/stage
+    mkdir -p "$STAGE"
+    rm -rf "$STAGE/src"
+    mkdir -p "$STAGE/src"
+    cp -R "$SIMPLE_ROOT/src/lib" "$SIMPLE_ROOT/src/app" "$STAGE/src/"
+    for m in ide office office_cli; do rm -rf "$STAGE/src/app/$m"; cp -R "$REPO/src/$m" "$STAGE/src/app/$m"; done
+    BIN=$WORK/office
+    (cd "$STAGE" && { [ -d .git ] || git init -q; } && git add -A . &&
+        git -c user.name=stage -c user.email=stage@localhost -c core.hooksPath=/dev/null commit -qm stage --allow-empty &&
+        SIMPLE_PROJECT_ROOT=$SIMPLE_ROOT SIMPLE_LIB=$STAGE/src "$SIMPLE_BIN" native-build --backend llvm --entry-closure \
+            --mode one-binary --source src/app --source src/lib --entry src/app/office/desktop/main.spl \
+            --timeout 7200 --cache-dir "$WORK/cache" -o "$BIN") >"$WORK/build.log" 2>&1 || {
+        tail -n 20 "$WORK/build.log" >&2; echo "FAIL — office program; log: $WORK/build.log" >&2; exit 1; }
+fi
+
+APP="$OUT/Simple Office.app"
+rm -rf "$APP"
+C="$APP/Contents"
+mkdir -p "$C/MacOS" "$C/Frameworks" "$C/Resources"
+cp "$BIN" "$C/MacOS/office"
+cp "$SIMPLE_ROOT/build/sffi/libspl_winit.dylib" "$SIMPLE_ROOT/build/sffi/libspl_metal.dylib" "$C/Frameworks/"
+cp "$REPO/platform/mobile/tauri/src-tauri/icons/icon.icns" "$C/Resources/"
+for font in nunito notosansmono; do
+    d=assets/fonts/google-fonts/ofl/$font
+    mkdir -p "$C/Resources/$d"
+    cp "$SIMPLE_ROOT/$d/"*.ttf "$SIMPLE_ROOT/$d/OFL.txt" "$C/Resources/$d/"
+done
+cat >"$C/MacOS/simple-office" <<'EOF'
+#!/bin/sh
+C=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+export SIMPLE_GUI=1 SIMPLE_ASSET_ROOT="$C/Resources"
+export SIMPLE_SPL_WINIT_PATH="$C/Frameworks/libspl_winit.dylib" SIMPLE_METAL_PROVIDER_PATH="$C/Frameworks/libspl_metal.dylib"
+cd "$HOME" || exit 1
+exec "$C/MacOS/office" "$@"
+EOF
+chmod +x "$C/MacOS/simple-office" "$C/MacOS/office"
+VERSION=$(sed -n 's/^ *version: *"\{0,1\}\([0-9.]*\).*/\1/p' "$REPO/package.sdn" | head -n 1)
+cat >"$C/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleName</key><string>Simple Office</string>
+<key>CFBundleIdentifier</key><string>org.simple-lang.office.desktop</string>
+<key>CFBundleExecutable</key><string>simple-office</string>
+<key>CFBundleIconFile</key><string>icon</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleShortVersionString</key><string>${VERSION:-0.0.0}</string>
+<key>CFBundleVersion</key><string>${VERSION:-0.0.0}</string>
+<key>LSMinimumSystemVersion</key><string>12.0</string>
+<key>NSHighResolutionCapable</key><true/>
+</dict></plist>
+EOF
+plutil -lint -s "$C/Info.plist"
+# Signed for this Mac only. Giving it to others needs a Developer ID and notarization.
+codesign --force --deep --sign - "$APP"
+codesign --verify --deep --strict "$APP"
+echo "PASS — $APP ($(du -sh "$APP" | cut -f1))"

@@ -20,7 +20,7 @@ use std.math.distributions.{norm_cdf, norm_inv, t_cdf_2t, t_inv, f_cdf, f_inv, b
 use std.math.statistics.{mean, covar_pop, linfit, median, mode_single, large, small, percentile_inc, quartile_inc, steyx, rsq, devsq}
 use std.math.financial.{daycount_frac, coup_prev, coup_next, xnpv_at, depreciation_coeff, amorlinc_period, amordegrc_period}
 use std.common.math.math.{MATH_PI}
-use std.linalg.{gemm, det, inv}
+use std.linalg.dense.{dense_gemm, dense_det, dense_inv}
 use std.ndarray.{NDArray, Shape, Index, Float64, make_f64_array}
 use app.office.sheets.math_bridge.{
     excel_sin, excel_cos, excel_tan, excel_atan, excel_asin, excel_acos,
@@ -8329,7 +8329,7 @@ fn _array_torow(tokens: [text], pos: i32, sheet: Sheet) -> [[text]]:
 # Calc owns formula compatibility here — range reading, shape checks, Excel
 # error codes (#VALUE! for a shape mismatch, #NUM! for a singular MINVERSE) and
 # display rounding; the numeric work is delegated to the canonical linalg owner
-# `std.linalg` (nogc_async_mut/linalg, ADR-008): gemm / det / inv over a
+# `std.linalg.dense` (nogc_async_mut/linalg, ADR-008): gemm / det / inv over a
 # row-major F64 NDArray. Spill placement and #SPILL! obstruction live in
 # file_formats.recalculate_formula_cells.
 
@@ -8397,7 +8397,7 @@ fn _eval_mdeterm(tokens: [text], pos: i32, sheet: Sheet) -> EvalResult:
     val n = m.rows().value
     if n == 0 or n != m.cols().value:
         return EvalResult(value: CellValue.ErrorVal(message: "#VALUE!: MDETERM requires a square matrix"), next_pos: np)
-    match det(m):
+    match dense_det(m):
         case Ok(d):
             EvalResult(value: CellValue.NumberVal(value: _mat_snap(d.value)), next_pos: np)
         case Err(_):
@@ -8426,7 +8426,7 @@ fn _array_mmult(tokens: [text], pos: i32, sheet: Sheet) -> [[text]]:
         zero_cells.push(Float64.new(0.0))
         zi = zi + 1
     val c0 = make_f64_array(zero_cells, Shape.new([Index.new(out_rows), Index.new(out_cols)]))
-    _mat_matrix_to_grid(gemm(Float64.new(1.0), a, b, Float64.new(0.0), c0))
+    _mat_matrix_to_grid(dense_gemm(Float64.new(1.0), a, b, Float64.new(0.0), c0))
 
 fn _array_minverse(tokens: [text], pos: i32, sheet: Sheet) -> [[text]]:
     """MINVERSE(range) -> inverse (linalg inv). A non-square range is
@@ -8438,7 +8438,7 @@ fn _array_minverse(tokens: [text], pos: i32, sheet: Sheet) -> [[text]]:
     val n = a.rows().value
     if n == 0 or n != a.cols().value:
         return [["#VALUE!"]]
-    match inv(a):
+    match dense_inv(a):
         case Ok(m):
             _mat_matrix_to_grid(m)
         case Err(_):

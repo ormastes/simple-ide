@@ -16,6 +16,22 @@ SIMPLE_GUI=1 simple run src/office/desktop/main.spl sheets budget.xlsx
 `SIMPLE_GUI_BACKEND` sets the renderer too. The window needs
 `build/sffi/libspl_winit.dylib`; Metal needs `build/sffi/libspl_metal.dylib`.
 
+## As a Mac app
+
+`platform/desktop/build-mac-app.shs` compiles the suite to one native program
+and packs it as `Simple Office.app` with its two libraries and fonts. The app
+needs no compiler and no source tree. Options go after `--args`:
+
+```bash
+SIMPLE_ROOT=<ormastes/simple checkout> SIMPLE_BIN=<simple with native-build> \
+  sh platform/desktop/build-mac-app.shs                 # build/desktop/Simple Office.app
+open "build/desktop/Simple Office.app" --args sheets "$PWD/budget.xlsx"
+```
+
+The compile takes about 90 minutes and up to 30 GB of memory. `--binary FILE`
+packs a program that is already built. The app is signed for the Mac that
+built it only; giving it to others needs a Developer ID and notarization.
+
 ## Files
 
 | App | Opens and saves | Not kept in the file |
@@ -67,13 +83,17 @@ A control registers its hit box where it is painted, so a new button needs one
 `text.len()` counts characters, while `slice` and `index_of` use bytes. Bound a
 slice with `byte_len()`, or Korean text loses its end.
 
-Compiled code does not free copies of a struct or an array yet, so memory grows
-with use. Keep big things inside `OfficeNativeState` in a class (the frame and
-the undo records are), do nothing in an idle pass of the window loop, and pass a
-list rather than the whole document to code that runs per character. Measured
-2026-12-29: idle stays flat; each key press or mouse move that repaints keeps
-0.4 to 2 MB. Opening the app compiles it from source, which takes about 25 s
-and leaves about 4.4 GB in use until there is a standalone build.
+Compiled code does not free copies of a struct or an array, so memory grows
+with use. A struct is copied, with everything it holds, each time it is passed
+to a function; so is an array that goes from a local into a struct. So
+`OfficeNativeState`, the frame, the undo records and the sheet formats are
+classes. An action returns the state it was given, changed: read what you need
+from the old state before you call the next action. Do nothing in an idle pass
+of the window loop.
+
+Measured 2026-12-29 at 1920x935, native app: opens in under 1 s with about
+260 MB; a repaint takes 40 to 70 ms and keeps 0.2 to 0.8 MB. Opened from source
+with `simple run` it compiles first (about 25 s) and uses about 4.4 GB.
 
 Tests: `test/02_integration/app/office/office_desktop_workflows_spec.spl` drives
 each app through clicks and keys and reads its files back.

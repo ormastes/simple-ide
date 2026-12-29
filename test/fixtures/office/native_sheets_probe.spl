@@ -5,10 +5,10 @@ use app.office.desktop.geometry.{hit_box}
 
 fn main():
     val launcher = office_native_state_new("launcher", "software")
-    print "PROBE launcher pixels=" + launcher.last_frame.pixels.len().to_text()
+    print "PROBE launcher pixels=" + launcher.last_frame.readback.pixels.len().to_text()
     val card = hit_box(launcher.hits, "launcher_sheets")
     val clicked = office_native_click(launcher, card.x + 20, card.y + 20).0
-    print "PROBE click app=" + clicked.active_app + " pixels=" + clicked.last_frame.pixels.len().to_text()
+    print "PROBE click app=" + clicked.active_app + " pixels=" + clicked.last_frame.readback.pixels.len().to_text()
     val direct = office_native_state_new("sheets", "software")
-    print "PROBE direct app=" + direct.active_app + " pixels=" + direct.last_frame.pixels.len().to_text()
+    print "PROBE direct app=" + direct.active_app + " pixels=" + direct.last_frame.readback.pixels.len().to_text()
 main()

@@ -896,13 +896,14 @@ fn pivot_cmd(state: OfficeNativeState, arg: text) -> OfficeNativeState:
     if cols.len() == 2:
         top[1] = how.slice(0, 1).upper() + how.slice(1, how.byte_len()) + " of " + names[value]
     rows[0] = top
+    val num = formats_get(state.formats[state.sheet_idx], a1(d.c0 + value, r0)).num_fmt
     var s = add_sheet(state, "Pivot", pivot_to_sheet(rows, ""))
     # Bold headings and totals; values keep the look of the field they sum up.
     val last = rows.len() - 1
     val wide = top.len() - 1
     var f = s.formats[s.sheet_idx]
     if how != "count":
-        f = format_area(f, Area(c0: 1, r0: 1, c1: wide, r1: last), "num", formats_get(state.formats[state.sheet_idx], a1(d.c0 + value, r0)).num_fmt)
+        f = format_area(f, Area(c0: 1, r0: 1, c1: wide, r1: last), "num", num)
     f = format_area(f, Area(c0: 0, r0: 0, c1: wide, r1: 0), "bold", "1")
     f = format_area(f, Area(c0: 0, r0: last, c1: wide, r1: last), "bold", "1")
     var fl = s.formats

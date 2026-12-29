@@ -117,7 +117,7 @@ describe "Backgrounds on the canvas":
                 val x1 = (c.0 + c.2) * s.scale / 1000 - 2
                 val y1 = (c.1 + c.2 * 9 / 16) * s.scale / 1000 - 2
                 for at in [(x0, y0), (x1, y0), (x0, y1), (x1, y1)]:
-                    if (shown.last_frame.pixels[at.1 * w + at.0] & 0xffffffu32) == 0u32:
+                    if (shown.last_frame.readback.pixels[at.1 * w + at.0] & 0xffffffu32) == 0u32:
                         uncovered.push(name + size.0.to_text() + "@" + at.0.to_text() + "," + at.1.to_text())
         expect(uncovered).to_equal([])
 
