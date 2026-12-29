@@ -1,0 +1,90 @@
+#!/bin/sh
+# Accounts for every spec in this repository, and builds and runs those that
+# are not listed in test/specs_not_run.txt.
+#
+# usage: sh scripts/ci_specs.shs check                 every spec is run or listed, no listed one is gone
+#        sh scripts/ci_specs.shs wrong <spec>          a wrong expectation must fail and name its line
+#        sh scripts/ci_specs.shs run <group>           build and run one group: core, gui or ide
+# SIMPLE_BIN names the compiler. src/lib and src/app must hold the shared modules.
+set -eu
+list=test/specs_not_run.txt
+tmp=${TMPDIR:-/tmp}/ci_specs.$$
+mkdir -p "$tmp"
+trap 'rm -rf "$tmp"' EXIT
+
+git ls-files -- '*_spec.spl' | LC_ALL=C sort > "$tmp/all"
+[ -s "$tmp/all" ] || { echo "ERROR: no specs found" >&2; exit 2; }
+grep -vE '^(#|[[:space:]]*$)' "$list" | tr -d '\r' > "$tmp/lines"
+if grep -vE '^[^ |]+_spec\.spl \| .*[^ ].*$' "$tmp/lines"; then
+    echo "ERROR: $list: the lines above are not '<path> | <reason>'" >&2; exit 1
+fi
+sed 's/ | .*//' "$tmp/lines" | LC_ALL=C sort > "$tmp/listed"
+if [ -n "$(uniq -d "$tmp/listed")" ]; then
+    echo "ERROR: $list names a spec twice: $(uniq -d "$tmp/listed")" >&2; exit 1
+fi
+LC_ALL=C comm -13 "$tmp/all" "$tmp/listed" > "$tmp/gone"
+if [ -s "$tmp/gone" ]; then
+    echo "ERROR: $list names specs that do not exist:" >&2; cat "$tmp/gone" >&2; exit 1
+fi
+LC_ALL=C comm -23 "$tmp/all" "$tmp/listed" > "$tmp/run"
+[ -s "$tmp/run" ] || { echo "ERROR: every spec is listed, none would run" >&2; exit 1; }
+
+# One program for each group. Specs that load the GUI or the IDE need two to four
+# times as many modules, so they are kept apart. A new spec lands in core.
+group_of() { # <spec>
+    case $1 in
+        test/*/app/ide/* | test/*/app/ide_* | test/*/app/editor/*) echo ide ;;
+        */office/desktop/* | */office/*_gui_* | */office/counter_route_* | */office/cursor_hidden_* | \
+        */office/erp_bridge_* | */office/interactive_* | */office/mail/transport_* | */office/md_wysiwyg_* | \
+        */office/office_desktop_* | */office/office_ime_* | */office/office_native_* | */office/office_suite_* | \
+        */office/sheet_backspace_* | */sheets/formula_essentials_*) echo gui ;;
+        *) echo core ;;
+    esac
+}
+
+build() { # <source> <binary>
+    rm -f "$2"
+    timeout 2400 "$SIMPLE_BIN" compile "$1" --format=native -o "$2" >"$2.log" 2>&1 && [ -x "$2" ] || {
+        echo "::error::$1 does not build"; grep -E 'rror' "$2.log" | tail -n 40; return 1; }
+}
+
+case ${1:-} in
+check)
+    # A spec that does not convert must be listed, whichever group would run it.
+    sh scripts/native_specs.shs --check $(cat "$tmp/run")
+    echo "Specs: $(wc -l < "$tmp/all") in the repository, $(wc -l < "$tmp/run") run, $(wc -l < "$tmp/listed") listed in $list"
+    ;;
+wrong)
+    mkdir -p build/wrong
+    sed '0,/to_equal(/s//to_equal(1 + /' "$2" > build/wrong/wrong_spec.spl
+    line=$(grep -n 'to_equal(1 + ' build/wrong/wrong_spec.spl | cut -d: -f1)
+    [ -n "$line" ] || { echo "ERROR: $2 has no to_equal to make wrong" >&2; exit 2; }
+    sh scripts/native_specs.shs wrong_spec build/wrong/wrong_spec.spl
+    build src/native_specs/wrong_spec/main.spl build/wrong_spec
+    if timeout 300 ./build/wrong_spec > build/wrong_spec.out; then
+        echo "::error::a wrong expectation passed"; exit 1
+    fi
+    grep -Fx "FAILED build/wrong/wrong_spec.spl:$line" build/wrong_spec.out
+    grep -E '^NATIVE SPECS: .* failed=1$' build/wrong_spec.out
+    ;;
+run)
+    part=$2
+    case $part in core|gui|ide) ;; *) echo "ERROR: unknown group $part" >&2; exit 2 ;; esac
+    specs=$(while read -r spec; do [ "$(group_of "$spec")" != "$part" ] || echo "$spec"; done < "$tmp/run")
+    [ -n "$specs" ] || { echo "ERROR: group $part is empty" >&2; exit 2; }
+    name=specs_$part
+    sh scripts/native_specs.shs "$name" $specs > "$tmp/made"
+    cat "$tmp/made"
+    examples=$(sed -n 's/^src.* specs, \([0-9][0-9]*\) examples$/\1/p' "$tmp/made")
+    [ "${examples:-0}" -gt 0 ] || { echo "ERROR: no examples in group $part" >&2; exit 2; }
+    build "src/native_specs/$name/main.spl" "build/$name"
+    rc=0
+    timeout 900 "./build/$name" > "build/$name.out" 2>&1 || rc=$?
+    cat "build/$name.out"
+    [ "$rc" -eq 0 ] || { echo "::error::group $part failed (exit $rc)"; grep '^FAILED' "build/$name.out" || true; exit 1; }
+    # An early exit 0 is not a pass: the last line must count every example.
+    grep -qE "^NATIVE SPECS: expected=$examples examples=$examples checks=[1-9][0-9]* failed=0\$" "build/$name.out" || {
+        echo "::error::group $part ended without running its $examples examples"; exit 1; }
+    ;;
+*) echo "usage: ci_specs.shs check | wrong <spec> | run <group>" >&2; exit 2 ;;
+esac

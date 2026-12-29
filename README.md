@@ -39,11 +39,19 @@ src/       editor, ide, dap, office, office_cli, dashboard, llm_dashboard,
            file_explorer, console, scm, pdf_viewer, simple_viewer, game, test_runner
 packages/  simple-ide, simple-office package manifests
 platform/  vscode extension
+scripts/   spec conversion for CI
 test/      01_unit, 02_integration, 03_system
 doc/       research, plans, specs
 ```
 
 ## Testing
+
+The released compiler has no `test` command. CI turns the specs into plain
+modules (`scripts/native_specs.shs`), builds them with the released Linux compiler
+and runs the programs. `test/specs_not_run.txt` lists each spec that CI does not
+run, with the reason; CI fails when a spec is neither run nor listed.
+
+With a full Simple toolchain, which has the test runner:
 
 ```bash
 simple test test/01_unit

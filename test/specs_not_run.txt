@@ -1,0 +1,6 @@
+# Specs that CI does not run: <path> | <reason>
+# scripts/ci_specs.shs fails when a spec is neither run nor listed here, or when
+# a listed one no longer exists.
+platform/vscode/src/test/.spipe_matchers_vscode_lsp_client_spec.spl | unsupported form: `expect a == b` without a matcher
+test/03_system/app/office/feature/office_cli_tui_ui_access_spec.spl | environment: OFFICE_GATE_BINARY must name a compiled evidence gate
+test/03_system/plan_acceptance/office_cli_tui_ui_access_spec.spl | environment: OFFICE_GATE_BINARY must name a compiled evidence gate
