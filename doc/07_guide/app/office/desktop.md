@@ -28,6 +28,21 @@ SIMPLE_ROOT=<ormastes/simple checkout> SIMPLE_BIN=<simple with native-build> \
 open "build/desktop/Simple Office.app" --args sheets "$PWD/budget.xlsx"
 ```
 
+The app holds one program. The window, Finder and the terminal command all start it:
+
+```bash
+ln -s "/Applications/Simple Office.app/Contents/Resources/bin/simple-calc" /usr/local/bin/simple-calc
+simple-calc --mode=tui budget.xlsx        # also gui, cli, web, render
+```
+
+In Finder, **Open With** offers the app for xlsx, ods, csv, docx, odt, md and
+pptx; it does not take over as the default. A file opened while the app runs
+replaces the document of that kind, after asking about unsaved work.
+
+Check a build with `check-mac-app.shs`, `check-calc-terminal.shs` and
+`check-calc-access.shs` in `test/03_system/app/office/`. Mail reaches a server only when the build found
+OpenSSL; without it the connection fails with an error.
+
 The compile takes about 90 minutes and up to 30 GB of memory. `--binary FILE`
 packs a program that is already built. The app is signed for the Mac that
 built it only; giving it to others needs a Developer ID and notarization.
