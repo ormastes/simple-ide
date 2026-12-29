@@ -287,3 +287,60 @@ AI contribution points, aspectHooks for third parties, DOCX/XLSX/PPTX codecs
 (codec trait exists; format work is its own later campaign — no compatibility
 claims until real import/edit/save/reopen fixtures pass), worker/WASM
 sandbox completion (L6 stretch), marketplace/signing.
+
+## 8. Drawable document providers
+
+Added 28 December 2026 KST. Start after the document-provider and scoped view
+contracts are usable. Assign the first authoring workflow to Draw/SDD and the
+second to Paint. They prove the same host with a connective graph and a
+layered raster document.
+
+| Owner | Work |
+|---|---|
+| Simple IDE | Compose viewport, tool/asset palettes, Outliner/Layers, Inspector and History through existing dock and extension contributions. Route focus, capture, popup menus, shortcuts and accessibility through the workbench. |
+| Simple SDK | Maintain extension/document contracts, input routing, rendering, images and current game/runtime APIs. Extend the narrow shared ports as verified callers require them. |
+| Proposed Simple Drawable Foundation | Provide headless IDs, selection, revisioned edits, viewport tools, draw/pick projections and asset references. Adapt existing SDK drawing and scene owners. |
+| App packages | Supply typed models, commands, formats and acceptance fixtures. Compose the same optional providers for embedded and standalone workflows. |
+
+Keep the current `editor`, `caret` and `studio` profiles. Add an optional
+`objects` profile for Simple Object Workbench and integrate the already
+planned `media` profile. Select Draw/SDD on a recognized document kind or
+explicit command. Treat generic SDN as text unless its content or a chosen
+association identifies a graph. An ordinary editor or Caret startup must
+record zero Drawable activation, format scans and GPU/device initialization.
+
+1. Confirm the current Draw/SDD route and preserve its canonical SDN and HTML
+   fixture baselines. Bind a graph document to an editable viewport,
+   keyboard-accessible node tree and the existing command registry. Qualify
+   connect, undo, save/reopen and SVG export through an installed host.
+2. Repair Paint through the SDK drawing owner and prove real layer pixel
+   changes and undo before connecting an IDE panel. Use the same document
+   activation and viewport lifetime contracts as Draw. Check an exported
+   transparent PNG with an independent decoder.
+3. Adapt the game scene author's transform and isolated Play Here. Office
+   keeps page/deck semantics when adopting shared vector and selection tools.
+   Add GUI tests for dock restoration, capture cancellation, held popup
+   navigation, disposal on close and unchanged Office/Caret launch behavior.
+
+The existing SDK text transaction edits byte ranges. Object providers use
+their own revision-safe command payloads while exposing the same workbench
+invocation and undo availability. Press, release and cancel preserve order.
+Optional preview work runs under the document owner, drops stale results and
+activates providers outside the input path.
+
+[Simply shared infrastructure](https://github.com/ormastes/simply/blob/main/doc/plan/shared_infrastructure_api_and_repository_plan.md) · [Simple Media Editor plan](https://github.com/ormastes/simple-media-editor/blob/main/doc/03_plan/simple_media_editor_research_and_implementation_plan.md)
+
+### 3D workspace minimum
+
+Simple IDE mounts an optional 3D viewport and provides the scene/layer tree,
+material palette, inspector, viewport tools and accessible command routes.
+The Simple SDK owns rendering, physics, render targets and input capture.
+Drawable binds document revisions, object IDs, 3D strokes and view state to
+these interfaces.
+
+The first installed Object Workbench and Game Studio workflow must edit,
+undo and reopen a mesh/material revision, attach and retrace a layered
+stroke, and verify a resize in isolated Play Here. Rejected or canceled
+edits preserve both visible and collider state. Verify CPU-reference picks,
+one accelerated provider, stale pick-result rejection, render-target
+disposal and zero 3D/physics work at normal editor and Caret startup.
