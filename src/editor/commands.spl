@@ -17,6 +17,9 @@ pub fn editor_save_active(session: EditSession) -> EditResult:
         return edit_fail("save failed: no file open")
     var buffer = session.active_buffer()
     var doc = session.documents[session.active_index]
+    # The buffer of a picture is not its content (paint_viewport.spl).
+    if doc.path().ends_with(".spaint"):
+        return edit_fail("save failed: a picture is not saved as text")
     match doc.save_result(buffer.full_text()):
         case Ok(_):
             session.documents[session.active_index] = doc
