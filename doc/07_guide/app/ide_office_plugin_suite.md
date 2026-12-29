@@ -59,8 +59,30 @@ fallback are not accepted deployment paths.
 The primary live Calc command is the standalone Phase-3-built artifact:
 
 ```bash
-office calc [FILE] --tui
+office calc [FILE] --mode=gui|tui|web|render
+office calc --mode=cli OPERATION [ARGS]
 ```
+
+| Mode | Opens | Saves |
+|---|---|---|
+| `gui` | desktop window | from the window, see `office/desktop.md` |
+| `tui` | terminal (old name `--tui`) | `s` while no cell is being edited; `q` quits without saving |
+| `cli` | one operation, then exits | the operation decides |
+| `web` | browser page, port 3000 (old name `--gui`) | no, the page is a view |
+| `render` | one text frame, then exits (old name `--frame-once`) | no |
+
+In `tui` without `--ui-access-port`, `s` and `q` are commands whenever nothing has
+been typed yet, so a cell value cannot begin with either letter. Start such text as
+a formula (`="salary"`). With `--ui-access-port`, Enter starts an edit first, and then
+every letter is text.
+
+After a native build, check both terminal routes with
+`sh test/03_system/app/office/check-calc-terminal.shs <office binary>`.
+
+A mode that the build does not have exits with status 3. Without a mode the
+command prints its usage and exits with status 1. `simple office calc` uses the
+same modes; there, the old `--gui` still renders one frame, or opens the desktop
+window when combined with `--ui-access-port` or `--capture-png`.
 
 `FILE` is optional for a new workbook. `simple office` may remain only as a
 cached-artifact compatibility delegate; it is not required for application
@@ -71,10 +93,10 @@ available local port and then use the shared `simple.access/v1` operator
 protocol against that service:
 
 ```bash
-office calc [FILE] --tui --ui-access-port PORT
+office calc [FILE] --mode=tui --ui-access-port PORT
 ```
 
-The normal `--tui` command remains the human terminal route. It must render the
+The normal `--mode=tui` command remains the human terminal route. It must render the
 same 20×30 model; do not treat an old receipt or a source-level controller as
 proof that it is attached to a live UI service.
 

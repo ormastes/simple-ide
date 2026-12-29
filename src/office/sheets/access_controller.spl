@@ -557,8 +557,13 @@ impl CalcAccessController:
         The deployed Calc access transport reads snapshots directly from this
         controller, so its startup and keyboard path do not need the 600-node
         UISession projection. GUI hosts still construct that projection.
+        Returns 3 to quit and 4 to save ("q" and "s" while no cell is being
+        edited); 0, 1 and 2 are ESC decoder states.
         """
-        if byte < 0 or byte == 113: return 3
+        if byte < 0: return 3
+        if pending_escape == 0 and not self.app.editing:
+            if byte == 113: return 3
+            if byte == 115: return 4
         if pending_escape == 1:
             if byte == 91: return 2
             return 0

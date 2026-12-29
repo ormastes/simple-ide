@@ -100,9 +100,9 @@ real failed expectation. Silent no-op helpers, `pass_todo`, and
 
 - [x] Phase-3 build produces a standalone Office artifact without a full CLI bootstrap. — verified scripts/check/build-office-standalone-target.shs:5 `never invokes bootstrap` (requires `SIMPLE_TARGET_PHASE3`, :46) building src/app/office_cli/main.spl:25 `fn main`
 - [ ] `office` owns Calc arguments; optional `simple office` only delegates to its cache.
-  - status 2026-09-05: standalone half done (`src/app/office_cli/main.spl:25` routes `calc` to `run_calc_cli`); `simple office calc --tui` still runs `run_calc_session_host` / `run_calc_access_server` in-process (`src/app/office/mod.spl:880-883`), no cached-artifact delegation.
+  - status 2026-12-29: `office calc` and `office_cli calc` share one parser (`src/office/calc_cli_options.spl`) and one dispatcher (`run_calc_mode`, `src/office/calc_cli.spl:23`). Still open: `simple office` runs in-process, with no cached-artifact delegation.
 - [ ] Preferred and compatibility routes use one Calc model.
-  - status 2026-09-05: standalone route uses `CalcTuiState` (`calc_tui_host.spl:11 calc_tui_new`); `simple office` route uses `calc_session_host.spl`, which does not reference `calc_tui` — still two models.
+  - status 2026-12-29: both routes now start the same code, `sheet_load`/`sheet_save` own the file, and `run_calc_session_host` and `access_server.spl` are deleted. Still open: the plain terminal keeps its own editor state (`CalcTuiState`), while terminal plus access uses `CalcAccessController`.
 - [x] All 20x30 cells are live semantic targets. — verified src/app/office/sheets/sheets_app.spl:41 `visible_rows: 30` / :42 `visible_cols: 20`; src/app/office/sheets/access_controller.spl:700 `calc_cell_view_items` (full visible grid); gate asserts `main#cell_T30` at scripts/check/check-office-cli-tui-ui-access.spl:516-520
 - [ ] Formula multiplication and AVG pass through deployed UI actions.
 - [ ] Independent post-state and correlated history pass live.

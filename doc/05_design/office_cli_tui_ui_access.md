@@ -15,8 +15,8 @@ create final requirement documents.
 | Standalone Office entry | `src/app/office_cli/main.spl` | Parse `office calc [FILE] --tui`, compatibility aliases, help/errors without importing the full CLI |
 | Standalone Calc GUI host | `src/app/office/sheets/calc_gui_host.spl` | Serve the common Calc semantic/layout tree at `/` and the same session through `/api/test/*`; the deployed Office process never invokes a compiler or bootstrap |
 | Calc controller | `src/app/office/sheets/access_controller.spl` | Own loaded sheet, active cell, pending edit, revision, snapshot, and frame rendering |
-| Calc session host | `src/app/office/sheets/calc_session_host.spl` | Sole owner of controller/session; interleaves terminal bytes and loopback access requests |
-| Calc access adapter | `src/app/office/sheets/access_server.spl` | Route optional access port to the same terminal/session host |
+| Calc session host | `src/app/office/sheets/calc_session_host.spl` | Sole owner of controller, file path and save; starts the terminal reader |
+| Calc access adapter | `src/app/office/sheets/calc_access_session_host.spl` | Terminal plus loopback access on one `CalcSessionHost`; `s` saves and `q` quits while no cell is being edited |
 | Common access CLI | `src/app/ui/access_cli.spl` | Carry value-bearing action input without shell concatenation |
 | Formula dispatcher | `src/app/office/sheets/formula.spl` | Canonical `AVG` alias to `AVERAGE` |
 | System check gate | `scripts/check/check-office-cli-tui-ui-access.spl` | Launch deployed processes, collect PTY/protocol/perf evidence |

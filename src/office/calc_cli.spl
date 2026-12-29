@@ -5,8 +5,7 @@ use app.office.sheets.calc_tui_host.{run_calc_tui}
 use app.office.sheets.calc_access_session_host.{run_calc_access_session_host}
 use app.office.sheets.calc_gui_host.{run_calc_gui_host}
 use app.office.gui_native_host.{run_office_native_gui}
-use app.office.calc_cli_options.{CalcCliOptions, parse_calc_cli, calc_mode_unavailable, calc_exit_mode_unavailable}
-export use office.calc_cli_options.{CalcCliOptions, parse_calc_cli}
+use app.office.calc_cli_options.{CalcCliOptions, calc_mode_unavailable, calc_exit_mode_unavailable}
 
 fn calc_cli_usage():
     print "Usage: office calc [FILE.csv|.ods|.xlsx] --mode=gui|tui|web|render [--ui-access-port N]"

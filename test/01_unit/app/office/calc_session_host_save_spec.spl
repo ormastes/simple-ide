@@ -1,0 +1,43 @@
+# Purpose and audience: Office engineers; keyboard contract of the Calc
+# terminal that also serves UI access (`office calc --mode=tui --ui-access-port N`).
+# @req REQ-SSPEC-APP
+
+use std.spec.{describe, it, expect, step}
+use std.io_runtime.{read_file, write_file, process_run}
+use app.office.sheets.calc_session_host.{CalcSessionHost}
+
+val SAVE_PATH = "build/calc_session_host_save_spec.csv"
+
+fn _type(host: CalcSessionHost, keys: text) -> bool:
+    var running = true
+    for byte in keys.bytes():
+        running = host.apply_byte(byte as i64)
+    running
+
+describe "Calc access terminal keyboard":
+    it "types q and s into a cell and saves the workbook with s":
+        step("Open a file, enter a word that contains q and s in A1")
+        write_file(SAVE_PATH, "old,2\n")
+        val host = CalcSessionHost.open(SAVE_PATH)
+        expect(_type(host, "\nxqs\n")).to_equal(true)
+        expect(read_file(SAVE_PATH)).to_contain("old")
+        step("Press s outside a cell")
+        expect(_type(host, "s")).to_equal(true)
+        expect(host.notice).to_equal("saved")
+        expect(read_file(SAVE_PATH)).to_contain("xqs")
+        expect(read_file(SAVE_PATH)).to_contain(",2")
+
+    it "quits with q only outside a cell":
+        write_file(SAVE_PATH, "a,2\n")
+        val host = CalcSessionHost.open(SAVE_PATH)
+        expect(_type(host, "\nq")).to_equal(true)
+        expect(_type(host, "\n")).to_equal(true)
+        expect(_type(host, "q")).to_equal(false)
+
+    it "reports a save that failed":
+        step("Use a link to a file that does not exist; saving refuses it")
+        val link = "build/calc_session_host_save_spec_link.csv"
+        process_run("ln", ["-sfn", "no_such_target.csv", link])
+        val host = CalcSessionHost.open(link)
+        expect(_type(host, "s")).to_equal(true)
+        expect(host.notice).to_start_with("Error: could not save")

@@ -1,0 +1,50 @@
+#!/bin/sh
+# Drive a compiled Office binary in a real terminal: move, edit, save, quit.
+# The interpreter has no channels, so only a native build shows key decoding faults.
+# Usage: sh test/03_system/app/office/check-calc-terminal.shs <office binary>
+set -u
+bin="${1:-}"
+if [ ! -x "$bin" ] || ! command -v expect >/dev/null 2>&1; then
+  echo "ERROR — nothing was checked (needs an Office binary and expect)"; exit 2
+fi
+dir="$(mktemp -d)" || exit 2
+trap 'rm -rf "${dir:?}"' EXIT
+cat > "$dir/keys.exp" <<'X'
+# <binary> <file> <keys> [args]: ">" is right, "v" is down, "~" is Enter
+log_user 0
+set stty_init "rows 45 cols 140"
+proc drain {s} {
+  set timeout $s
+  expect {
+    -re ".+" { exp_continue -continue_timer }
+    eof { exit [lindex [wait] 3] }
+    timeout { }
+  }
+}
+eval spawn [list [lindex $argv 0]] calc [list [lindex $argv 1]] --mode=tui [lrange $argv 3 end]
+drain 1
+foreach c [split [lindex $argv 2] ""] {
+  switch -- $c { ">" {send -- "\033\[C"} "v" {send -- "\033\[B"} "~" {send "\r"} default {send -- $c} }
+  drain 1
+}
+drain 5
+exec kill -9 [exp_pid]
+exit 99
+X
+checked=0
+check() { # <name> <keys> <expected CSV, ";" for a newline> [args]
+  name="$1"; keys="$2"; want="$3"; shift 3
+  printf 'item,qty\npen,2\n' > "$dir/book.csv"
+  expect "$dir/keys.exp" "$bin" "$dir/book.csv" "$keys" "$@"; rc=$?
+  got="$(tr '\n' ';' < "$dir/book.csv")"
+  if [ "$rc" -ne 0 ] || [ "$got" != "$want" ]; then
+    echo "FAIL — $name: exit $rc (99 = did not quit), file '$got', expected '$want'"; exit 1
+  fi
+  checked=$((checked + 1))
+}
+port="${CALC_CHECK_PORT:-38190}"
+check "quit keeps the file" 'q' 'item,qty;pen,2;'
+check "edit, save, quit" 'vvxaq~sq' 'item,qty;pen,2;xaq,'
+check "access: quit keeps the file" 'q' 'item,qty;pen,2;' --ui-access-port "$port"
+check "access: edit, save, quit" 'vv~squid~>~=B2+3~sq' 'item,qty;pen,2;squid,5' --ui-access-port "$((port + 1))"
+echo "PASS — $checked terminal session(s) checked"
