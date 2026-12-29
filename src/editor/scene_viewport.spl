@@ -78,18 +78,18 @@ impl SceneViewports:
         Some(self._open(host, path))
 
     me _open(host: ExtensionHost, path: text) -> text:
-        match load_scene(path):
+        val state = ViewState(orbit: named_orbit("iso").unwrap(), orbiting: true, shaded: false, cuts: [], hidden: [], only: [], selected: "")
+        match _scn_read(path, state):
             case Err(error):
                 self.refused.push(path)
                 "shown as text: " + error
-            case Ok(scene):
+            case Ok(shown):
                 match _scn_lease(host, path):
                     case Err(reason):
                         self.refused.push(path)
                         "shown as text: " + viewport_refusal_text(reason)
                     case Ok(lease):
-                        val state = ViewState(orbit: named_orbit("iso").unwrap(), orbiting: true, shaded: false, cuts: [], hidden: [], only: [], selected: "")
-                        self.views.push(SceneView(path: path, lease: lease, shown: show_scene(scene, state), as_text: false,
+                        self.views.push(SceneView(path: path, lease: lease, shown: shown, as_text: false,
                             image: [], pressed: false, moved: false, last_x: 0, last_y: 0))
                         SCENE_HELP
 
@@ -107,6 +107,9 @@ impl SceneViewports:
                 view.as_text = message.starts_with("not reloaded")
                 message
 
+fn _scn_read(path: text, state: ViewState) -> Result<Shown3, text>:
+    show_scene(load_scene(path)?, state)
+
 fn _scn_lease(host: ExtensionHost, path: text) -> Result<ViewportLease, ViewportRefusal>:
     if host.find_extension(SCENE_EXTENSION).manifest.name == "":
         var manifest: ExtensionManifest = extension_manifest_basic(SCENE_EXTENSION, "1.0.0", "", ["onDocumentKind:" + SCENE_KIND], [], [])
@@ -117,11 +120,11 @@ fn _scn_lease(host: ExtensionHost, path: text) -> Result<ViewportLease, Viewport
 # Read the file again and keep the view. A file that is broken now leaves the
 # last good picture.
 pub fn scene_reload(view: SceneView) -> text:
-    match load_scene(view.path):
+    val shaded = view.shown.state.shaded
+    match _scn_read(view.path, view.shown.state):
         case Err(error): "not reloaded, this is the earlier state: " + error
-        case Ok(scene):
-            val shaded = view.shown.state.shaded
-            view.shown = show_scene(scene, view.shown.state)
+        case Ok(shown):
+            view.shown = shown
             view.shown.state.shaded = shaded
             view.image = []
             "reloaded"
