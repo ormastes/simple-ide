@@ -1,6 +1,7 @@
 #!/bin/sh
 # Build "Simple Office.app" for this Mac: one native program, no compiler and
-# no source tree needed to run it.
+# no source tree needed to run it. The window, Finder and the simple-calc command
+# all start that same program.
 #
 # Usage: SIMPLE_ROOT=<checkout of ormastes/simple> SIMPLE_BIN=<simple with native-build> \
 #          sh platform/desktop/build-mac-app.shs [--binary FILE] [OUT_DIR]
@@ -35,7 +36,7 @@ if [ -z "$BIN" ]; then
     (cd "$STAGE" && { [ -d .git ] || git init -q; } && git add -A . &&
         git -c user.name=stage -c user.email=stage@localhost -c core.hooksPath=/dev/null commit -qm stage --allow-empty &&
         SIMPLE_PROJECT_ROOT=$SIMPLE_ROOT SIMPLE_LIB=$STAGE/src "$SIMPLE_BIN" native-build --backend llvm --entry-closure \
-            --mode one-binary --source src/app --source src/lib --entry src/app/office/desktop/main.spl \
+            --runtime-bundle core-c-bootstrap --mode one-binary --source src/app --source src/lib --entry src/app/office_cli/main.spl \
             --timeout 7200 --cache-dir "$WORK/cache" -o "$BIN") >"$WORK/build.log" 2>&1 || {
         tail -n 20 "$WORK/build.log" >&2; echo "FAIL — office program; log: $WORK/build.log" >&2; exit 1; }
 fi
@@ -52,15 +53,35 @@ for font in nunito notosansmono; do
     mkdir -p "$C/Resources/$d"
     cp "$SIMPLE_ROOT/$d/"*.ttf "$SIMPLE_ROOT/$d/OFL.txt" "$C/Resources/$d/"
 done
+mkdir -p "$C/Resources/bin"
+cat >"$C/Resources/bin/env.shs" <<'EOF'
+export SIMPLE_GUI=1 SIMPLE_ASSET_ROOT="$C/Resources"
+export SIMPLE_SPL_WINIT_PATH="$C/Frameworks/libspl_winit.dylib" SIMPLE_METAL_PROVIDER_PATH="$C/Frameworks/libspl_metal.dylib"
+EOF
 cat >"$C/MacOS/simple-office" <<'EOF'
 #!/bin/sh
 C=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-export SIMPLE_GUI=1 SIMPLE_ASSET_ROOT="$C/Resources"
-export SIMPLE_SPL_WINIT_PATH="$C/Frameworks/libspl_winit.dylib" SIMPLE_METAL_PROVIDER_PATH="$C/Frameworks/libspl_metal.dylib"
+. "$C/Resources/bin/env.shs"
 cd "$HOME" || exit 1
-exec "$C/MacOS/office" "$@"
+case "${1:-}" in
+    calc) shift; exec "$C/MacOS/office" calc --mode=gui "$@" ;;
+    ""|-*) exec "$C/MacOS/office" launcher --gui-native "$@" ;;
+    *) exec "$C/MacOS/office" "$@" --gui-native ;;
+esac
 EOF
-chmod +x "$C/MacOS/simple-office" "$C/MacOS/office"
+# Follows links, so /usr/local/bin/simple-calc can point here.
+cat >"$C/Resources/bin/simple-calc" <<'EOF'
+#!/bin/sh
+self=$0
+while [ -L "$self" ]; do
+    to=$(readlink "$self")
+    case "$to" in /*) self=$to ;; *) self=$(dirname -- "$self")/$to ;; esac
+done
+C=$(CDPATH= cd -- "$(dirname -- "$self")/../.." && pwd)
+. "$C/Resources/bin/env.shs"
+exec "$C/MacOS/office" calc "$@"
+EOF
+chmod +x "$C/MacOS/simple-office" "$C/MacOS/office" "$C/Resources/bin/simple-calc"
 VERSION=$(sed -n 's/^ *version: *"\{0,1\}\([0-9.]*\).*/\1/p' "$REPO/package.sdn" | head -n 1)
 cat >"$C/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -75,10 +96,21 @@ cat >"$C/Info.plist" <<EOF
 <key>CFBundleVersion</key><string>${VERSION:-0.0.0}</string>
 <key>LSMinimumSystemVersion</key><string>12.0</string>
 <key>NSHighResolutionCapable</key><true/>
+<key>CFBundleDocumentTypes</key><array>
+<dict><key>CFBundleTypeName</key><string>Spreadsheet</string><key>CFBundleTypeRole</key><string>Editor</string>
+<key>LSHandlerRank</key><string>Alternate</string><key>CFBundleTypeExtensions</key><array><string>xlsx</string><string>ods</string><string>csv</string></array></dict>
+<dict><key>CFBundleTypeName</key><string>Document</string><key>CFBundleTypeRole</key><string>Editor</string>
+<key>LSHandlerRank</key><string>Alternate</string><key>CFBundleTypeExtensions</key><array><string>docx</string><string>odt</string><string>md</string></array></dict>
+<dict><key>CFBundleTypeName</key><string>Presentation</string><key>CFBundleTypeRole</key><string>Editor</string>
+<key>LSHandlerRank</key><string>Alternate</string><key>CFBundleTypeExtensions</key><array><string>pptx</string></array></dict>
+</array>
 </dict></plist>
 EOF
 plutil -lint -s "$C/Info.plist"
 # Signed for this Mac only. Giving it to others needs a Developer ID and notarization.
+# One payload: every other executable in the bundle is a launcher script.
+programs=$(find "$C" -type f -perm +111 ! -name '*.dylib' -exec file {} + | grep -c 'Mach-O' || true)
+[ "$programs" = 1 ] || { echo "FAIL — the bundle has $programs programs, expected 1" >&2; exit 1; }
 codesign --force --deep --sign - "$APP"
 codesign --verify --deep --strict "$APP"
 echo "PASS — $APP ($(du -sh "$APP" | cut -f1))"

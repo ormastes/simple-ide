@@ -6,7 +6,7 @@
 # snapshot is the semantic projection for this lightweight access path.
 
 use app.office.sheets.calc_session_host.{CalcSessionHost, calc_terminal_reader_start}
-use app.ui.test_api.json.{extract_json_field}
+use app.ui.test_api.json.{extract_json_field, extract_json_int_text}
 use common.convert.{i64_to_text}
 use common.text_advanced.{escape_json}
 use std.nogc_sync_mut.io.tcp.{tcp_listener_bind_fd, tcp_listener_accept_fd_timeout, tcp_fd_close, tcp_fd_set_read_timeout, tcp_fd_read_line_or_empty, tcp_fd_read_text_or_empty, tcp_fd_write_text}
@@ -133,7 +133,7 @@ fn _calc_access_handle_action(fd: i64, body: text):
     val action = extract_json_field(body, "action")
     val value = extract_json_field(body, "value")
     var request_id = extract_json_field(body, "request_id")
-    val expected_text = extract_json_field(body, "expected_revision")
+    val expected_text = extract_json_int_text(body, "expected_revision")
     val act_host: CalcSessionHost = _calc_access_hosts[0]
     val before_revision = act_host.controller.snapshot_revision()
     if request_id == "":

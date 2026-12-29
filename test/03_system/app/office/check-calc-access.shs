@@ -1,0 +1,38 @@
+#!/bin/sh
+# Edit a workbook over UI access while a compiled Calc runs in a real terminal.
+# Usage: sh test/03_system/app/office/check-calc-access.shs <office binary> <simple-ui-client>
+set -u
+bin="${1:-}"; ui="${2:-}"; port=38252
+if [ ! -x "$bin" ] || [ ! -x "$ui" ] || ! command -v expect >/dev/null 2>&1; then
+  echo "ERROR — nothing was checked (needs an Office binary, simple-ui-client and expect)"; exit 2
+fi
+dir="$(mktemp -d)" || exit 2
+trap 'kill "$session" 2>/dev/null; rm -rf "${dir:?}"' EXIT
+printf 'item,qty\npen,2\nbook,=B2*3\n' > "$dir/wb.csv"
+cat > "$dir/hold.exp" <<'X'
+# keep reading the terminal: a session nobody reads stops answering
+log_user 0
+set stty_init "rows 45 cols 140"
+set timeout 120
+spawn {*}$argv
+trap { close; exit } TERM
+expect {
+  -re ".+" { exp_continue }
+  eof
+}
+X
+expect "$dir/hold.exp" "$bin" calc "$dir/wb.csv" --mode=tui --ui-access-port "$port" & session=$!
+sleep 3
+ask() { "$ui" "$@" --port "$port" --json 2>&1 | tr -d '\n'; }
+revision() { ask windows | sed -n 's/.*"snapshot_revision":\([0-9]*\).*/\1/p'; }
+act() { ask act --canonical "main#$1" --action "$2" --value "$3" --revision "${4:-$(revision)}"; }
+n=0; bad=0
+want() { n=$((n + 1)); case "$3" in *"$2"*) ;; *) bad=$((bad + 1)); echo "wrong: $1: $(printf %s "$3" | cut -c1-300)" ;; esac; }
+old=$(revision)
+want "select" '"ok":true' "$(act cell_B2 select "")"
+want "type" '"ok":true' "$(act formula_input type_text 7)"
+want "confirm" '"ok":true' "$(act confirm_edit invoke "")"
+want "recalculated" '21' "$(ask surface main | sed -n 's/.*"widget_id":"cell_B3"[^{]*"text":"\([^"]*\)".*/\1/p')"
+want "outdated edit refused" '"stale_target"' "$(act cell_B2 select "" "${old:-0}")"
+want "unknown cell refused" '"target_not_found"' "$(act cell_none select "")"
+if [ "$bad" = 0 ]; then echo "PASS — $n remote request(s) checked"; else echo "FAIL — $bad of $n remote request(s)"; exit 1; fi
