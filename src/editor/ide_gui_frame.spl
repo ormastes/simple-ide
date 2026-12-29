@@ -11,6 +11,20 @@ use std.io_runtime.{env_get, file_exists}
 use nogc_sync_mut.ui.studio_text_buffer.{StudioTextBuffer, stb_clamp, stb_cp_len}
 use app.editor.diagram_draw.{DiagramDraw}
 
+# reason: pixel words and positions are the buffer format itself
+@allow(primitive_api)
+pub struct IdeGuiPicture:
+    pixels: [u32]
+    width: i64
+    height: i64
+    # Top-left corner and size on the editor pane.
+    left: i64
+    top: i64
+    shown_width: i64
+    shown_height: i64
+    # Selection on the pane: left, top, width, height; empty = none.
+    selection: [i64]
+
 # reason: IME preedit & search overlay state passed from native IDE host to frame renderer
 @allow(primitive_api)
 pub struct IdeGuiOverlay:
@@ -24,6 +38,8 @@ pub struct IdeGuiOverlay:
     search_sel_end: i64
     # Shown in place of the text when the active document is a diagram.
     diagram: [DiagramDraw]?
+    # The same for a picture.
+    picture: IdeGuiPicture?
     # Last message for the user, in the status bar.
     message: text
 
@@ -39,6 +55,7 @@ impl IdeGuiOverlay:
             search_sel_start: 0,
             search_sel_end: 0,
             diagram: None,
+            picture: None,
             message: ""
         )
 
@@ -364,7 +381,7 @@ fn _ide_draw_gui_frame(mut eng: Engine2D, session: EditSession, profile: text, r
     val ed_y: i32 = tab_h
     val ed_h: i32 = body_h - tab_h
     eng.draw_rect_filled(main_x, ed_y, main_w, ed_h, bg_editor)
-    val shows_text = overlay.diagram.is_none()
+    val shows_text = overlay.diagram.is_none() and overlay.picture.is_none()
     if shows_text:
         eng.draw_rect_filled(main_x, ed_y, gutter_w, ed_h, bg_gutter)
         eng.draw_rect_filled(main_x + gutter_w - 1, ed_y, 1, ed_h, border_col)
@@ -450,6 +467,14 @@ fn _ide_draw_gui_frame(mut eng: Engine2D, session: EditSession, profile: text, r
     if val items = overlay.diagram:
         _ide_draw_diagram(eng, sfnt_path, items, main_x, ed_y)
     eng.clear_clip()
+    if val picture = overlay.picture:
+        eng.set_clip(main_x, ed_y, main_w, ed_h)
+        eng.draw_image_scaled(main_x + picture.left as i32, ed_y + picture.top as i32, picture.shown_width as i32, picture.shown_height as i32, picture.width as i32, picture.height as i32, picture.pixels)
+        if picture.selection.len() == 4:
+            val mark = picture.selection
+            # Around the selected pixels, not over them.
+            eng.draw_rect_thick(main_x + mark[0] as i32 - 1, ed_y + mark[1] as i32 - 1, mark[2] as i32 + 2, mark[3] as i32 + 2, accent_blue, 1)
+        eng.clear_clip()
 
     # Bottom Status Bar
     val stat_y: i32 = body_h

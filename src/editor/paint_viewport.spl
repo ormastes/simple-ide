@@ -1,0 +1,601 @@
+# Paint documents of an edit session.
+#
+# A `.spaint` file opens in a paint viewport. Unlike a diagram it has no text
+# form: the picture lives in the SDK's DrawingToolApp, and the text buffer of
+# the document only carries the unsaved mark. So saving, closing and the
+# commands of a paint document go through here, never through the text buffer.
+#
+# Works on an ExtensionHost and an EditSession, like DiagramViewports. A shell
+# calls `sync` after anything that may have opened or closed a document.
+
+use std.common.base_encoding.base64.{base64_encode_bytes}
+use std.common.drawing.document.{DrawingLayer}
+use std.common.drawing.paint_edit.{PaintError}
+use std.common.drawing.selection.{DrawingSelection}
+use std.common.drawing.vector.{SkPoint, SkRect}
+use std.editor.core.session.{EditSession}
+use std.editor.extensions.host.{ExtensionHost}
+use std.editor.extensions.manifest.{ExtensionManifest, ExtensionViewport, extension_manifest_basic}
+use std.editor.extensions.viewport_admission.{viewport_open_document}
+use std.editor.extensions.viewport_lease.{ViewportLease, ViewportRefusal, ViewportRevision, viewport_refusal_text}
+use std.io_runtime.{file_exists}
+use std.nogc_sync_mut.drawing.compositor.{default_compositor_config, flatten_document, transparent_compositor_config}
+use std.nogc_sync_mut.drawing.paint_file.{export_png_bytes, export_png_file, open_paint_file, save_paint_file}
+use std.nogc_sync_mut.drawing.tool_app.{DrawingTool, DrawingToolApp, ViewportState}
+
+val PAINT_EXTENSION = "ide-paint"
+val PAINT_KIND = "image.raster"
+# Canvas of a picture that has no file yet.
+val PAINT_NEW_WIDTH: i32 = 320
+val PAINT_NEW_HEIGHT: i32 = 240
+val PAINT_MAX_ZOOM: f64 = 32.0
+val PAINT_MIN_ZOOM: f64 = 0.125
+
+pub enum PaintAction:
+    Tool(tool: DrawingTool)
+    # Brush width in canvas pixels.
+    Size(pixels: f64)
+    # RGBA word, alpha in the low byte.
+    Color(word: i64)
+    # Pointer events, in canvas positions.
+    Press(at: SkPoint)
+    Drag(at: SkPoint)
+    Release
+    Fill
+    SelectNone
+    Undo
+    Redo
+
+class PaintView:
+    path: text
+    lease: ViewportLease
+    app: DrawingToolApp
+    # The flattened picture over white as ARGB; empty until someone looks.
+    image: [u32]
+    # The same as an HTML image.
+    html: text
+    # Where a selection drag started.
+    select_from: SkPoint?
+    select_to: SkPoint
+    # Pen position of a shell without a pointer.
+    pen: SkPoint
+    # PNG that this view wrote itself and may write again.
+    exported: text
+
+class PaintViewports:
+    views: [PaintView]
+    # Paint files that could not be opened.
+    refused: [text]
+
+# reason: a plain yes or no about a path
+@allow(primitive_api)
+pub fn paint_document_path(path: text) -> bool:
+    path.ends_with(".spaint")
+
+impl PaintViewports:
+    static fn new() -> PaintViewports:
+        PaintViewports(views: [], refused: [])
+
+    # The picture shown for the active document.
+    fn active(session: EditSession) -> PaintView?:
+        self._view(session.active_document().path())
+
+    fn _view(path: text) -> PaintView?:
+        for view in self.views:
+            if view.path == path:
+                return Some(view)
+        None
+
+    # Path of a picture with unsaved changes. A shell must not close over it.
+    fn unsaved() -> text?:
+        for view in self.views:
+            if view.app.is_dirty() or view.app.stroke.is_some():
+                return Some(view.path)
+        None
+
+    # The user chose to quit without saving.
+    me abandon():
+        for view in self.views:
+            view.app.cancel_stroke()
+            view.app.mark_saved()
+
+    # Bring the viewports in line with the session. Returns a message for the
+    # user when something changed.
+    me sync(host: ExtensionHost, session: EditSession) -> text?:
+        var paths: [text] = []
+        for doc in session.documents:
+            paths.push(doc.path())
+        var still_refused: [text] = []
+        for path in self.refused:
+            if paths.contains(path):
+                still_refused.push(path)
+        self.refused = still_refused
+        var message: text? = None
+        var kept: [PaintView] = []
+        for view in self.views:
+            if paths.contains(view.path):
+                kept.push(view)
+            elif view.app.is_dirty() or view.app.stroke.is_some():
+                # However the tab was closed: unsaved strokes bring it back.
+                session.open_file(view.path)
+                kept.push(view)
+                message = Some("unsaved changes in " + view.path + ": save them or use :paint discard")
+            else:
+                host.close_viewport(view.lease)
+        self.views = kept
+        for view in self.views:
+            if host.admit_viewport_result(view.lease).is_err():
+                host.close_viewport(view.lease)
+                match _pnt_lease(host, view.path):
+                    case Ok(lease): view.lease = lease
+                    # The picture stays, so that it can still be saved.
+                    case Err(reason): message = Some("paint viewport lost: " + viewport_refusal_text(reason) + "; :w still saves")
+            self._mark(session, view)
+        val path = session.active_document().path()
+        if not paint_document_path(path) or self.refused.contains(path) or self._view(path).is_some():
+            return message
+        Some(self._open(host, session, path))
+
+    me _open(host: ExtensionHost, session: EditSession, path: text) -> text:
+        match _pnt_read(path):
+            case Err(error):
+                self.refused.push(path)
+                "picture not opened: " + error.message()
+            case Ok(app):
+                match _pnt_lease(host, path):
+                    case Err(reason):
+                        self.refused.push(path)
+                        "picture not opened: " + viewport_refusal_text(reason)
+                    case Ok(lease):
+                        val view = PaintView(path: path, lease: lease, app: app, image: [], html: "", select_from: None,
+                            select_to: SkPoint.zero(), pen: SkPoint(x: 0.5, y: 0.5), exported: "")
+                        self.views.push(view)
+                        self._mark(session, view)
+                        "picture: {app.document.width} x {app.document.height}, " + paint_tool_text(view)
+
+    # Run one action on the active picture. Returns the message to show.
+    me act(host: ExtensionHost, session: EditSession, action: PaintAction) -> text:
+        match self.active(session):
+            case None: "no picture is open"
+            case Some(view):
+                if val Err(reason) = host.admit_viewport_result(view.lease):
+                    return viewport_refusal_text(reason)
+                val area = _pnt_stroke_area(view, action)
+                val message = match _pnt_apply(view, action):
+                    case Ok(done): done
+                    case Err(error): error.message()
+                if _pnt_paints(action):
+                    _pnt_refresh(view, area)
+                    if val Ok(lease) = host.advance_viewport_revision(view.lease, ViewportRevision(value: view.lease.revision.value + 1u64)):
+                        view.lease = lease
+                self._mark(session, view)
+                message
+
+    # Only reports "saved" after the file was replaced.
+    me save(session: EditSession) -> text:
+        match self.active(session):
+            case None: "save failed: no picture is open"
+            case Some(view):
+                _pnt_finish_stroke(view)
+                match save_paint_file(view.path, view.app.document):
+                    case Err(error): "save failed: " + error.message()
+                    case Ok(_):
+                        view.app.mark_saved()
+                        self._mark(session, view)
+                        "saved"
+
+    # Write a copy; the open document keeps its name and its unsaved mark.
+    me save_as(session: EditSession, path: text) -> text:
+        match self.active(session):
+            case None: "save failed: no picture is open"
+            case Some(view):
+                if path == view.path:
+                    return self.save(session)
+                if not paint_document_path(path):
+                    return "save failed: the name must end in .spaint (:paint export writes a PNG)"
+                if self._view(path).is_some():
+                    return "save failed: " + path + " is open"
+                if file_exists(path):
+                    return "save failed: " + path + " exists already"
+                _pnt_finish_stroke(view)
+                match save_paint_file(path, view.app.document):
+                    case Err(error): "save failed: " + error.message()
+                    case Ok(_): "saved a copy as " + path
+
+    # Export beside the document. A PNG from elsewhere is never replaced.
+    me export_beside(session: EditSession) -> text:
+        match self.active(session):
+            case None: "no picture is open"
+            case Some(view):
+                val target = view.path.slice(0, view.path.len() - ".spaint".len()) + ".png"
+                if target != view.exported and file_exists(target):
+                    return "export failed: " + target + " exists already"
+                val message = _pnt_export(view, target)
+                if message.starts_with("exported"):
+                    view.exported = target
+                message
+
+    me _discard(session: EditSession, view: PaintView) -> text:
+        match _pnt_read(view.path):
+            case Err(error): "discard failed: " + error.message()
+            case Ok(app):
+                app.viewport = view.app.viewport
+                view.app = app
+                view.select_from = None
+                view.image = []
+                view.html = ""
+                self._mark(session, view)
+                "changes discarded"
+
+    # The words after `:paint`. Nothing is painted unless all of them are valid.
+    me command(host: ExtensionHost, session: EditSession, line: text) -> text:
+        if self.active(session).is_none():
+            return "no picture is open"
+        val view = self.active(session).unwrap()
+        var words: [text] = []
+        for word in line.trim().split(" "):
+            if word != "":
+                words.push(word)
+        val name = if words.len() > 0: words[0] else: ""
+        val rest = if words.len() > 1: words[1] else: ""
+        match name:
+            case "tool":
+                match rest:
+                    case "brush": self.act(host, session, PaintAction.Tool(tool: DrawingTool.BrushTool))
+                    case "pencil": self.act(host, session, PaintAction.Tool(tool: DrawingTool.PencilTool))
+                    case "eraser": self.act(host, session, PaintAction.Tool(tool: DrawingTool.EraserTool))
+                    case "select": self.act(host, session, PaintAction.Tool(tool: DrawingTool.SelectionTool))
+                    case _: "not a tool: " + rest + " (brush, pencil, eraser, select)"
+            case "size":
+                match rest.parse_i64():
+                    case Some(pixels): self.act(host, session, PaintAction.Size(pixels: pixels.to_f64()))
+                    case None: "not a size: " + rest
+            case "color":
+                match _pnt_color(rest):
+                    case Some(word): self.act(host, session, PaintAction.Color(word: word))
+                    case None: "not a colour: " + rest + " (use #rrggbb)"
+            case "stroke": self._stroke(host, session, view, words)
+            case "select":
+                if rest == "none":
+                    return self.act(host, session, PaintAction.SelectNone)
+                val size_word = if words.len() > 2: words[2] else: ""
+                val corner = _pnt_position(rest)
+                val size = _pnt_position(size_word)
+                if corner.is_none() or size.is_none():
+                    return "use: paint select <left>,<top> <width>,<height>"
+                _pnt_select(view, corner.unwrap(), size.unwrap())
+            case "fill": self.act(host, session, PaintAction.Fill)
+            case "undo": self.act(host, session, PaintAction.Undo)
+            case "redo": self.act(host, session, PaintAction.Redo)
+            case "zoom": paint_zoom(view, rest != "out")
+            case "pan":
+                match _pnt_position(rest):
+                    case Some(by): paint_pan(view, by)
+                    case None: "not a distance: " + rest
+            case "export":
+                if rest == "": self.export_beside(session) else: _pnt_export(view, rest)
+            case "discard": self._discard(session, view)
+            case _: "unknown paint command: " + name + " (tool, size, color, stroke, select, fill, undo, redo, zoom, pan, export, discard)"
+
+    me _stroke(host: ExtensionHost, session: EditSession, view: PaintView, words: [text]) -> text:
+        var points: [SkPoint] = []
+        for i in 1..words.len():
+            match _pnt_position(words[i]):
+                # The centre of the named pixel.
+                case Some(at): points.push(SkPoint(x: at.x + 0.5, y: at.y + 0.5))
+                case None: return "not a position: " + words[i]
+        if points.len() == 0:
+            return "use: paint stroke <x>,<y> ..."
+        match view.app.active_tool:
+            case SelectionTool: return "choose brush, pencil or eraser first"
+            case _: pass_do_nothing
+        val started = self.act(host, session, PaintAction.Press(at: points[0]))
+        if view.app.stroke.is_none():
+            return started
+        for i in 1..points.len():
+            self.act(host, session, PaintAction.Drag(at: points[i]))
+        self.act(host, session, PaintAction.Release)
+
+    # Show the document's editor and unsaved mark in the tab and status bars.
+    me _mark(session: EditSession, view: PaintView):
+        var i = 0
+        while i < session.documents.len():
+            if session.documents[i].path() == view.path:
+                var buffer = session.buffers[i]
+                buffer.dirty = view.app.is_dirty()
+                session.buffers[i] = buffer
+                var doc = session.documents[i]
+                doc.buffer = buffer
+                doc.custom_editor_id = view.lease.viewport_id
+                session.documents[i] = doc
+            i = i + 1
+
+# ============================================================================
+# Opening
+# ============================================================================
+
+# The SDK declares a raster viewport without a provider; this is the provider.
+fn _pnt_manifest() -> ExtensionManifest:
+    var manifest = extension_manifest_basic(PAINT_EXTENSION, "1.0.0", "", ["onDocumentKind:" + PAINT_KIND], [], [])
+    manifest.contributes_viewports = [ExtensionViewport(id: "ide.paint.viewport", title: "Paint", document_kinds: [PAINT_KIND])]
+    manifest
+
+fn _pnt_lease(host: ExtensionHost, path: text) -> Result<ViewportLease, ViewportRefusal>:
+    if host.find_extension(PAINT_EXTENSION).manifest.name == "":
+        host.register_manifest(_pnt_manifest(), "<ide>")
+    viewport_open_document(host, "document:" + path, path, "", Some(PAINT_KIND), ViewportRevision(value: 1u64))
+
+fn _pnt_read(path: text) -> Result<DrawingToolApp, PaintError>:
+    val app = if file_exists(path): DrawingToolApp.from_document(open_paint_file(path)?) else: DrawingToolApp.new(PAINT_NEW_WIDTH, PAINT_NEW_HEIGHT)
+    app.brush_config.size = 8.0
+    app.viewport = ViewportState(offset_x: 16.0, offset_y: 16.0, zoom: 1.0)
+    Ok(app)
+
+# ============================================================================
+# Actions
+# ============================================================================
+
+# Actions that can change a pixel. The end of a stroke only records it.
+fn _pnt_paints(action: PaintAction) -> bool:
+    match action:
+        case PaintAction.Press(_): true
+        case PaintAction.Drag(_): true
+        case PaintAction.Fill: true
+        case PaintAction.Undo: true
+        case PaintAction.Redo: true
+        case _: false
+
+fn _pnt_apply(view: PaintView, action: PaintAction) -> Result<text, PaintError>:
+    val app = view.app
+    match action:
+        case PaintAction.Tool(tool):
+            # The SDK resets colour and size with the tool; the user's stay.
+            val size = app.brush_config.size
+            val color = app.brush_config.color
+            app.set_tool(tool)
+            app.brush_config.size = size
+            app.brush_config.color = color
+            Ok(paint_tool_text(view))
+        case PaintAction.Size(pixels):
+            if not (pixels >= 1.0 and pixels <= 512.0):
+                return Err(PaintError.InvalidValue("brush size"))
+            app.brush_config.size = pixels
+            Ok(paint_tool_text(view))
+        case PaintAction.Color(word):
+            app.brush_config.color = word
+            Ok(paint_tool_text(view))
+        case PaintAction.Press(at):
+            match app.active_tool:
+                case SelectionTool:
+                    view.select_from = Some(at)
+                    view.select_to = at
+                    Ok("selecting")
+                case _:
+                    app.begin_stroke(at.x, at.y, 1.0)?
+                    Ok("painting")
+        case PaintAction.Drag(at):
+            if view.select_from.is_some():
+                view.select_to = at
+                _pnt_select_drag(view)
+                return Ok("selecting")
+            if app.stroke.is_none():
+                return Ok("")
+            app.continue_stroke(at.x, at.y, 1.0)?
+            Ok("painting")
+        case PaintAction.Release:
+            if val from = view.select_from:
+                view.select_from = None
+                if from.x.floor() == view.select_to.x.floor() and from.y.floor() == view.select_to.y.floor():
+                    app.selection = DrawingSelection.empty()
+                return Ok(_pnt_selection_text(view))
+            if app.stroke.is_none():
+                return Ok("")
+            app.end_stroke()?
+            Ok("painted")
+        case PaintAction.Fill:
+            app.fill_selection()?
+            Ok("filled")
+        case PaintAction.SelectNone:
+            app.selection = DrawingSelection.empty()
+            Ok("nothing selected")
+        case PaintAction.Undo:
+            app.undo()?
+            Ok("undone")
+        case PaintAction.Redo:
+            app.redo()?
+            Ok("redone")
+
+fn _pnt_finish_stroke(view: PaintView):
+    if view.app.stroke.is_some():
+        view.app.end_stroke()
+
+# Whole pixels from the first to the last one touched.
+fn _pnt_select_drag(view: PaintView):
+    if val from = view.select_from:
+        val to = view.select_to
+        val left = if from.x < to.x: from.x else: to.x
+        val top = if from.y < to.y: from.y else: to.y
+        val right = if from.x < to.x: to.x else: from.x
+        val bottom = if from.y < to.y: to.y else: from.y
+        view.app.selection = DrawingSelection.from_rect(SkRect.from_ltrb(left.floor(), top.floor(), right.floor() + 1.0, bottom.floor() + 1.0))
+
+fn _pnt_select(view: PaintView, corner: SkPoint, size: SkPoint) -> text:
+    if size.x < 1.0 or size.y < 1.0:
+        return "nothing to select"
+    view.app.selection = DrawingSelection.from_rect(SkRect.from_ltrb(corner.x, corner.y, corner.x + size.x, corner.y + size.y))
+    _pnt_selection_text(view)
+
+fn _pnt_selection_text(view: PaintView) -> text:
+    val selection = view.app.selection
+    if selection.is_empty:
+        return "nothing selected"
+    val area = selection.bounds
+    "selected {(area.right - area.left).to_i64()} x {(area.bottom - area.top).to_i64()} at {area.left.to_i64()},{area.top.to_i64()}"
+
+pub fn paint_tool_text(view: PaintView) -> text:
+    val brush = view.app.brush_config
+    match view.app.active_tool:
+        case SelectionTool: "select"
+        case EraserTool: "eraser {brush.size.to_i64()} px"
+        case _: view.app.active_tool.tool_name().lower() + " {brush.size.to_i64()} px #" + _pnt_hex(brush.color / 256)
+
+# The colour choice behind the keys 1 to 8: black, white, red, green, blue, yellow, cyan,
+# magenta, as RGBA words.
+pub fn paint_color_key(key: text) -> PaintAction?:
+    if key.len() != 1 or key < "1" or key > "8":
+        return None
+    val colors = [255, 4294967295, 4278190335, 16711935, 65535, 4294902015, 16777215, 4278255615]
+    Some(PaintAction.Color(word: colors[key.to_i64() - 1]))
+
+fn _pnt_hex(rgb: i64) -> text:
+    val digits = "0123456789abcdef"
+    var out = ""
+    var left = rgb
+    for i in 0..6:
+        out = digits.char_at(left % 16) + out
+        left = left / 16
+    out
+
+# "#rrggbb" as an opaque RGBA word.
+fn _pnt_color(word: text) -> i64?:
+    if word.len() != 7 or not word.starts_with("#"):
+        return None
+    val digits = "0123456789abcdef"
+    val lower = word.lower()
+    var value = 0
+    for i in 1..7:
+        val digit = digits.index_of(lower.char_at(i))
+        if digit < 0:
+            return None
+        value = value * 16 + digit
+    Some(value * 256 + 255)
+
+fn _pnt_position(word: text) -> SkPoint?:
+    val parts = word.split(",")
+    if parts.len() != 2:
+        return None
+    val x = parts[0].parse_i64()
+    val y = parts[1].parse_i64()
+    if x.is_none() or y.is_none():
+        return None
+    Some(SkPoint(x: x.unwrap().to_f64(), y: y.unwrap().to_f64()))
+
+# ============================================================================
+# Showing
+# ============================================================================
+
+# The part of the canvas a pointer event can change; None = anywhere.
+fn _pnt_stroke_area(view: PaintView, action: PaintAction) -> SkRect?:
+    val at = match action:
+        case PaintAction.Press(at): at
+        case PaintAction.Drag(at): at
+        case _: return None
+    val from = if val stroke = view.app.stroke: SkPoint(x: stroke.last.x, y: stroke.last.y) else: at
+    val reach = view.app.brush_config.size / 2.0 + 2.0
+    Some(SkRect.from_ltrb(
+        (if from.x < at.x: from.x else: at.x) - reach, (if from.y < at.y: from.y else: at.y) - reach,
+        (if from.x < at.x: at.x else: from.x) + reach, (if from.y < at.y: at.y else: from.y) + reach))
+
+# Bring the shown picture up to date. A stroke redraws only its own area: the
+# whole canvas at every pointer move would be far too slow.
+fn _pnt_refresh(view: PaintView, area: SkRect?):
+    view.html = ""
+    if area.is_none() or view.image.len() == 0:
+        view.image = []
+        return
+    val rect = area.unwrap()
+    val doc = view.app.document
+    val width = doc.width.to_i64()
+    val left = _pnt_clamp(rect.left, width)
+    val top = _pnt_clamp(rect.top, doc.height.to_i64())
+    val right = _pnt_clamp(rect.right, width)
+    val bottom = _pnt_clamp(rect.bottom, doc.height.to_i64())
+    if left >= right or top >= bottom:
+        return
+    var part = doc
+    part.width = (right - left).to_i32()
+    part.height = (bottom - top).to_i32()
+    var layers: [DrawingLayer] = []
+    for layer in doc.layers:
+        var cut = layer
+        cut.width = part.width
+        cut.height = part.height
+        cut.pixels = _pnt_cut(layer.pixels, width, left, top, right, bottom)
+        if val mask = layer.mask:
+            cut.mask = Some(_pnt_cut(mask, width, left, top, right, bottom))
+        layers.push(cut)
+    part.layers = layers
+    if val Ok(flat) = flatten_document(part, default_compositor_config()):
+        var i = 0
+        for y in top..bottom:
+            for x in left..right:
+                view.image[y * width + x] = _pnt_argb(flat.pixels[i])
+                i = i + 1
+    else:
+        view.image = []
+
+fn _pnt_clamp(value: f64, limit: i64) -> i64:
+    val whole = value.floor().to_i64()
+    if whole < 0: 0 elif whole > limit: limit else: whole
+
+fn _pnt_cut(values: [i64], width: i64, left: i64, top: i64, right: i64, bottom: i64) -> [i64]:
+    var out: [i64] = []
+    for y in top..bottom:
+        for x in left..right:
+            out.push(values[y * width + x])
+    out
+
+# The word over white is opaque, so its alpha byte is known.
+fn _pnt_argb(word: i64) -> u32:
+    (4278190080 + word / 256) as u32
+
+# The canvas over white, one ARGB word per pixel.
+pub fn paint_image(view: PaintView) -> [u32]:
+    if view.image.len() == 0:
+        if val Ok(flat) = flatten_document(view.app.document, default_compositor_config()):
+            var argb: [u32] = []
+            for word in flat.pixels:
+                argb.push(_pnt_argb(word))
+            view.image = argb
+        else:
+            # Cannot be drawn: grey, so that the canvas keeps its size.
+            view.image = [0xFFC0C0C0u32; view.app.document.width.to_i64() * view.app.document.height.to_i64()]
+    view.image
+
+# The canvas position under a position of the pane.
+pub fn paint_canvas_at(view: PaintView, at: SkPoint) -> SkPoint:
+    val port = view.app.viewport
+    SkPoint(x: (at.x + 0.5 - port.offset_x) / port.zoom, y: (at.y + 0.5 - port.offset_y) / port.zoom)
+
+# Zoom by whole steps of two, so that a pixel stays a square.
+# reason: in or out
+@allow(primitive_api)
+pub fn paint_zoom(view: PaintView, closer: bool) -> text:
+    val port = view.app.viewport
+    val zoom = if closer: port.zoom * 2.0 else: port.zoom / 2.0
+    if zoom <= PAINT_MAX_ZOOM and zoom >= PAINT_MIN_ZOOM:
+        view.app.viewport = ViewportState(offset_x: port.offset_x, offset_y: port.offset_y, zoom: zoom)
+    "zoom {(view.app.viewport.zoom * 100.0).to_i64()} %"
+
+pub fn paint_pan(view: PaintView, by: SkPoint) -> text:
+    view.app.pan(by.x, by.y)
+    "moved the view"
+
+pub fn paint_html(view: PaintView) -> text:
+    if view.html == "":
+        view.html = match export_png_bytes(view.app.document, default_compositor_config()):
+            case Ok(bytes): "data:image/png;base64," + base64_encode_bytes(bytes)
+            case Err(error): return "<p>" + error.message().replace("&", "&amp;").replace("<", "&lt;") + "</p>"
+    val zoom = view.app.viewport.zoom
+    val width = (view.app.document.width.to_f64() * zoom).to_i64()
+    val height = (view.app.document.height.to_f64() * zoom).to_i64()
+    "<img alt=\"picture\" width=\"{width}\" height=\"{height}\" style=\"image-rendering:pixelated\" src=\"" + view.html + "\">"
+
+fn _pnt_export(view: PaintView, path: text) -> text:
+    if not path.ends_with(".png"):
+        return "export failed: the name must end in .png"
+    match export_png_file(path, view.app.document, transparent_compositor_config()):
+        case Ok(_): "exported " + path
+        case Err(error): "export failed: " + error.message()
+
+export PaintView, PaintAction, PaintViewports

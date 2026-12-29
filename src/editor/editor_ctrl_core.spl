@@ -17,6 +17,9 @@ use app.editor.commands.*
 use app.editor.editor_path_text_helpers.*
 use app.editor.md_dispatch.*
 use app.editor.diagram_viewport.{DiagramAction}
+use app.editor.paint_viewport.{PaintAction, PaintView, paint_color_key, paint_pan, paint_tool_text, paint_zoom}
+use std.common.drawing.vector.{SkPoint}
+use std.nogc_sync_mut.drawing.tool_app.{DrawingTool}
 use std.editor.services.sdn_graph.{SdnGraphPoint}
 
 fn ctrl_handle_key(ctrl: mut EditorController, key: text, rects: [SplitRect]) -> EditorAction:
@@ -40,16 +43,96 @@ fn ctrl_handle_key(ctrl: mut EditorController, key: text, rects: [SplitRect]) ->
 
     EditorAction(redraw: true, quit: false, status_msg: ctrl.status_msg)
 
-# Open or close the viewports of diagram documents. Returns the message it put
+# Open or close the viewports of diagram and paint documents. Returns the message it put
 # in the status line, if any.
 fn ctrl_sync_diagrams(ctrl: mut EditorController) -> text?:
-    val message = ctrl.diagrams.sync(ctrl.extension_host, ctrl.session)
+    var message = ctrl.diagrams.sync(ctrl.extension_host, ctrl.session)
+    if val shown = ctrl.paints.sync(ctrl.extension_host, ctrl.session):
+        message = Some(shown)
     if val shown = message:
         ctrl.status_msg = shown
     # Insert mode belongs to the text editor.
-    if ctrl.session.mode == editor_mode_insert() and ctrl.diagrams.active(ctrl.session).is_some():
+    if ctrl.session.mode == editor_mode_insert() and (ctrl.diagrams.active(ctrl.session).is_some() or ctrl.paints.active(ctrl.session).is_some()):
         ctrl.session.mode = editor_mode_normal()
     message
+
+# True when the editor must stay open because a picture has unsaved changes.
+fn ctrl_keep_open(ctrl: mut EditorController) -> bool:
+    match ctrl.paints.unsaved():
+        case None: false
+        case Some(path):
+            ctrl.running = true
+            ctrl.status_msg = _ctrl_unsaved_text(path)
+            true
+
+fn _ctrl_unsaved_text(path: text) -> text:
+    "unsaved changes in " + path + ": :w saves, :q! quits without saving"
+
+# Session commands, with those a picture handles itself.
+fn ctrl_dispatch_session(ctrl: mut EditorController, command: EditCommand) -> EditResult:
+    if command.name == "force-quit":
+        ctrl.paints.abandon()
+    if command.name == "quit":
+        if val path = ctrl.paints.unsaved():
+            return edit_fail(_ctrl_unsaved_text(path))
+    if ctrl.paints.active(ctrl.session).is_none():
+        return editor_dispatch_session(ctrl.session, command)
+    match command.name:
+        "save": _ctrl_paint_result(ctrl.paints.save(ctrl.session))
+        "save-as": _ctrl_paint_result(ctrl.paints.save_as(ctrl.session, command.payload))
+        "save-dialog": edit_fail("save failed: use :w <name>.spaint")
+        "undo": edit_ok(ctrl.paints.act(ctrl.extension_host, ctrl.session, PaintAction.Undo))
+        "redo": edit_ok(ctrl.paints.act(ctrl.extension_host, ctrl.session, PaintAction.Redo))
+        _: editor_dispatch_session(ctrl.session, command)
+
+fn _ctrl_paint_result(message: text) -> EditResult:
+    if message.starts_with("saved"): edit_ok(message) else: edit_fail(message)
+
+# Keys of a paint document in a shell without a pointer: the pen moves pixel by
+# pixel, Space puts it down and lifts it.
+fn ctrl_dispatch_paint_key(ctrl: mut EditorController, key: text) -> EditorAction:
+    if val view = ctrl.paints.active(ctrl.session):
+        ctrl.status_msg = _ctrl_paint_key(ctrl, view, key)
+    EditorAction(redraw: true, quit: false, status_msg: ctrl.status_msg)
+
+fn _ctrl_paint_key(ctrl: mut EditorController, view: PaintView, key: text) -> text:
+    val size = view.app.brush_config.size
+    val pen_down = view.app.stroke.is_some() or view.select_from.is_some()
+    val action: PaintAction? = match key:
+        "b": Some(PaintAction.Tool(tool: DrawingTool.BrushTool))
+        "p": Some(PaintAction.Tool(tool: DrawingTool.PencilTool))
+        "e": Some(PaintAction.Tool(tool: DrawingTool.EraserTool))
+        "s": Some(PaintAction.Tool(tool: DrawingTool.SelectionTool))
+        "<": Some(PaintAction.Size(pixels: size - 1.0))
+        ">": Some(PaintAction.Size(pixels: size + 1.0))
+        "f": Some(PaintAction.Fill)
+        "x": Some(PaintAction.SelectNone)
+        "u": Some(PaintAction.Undo)
+        "\x12": Some(PaintAction.Redo)
+        " ": if pen_down: Some(PaintAction.Release) else: Some(PaintAction.Press(at: view.pen))
+        _: None
+    if val known = action:
+        return ctrl.paints.act(ctrl.extension_host, ctrl.session, known)
+    if val color = paint_color_key(key):
+        return ctrl.paints.act(ctrl.extension_host, ctrl.session, color)
+    match key:
+        "h": _ctrl_move_pen(ctrl, view, SkPoint(x: -1.0, y: 0.0), pen_down)
+        "l": _ctrl_move_pen(ctrl, view, SkPoint(x: 1.0, y: 0.0), pen_down)
+        "k": _ctrl_move_pen(ctrl, view, SkPoint(x: 0.0, y: -1.0), pen_down)
+        "j": _ctrl_move_pen(ctrl, view, SkPoint(x: 0.0, y: 1.0), pen_down)
+        "+": paint_zoom(view, true)
+        "-": paint_zoom(view, false)
+        _: "paint: h/j/k/l pen, Space down/up, b/p/e/s tool, </> size, 1-8 colour, f fill, x deselect, +/- zoom, u undo, Ctrl+R redo, :paint, :w"
+
+fn _ctrl_move_pen(ctrl: mut EditorController, view: PaintView, by: SkPoint, pen_down: bool) -> text:
+    val x = view.pen.x + by.x
+    val y = view.pen.y + by.y
+    if x < 0.0 or y < 0.0 or x > view.app.document.width.to_f64() or y > view.app.document.height.to_f64():
+        return "edge of the picture"
+    view.pen = SkPoint(x: x, y: y)
+    if pen_down:
+        ctrl.paints.act(ctrl.extension_host, ctrl.session, PaintAction.Drag(at: view.pen))
+    "{x.to_i64()},{y.to_i64()}  " + paint_tool_text(view)
 
 # Keys of a diagram document. No key reaches the text behind it.
 fn ctrl_dispatch_diagram_key(ctrl: mut EditorController, key: text) -> EditorAction:
@@ -443,7 +526,12 @@ fn ctrl_dispatch_command_key(ctrl: mut EditorController, key: text) -> EditorAct
             ctrl.commandline = ""
             ctrl.status_msg = ctrl.diagrams.toggle_text(ctrl.extension_host, ctrl.session)
             return EditorAction(redraw: true, quit: false, status_msg: ctrl.status_msg)
-        val dispatch_result = editor_dispatch_session(ctrl.session, parsed)
+        if parsed.name == "paint":
+            ctrl.session.mode = editor_mode_normal()
+            ctrl.commandline = ""
+            ctrl.status_msg = ctrl.paints.command(ctrl.extension_host, ctrl.session, parsed.payload)
+            return EditorAction(redraw: true, quit: false, status_msg: ctrl.status_msg)
+        val dispatch_result = ctrl_dispatch_session(ctrl, parsed)
         ctrl.status_msg = dispatch_result.message
         if dispatch_result.quit:
             ctrl.running = false
@@ -559,6 +647,8 @@ fn ctrl_dispatch_normal_key(ctrl: mut EditorController, key: text, rects: [Split
     if ctrl.focus_panel == "file_tree":
         return ctrl_dispatch_file_tree_key(ctrl, key)
 
+    if ctrl.paints.active(ctrl.session).is_some() and key != ":" and key != "q":
+        return ctrl_dispatch_paint_key(ctrl, key)
     if ctrl.diagrams.active(ctrl.session).is_some():
         if key == "q" and ctrl.session.active_buffer().dirty:
             ctrl.status_msg = "unsaved changes: :w saves, :q! quits without saving"
@@ -919,20 +1009,20 @@ fn ctrl_execute_palette_command(ctrl: mut EditorController, command_name: text, 
     if command_name == "markdown-table-cell-prev":
         return ctrl_markdown_table_cell_nav(ctrl, "prev")
     val registered_command = ctrl.extension_host.find_command(command_name)
-    val registered_command_id = extension_command_entry_command_id(registered_command)
-    if registered_command_id != "" and extension_command_entry_name(registered_command) == "markdown-language":
+    val registered_command_id = registered_command.command.id
+    if registered_command_id != "" and registered_command.extension_name == "markdown-language":
         val action = ctrl_execute_markdown_extension_command(ctrl, command_name)
         ctrl.extension_host.emit_event("onDidExecuteCommand", command_name)
         return action
     if registered_command_id != "":
         val invocation = ctrl.extension_host.dispatch_external_command(command_name, command_payload)
-        ctrl.status_msg = "extension command queued: " + extension_command_invocation_command_id(invocation)
+        ctrl.status_msg = "extension command queued: " + invocation.command_id
         return EditorAction(redraw: true, quit: false, status_msg: ctrl.status_msg)
     if command_name.starts_with("markdown."):
         ctrl.status_msg = "extension command not registered: " + command_name
         return EditorAction(redraw: true, quit: false, status_msg: ctrl.status_msg)
     val parsed = editor_cmd_with(command_name, command_payload)
-    val dispatch_result = editor_dispatch_session(ctrl.session, parsed)
+    val dispatch_result = ctrl_dispatch_session(ctrl, parsed)
     ctrl.status_msg = dispatch_result.message
     if command_name == "open-file" and not dispatch_result.quit:
         ctrl_activate_active_language(ctrl)

@@ -12,11 +12,20 @@ use app.editor.desktop_commands.*
 
 # Write the active document. The buffer loses its unsaved mark only when the
 # file was written; otherwise the message names the error.
+val PICTURE_NOT_TEXT = "save failed: a picture is not saved as text"
+
+# The buffer of a picture is not its content (paint_viewport.spl), so no text
+# may be written from or to a picture file.
+fn _is_picture(path: text) -> bool:
+    path.lower().ends_with(".spaint")
+
 pub fn editor_save_active(session: EditSession) -> EditResult:
     if session.active_index < 0 or session.active_index >= session.documents.len():
         return edit_fail("save failed: no file open")
     var buffer = session.active_buffer()
     var doc = session.documents[session.active_index]
+    if _is_picture(doc.path()):
+        return edit_fail(PICTURE_NOT_TEXT)
     match doc.save_result(buffer.full_text()):
         case Ok(_):
             session.documents[session.active_index] = doc
@@ -89,7 +98,11 @@ fn editor_dispatch_session(session: EditSession, cmd: EditCommand) -> EditResult
             val buffer_sd = session.active_buffer()
             if buffer_sd == nil:
                 return edit_fail("no file open")
+            if _is_picture(buffer_sd.path):
+                return edit_fail(PICTURE_NOT_TEXT)
             val save_path = editor_save_file_dialog()
+            if _is_picture(save_path):
+                return edit_fail(PICTURE_NOT_TEXT)
             if save_path != "":
                 buffer_sd.save_as(save_path)
                 edit_ok("saved as dialog file")
@@ -166,6 +179,8 @@ fn editor_dispatch(buffer: EditorBuffer, cmd: EditCommand) -> EditResult:
             buffer.redo()
             edit_ok("redo")
         "save":
+            if _is_picture(buffer.path):
+                return edit_fail(PICTURE_NOT_TEXT)
             val ok = buffer.save()
             if ok:
                 val bp = buffer.path
@@ -173,6 +188,8 @@ fn editor_dispatch(buffer: EditorBuffer, cmd: EditCommand) -> EditResult:
             else:
                 edit_fail("save failed")
         "save-as":
+            if _is_picture(buffer.path) or _is_picture(cmd.payload):
+                return edit_fail(PICTURE_NOT_TEXT)
             val ok = buffer.save_as(cmd.payload)
             if ok:
                 val sp = cmd.payload
@@ -226,6 +243,8 @@ fn editor_parse_commandline(line: text) -> EditCommand:
         return editor_cmd("close-other-groups")
     if trimmed == "open":
         return editor_cmd("open-dialog")
+    if trimmed == "paint" or trimmed.starts_with("paint "):
+        return editor_cmd_with("paint", trimmed.slice(5, trimmed.len()).trim())
     if trimmed == "diagram":
         return editor_cmd("diagram")
     if trimmed == "saveas":
