@@ -23,6 +23,10 @@ use app.office.sheets.math_bridge.{
     excel_degrees, excel_radians
 }
 
+# The built-in abs of a compiled program is wrong for f64.
+fn abs(x: f64) -> f64:
+    if x < 0.0: 0.0 - x else: x
+
 describe "Comprehensive Math Bridge Tests":
     # @manual scenario evidence
 

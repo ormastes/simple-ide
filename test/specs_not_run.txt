@@ -4,3 +4,4 @@
 platform/vscode/src/test/.spipe_matchers_vscode_lsp_client_spec.spl | unsupported form: `expect a == b` without a matcher
 test/03_system/app/office/feature/office_cli_tui_ui_access_spec.spl | environment: OFFICE_GATE_BINARY must name a compiled evidence gate
 test/03_system/plan_acceptance/office_cli_tui_ui_access_spec.spl | environment: OFFICE_GATE_BINARY must name a compiled evidence gate
+test/01_unit/app/office/sheets/formula_essentials_spec.spl | memory: loads the GUI

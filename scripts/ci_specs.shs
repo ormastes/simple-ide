@@ -4,7 +4,7 @@
 #
 # usage: sh scripts/ci_specs.shs check                 every spec is run or listed, no listed one is gone
 #        sh scripts/ci_specs.shs wrong <spec>          a wrong expectation must fail and name its line
-#        sh scripts/ci_specs.shs run <group>           build and run one group: core, gui or ide
+#        sh scripts/ci_specs.shs run <group>           build and run one group
 # SIMPLE_BIN names the compiler. src/lib and src/app must hold the shared modules.
 set -eu
 list=test/specs_not_run.txt
@@ -29,16 +29,16 @@ fi
 LC_ALL=C comm -23 "$tmp/all" "$tmp/listed" > "$tmp/run"
 [ -s "$tmp/run" ] || { echo "ERROR: every spec is listed, none would run" >&2; exit 1; }
 
-# One program for each group. Specs that load the GUI or the IDE need two to four
-# times as many modules, so they are kept apart. A new spec lands in core.
+# One program for each group. The compiler holds a whole program in memory, about
+# 17 MB for each module it loads, so each group stays below what a runner has.
+groups="sheets office parts ide documents"
 group_of() { # <spec>
     case $1 in
+        */paint_* | */diagram_* | */ide_paint_* | */ide_diagram_*) echo documents ;;
         test/*/app/ide/* | test/*/app/ide_* | test/*/app/editor/*) echo ide ;;
-        */office/desktop/* | */office/*_gui_* | */office/counter_route_* | */office/cursor_hidden_* | \
-        */office/erp_bridge_* | */office/interactive_* | */office/mail/transport_* | */office/md_wysiwyg_* | \
-        */office/office_desktop_* | */office/office_ime_* | */office/office_native_* | */office/office_suite_* | \
-        */office/sheet_backspace_* | */sheets/formula_essentials_*) echo gui ;;
-        *) echo core ;;
+        */office/sheets/*) echo sheets ;;
+        */office/*/*) echo parts ;;
+        *) echo office ;;
     esac
 }
 
@@ -52,6 +52,11 @@ case ${1:-} in
 check)
     # A spec that does not convert must be listed, whichever group would run it.
     sh scripts/native_specs.shs --check $(cat "$tmp/run")
+    # The workflow must start every group, or its specs would not run.
+    for group in $groups; do
+        grep -qE "^ *group: \\[(.*, )?$group(, .*)?\\]\$" .github/workflows/ci.yml || {
+            echo "ERROR: .github/workflows/ci.yml does not run the group $group" >&2; exit 1; }
+    done
     echo "Specs: $(wc -l < "$tmp/all") in the repository, $(wc -l < "$tmp/run") run, $(wc -l < "$tmp/listed") listed in $list"
     ;;
 wrong)
@@ -69,7 +74,7 @@ wrong)
     ;;
 run)
     part=$2
-    case $part in core|gui|ide) ;; *) echo "ERROR: unknown group $part" >&2; exit 2 ;; esac
+    case " $groups " in *" $part "*) ;; *) echo "ERROR: no group $part, only $groups" >&2; exit 2 ;; esac
     specs=$(while read -r spec; do [ "$(group_of "$spec")" != "$part" ] || echo "$spec"; done < "$tmp/run")
     [ -n "$specs" ] || { echo "ERROR: group $part is empty" >&2; exit 2; }
     name=specs_$part

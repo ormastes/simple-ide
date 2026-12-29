@@ -204,7 +204,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [core, gui, ide]
+        group: [sheets, office, parts, ide, documents]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -214,6 +214,16 @@ jobs:
       - name: Place shared modules and download the released compiler
         id: sdk
         uses: ./.github/actions/simple-toolchain
+
+      # One program of a group can need more than the 16 GB of the runner.
+      - name: Add swap space
+        run: |
+          set -eu
+          sudo fallocate -l 12G /mnt/ci-swap
+          sudo chmod 600 /mnt/ci-swap
+          sudo mkswap /mnt/ci-swap
+          sudo swapon /mnt/ci-swap
+          free -g
 
       - name: Build and run the specs
         env:
