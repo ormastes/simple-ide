@@ -8,6 +8,7 @@ use std.editor.core.session.*
 use std.editor.core.document.{document_save_error_text}
 use std.editor.services.md_diagnostics.*
 use std.editor.services.command_palette.*
+use std.editor.extensions.builtin.md_commands.{md_buffer_content}
 use app.editor.desktop_commands.*
 
 # Write the active document. The buffer loses its unsaved mark only when the
