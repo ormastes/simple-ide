@@ -67,6 +67,8 @@ class PaintViewports:
     # Paint files that could not be opened.
     refused: [text]
 
+# reason: a plain yes or no about a path
+@allow(primitive_api)
 pub fn paint_document_path(path: text) -> bool:
     path.ends_with(".spaint")
 
@@ -435,10 +437,13 @@ pub fn paint_tool_text(view: PaintView) -> text:
         case EraserTool: "eraser {brush.size.to_i64()} px"
         case _: view.app.active_tool.tool_name().lower() + " {brush.size.to_i64()} px #" + _pnt_hex(brush.color / 256)
 
-# Colours of the keys 1 to 8. Black, white, red, green, blue, yellow, cyan,
+# The colour choice behind the keys 1 to 8: black, white, red, green, blue, yellow, cyan,
 # magenta, as RGBA words.
-pub fn paint_key_color(key: i64) -> i64:
-    [255, 4294967295, 4278190335, 16711935, 65535, 4294902015, 16777215, 4278255615][key - 1]
+pub fn paint_color_key(key: text) -> PaintAction?:
+    if key.len() != 1 or key < "1" or key > "8":
+        return None
+    val colors = [255, 4294967295, 4278190335, 16711935, 65535, 4294902015, 16777215, 4278255615]
+    Some(PaintAction.Color(word: colors[key.to_i64() - 1]))
 
 fn _pnt_hex(rgb: i64) -> text:
     val digits = "0123456789abcdef"
@@ -558,6 +563,8 @@ pub fn paint_canvas_at(view: PaintView, at: SkPoint) -> SkPoint:
     SkPoint(x: (at.x + 0.5 - port.offset_x) / port.zoom, y: (at.y + 0.5 - port.offset_y) / port.zoom)
 
 # Zoom by whole steps of two, so that a pixel stays a square.
+# reason: in or out
+@allow(primitive_api)
 pub fn paint_zoom(view: PaintView, closer: bool) -> text:
     val port = view.app.viewport
     val zoom = if closer: port.zoom * 2.0 else: port.zoom / 2.0

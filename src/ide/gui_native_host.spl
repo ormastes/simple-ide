@@ -10,7 +10,7 @@ use std.editor.buffer.buffer.{EditorBuffer}
 use app.editor.commands.{editor_dispatch, editor_cmd, editor_cmd_with, editor_save_active}
 use app.editor.diagram_draw.{DiagramDraw, diagram_draw_list, diagram_node_at}
 use app.editor.diagram_viewport.{DiagramAction, DiagramView, DiagramViewports}
-use app.editor.paint_viewport.{PaintAction, PaintView, PaintViewports, paint_canvas_at, paint_document_path, paint_image, paint_key_color, paint_pan, paint_zoom}
+use app.editor.paint_viewport.{PaintAction, PaintView, PaintViewports, paint_canvas_at, paint_document_path, paint_image, paint_color_key, paint_pan, paint_zoom}
 use std.common.drawing.vector.{SkPoint}
 use std.nogc_sync_mut.drawing.tool_app.{DrawingTool}
 use std.editor.extensions.host.{ExtensionHost, extension_host_with_builtins}
@@ -702,8 +702,8 @@ fn _ide_paint_type(state: IdeNativeState, view: PaintView, typed: text) -> IdeNa
         _: None
     if val known = action:
         return _ide_paint_act(state, known)
-    if typed.len() == 1 and typed >= "1" and typed <= "8":
-        return _ide_paint_act(state, PaintAction.Color(word: paint_key_color(typed.to_i64())))
+    if val color = paint_color_key(typed):
+        return _ide_paint_act(state, color)
     var s = state
     s.message = match typed:
         "+": paint_zoom(view, true)

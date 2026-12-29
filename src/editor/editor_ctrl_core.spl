@@ -17,7 +17,7 @@ use app.editor.commands.*
 use app.editor.editor_path_text_helpers.*
 use app.editor.md_dispatch.*
 use app.editor.diagram_viewport.{DiagramAction}
-use app.editor.paint_viewport.{PaintAction, PaintView, paint_key_color, paint_pan, paint_tool_text, paint_zoom}
+use app.editor.paint_viewport.{PaintAction, PaintView, paint_color_key, paint_pan, paint_tool_text, paint_zoom}
 use std.common.drawing.vector.{SkPoint}
 use std.nogc_sync_mut.drawing.tool_app.{DrawingTool}
 use std.editor.services.sdn_graph.{SdnGraphPoint}
@@ -107,8 +107,8 @@ fn _ctrl_paint_key(ctrl: mut EditorController, view: PaintView, key: text) -> te
         _: None
     if val known = action:
         return ctrl.paints.act(ctrl.extension_host, ctrl.session, known)
-    if key >= "1" and key <= "8" and key.len() == 1:
-        return ctrl.paints.act(ctrl.extension_host, ctrl.session, PaintAction.Color(word: paint_key_color(key.to_i64())))
+    if val color = paint_color_key(key):
+        return ctrl.paints.act(ctrl.extension_host, ctrl.session, color)
     match key:
         "h": _ctrl_move_pen(ctrl, view, SkPoint(x: -1.0, y: 0.0), pen_down)
         "l": _ctrl_move_pen(ctrl, view, SkPoint(x: 1.0, y: 0.0), pen_down)
