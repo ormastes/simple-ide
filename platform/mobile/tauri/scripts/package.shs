@@ -28,6 +28,14 @@ conf() { sed -n "s/^  \"$1\": \"\(.*\)\",*$/\1/p" "$HERE/src-tauri/tauri.conf.js
 case "$OUT" in /*) ;; *) OUT=$PWD/$OUT ;; esac
 GEN=$HERE/src-tauri/gen
 
+# Rust writes source paths into the binary; keep the builder's home out of it.
+# A target table, because RUSTFLAGS would replace the linker flags of Tauri.
+mkdir -p "$HERE/src-tauri/.cargo"
+cat > "$HERE/src-tauri/.cargo/config.toml" <<EOF
+[target.'cfg(all())']
+rustflags = ["--remap-path-prefix=$HOME=/build", "--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"]
+EOF
+
 case "$TARGET/$FORMAT" in
     android/aab | android/apk)
         if [ -n "$UNSIGNED" ]; then
@@ -56,8 +64,8 @@ esac
 [ -s "${built:-}" ] || fail "the build left no $FORMAT"
 mkdir -p "$(dirname -- "$OUT")"
 cp "$built" "$OUT"
-# A store bundle leaves here only after its own checks pass.
-if [ "$FORMAT" = aab ] && [ -z "$UNSIGNED" ]; then
+# A signed artifact leaves here only after its own checks pass.
+if [ "$TARGET" = android ] && [ -z "$UNSIGNED" ]; then
     sh "$HERE/scripts/check-android-bundle.shs" "$OUT" || { rm -f "$OUT"; exit 1; }
 fi
 echo "PASS — packaged $OUT"

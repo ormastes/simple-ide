@@ -53,7 +53,6 @@ function render(html) {
   const next = focus && $(focus)
   if (next) { next.focus({ preventScroll: true }); if (next.id === 'cell') next.select(); else if (next.id === 'search') next.setSelectionRange(next.value.length, next.value.length); else if (next.id === 'editor' && caret) next.setSelectionRange(...caret) }
   root.querySelector('.grid [aria-selected]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-  followBack(!!root.querySelector('[data-screen=doc]'))
   offerUpdate()
 }
 
@@ -94,13 +93,13 @@ async function offerUpdate() {
   } catch { /* An update question never disturbs the person's work. */ }
 }
 
-// Android: while a document is open, back closes the dialog, the preview or the
-// document. On the library nothing listens, so the system leaves the app.
-let back = null
-async function followBack(open) {
-  if (!/android/i.test(navigator.userAgent) || open === !!back) return
-  if (!open) { const old = back; back = null; (await old).unregister(); return }
-  back = window.__TAURI__.app.onBackButtonPress(() => { if (sheet.open) sheet.close(''); else { keepCell(); send('back') } })
+// Android: MainActivity asks on every back press. Back closes the dialog, the
+// preview or the document; false on the library lets the system leave the app.
+window.officeBack = () => {
+  if (sheet.open) { sheet.close(''); return true }
+  if (!root.querySelector('[data-screen=doc]')) return false
+  keepCell(); send('back')
+  return true
 }
 
 // Typing: saved shortly after each pause and at once when the app is hidden.

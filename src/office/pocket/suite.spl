@@ -19,6 +19,7 @@ use std.nogc_sync_mut.io.file_bytes.{file_atomic_write_raw}
 use office.mobile.file_io.{mobile_disk_exists, mobile_disk_read, mobile_disk_delete}
 use common.string_core.{char_from_code}
 use common.text_bytes.{bytes_to_text}
+use common.text_bytes.{utf8_bytes_valid}
 use office.pocket.store_update.{store_update}
 use office.pocket.formula.{Calc, show, ref_at, col_name, tail}
 use office.pocket.convert.{csv_parse, csv_text, markdown_html, markdown_docx, docx_markdown, rows_xlsx, xlsx_rows}
@@ -286,6 +287,8 @@ class Suite:
                 val ext = if low.ends_with(".csv"): ".csv" elif low.ends_with(".slides"): ".slides" else: ".md"
                 if not (low.ends_with(".csv") or low.ends_with(".slides") or low.ends_with(".md") or low.ends_with(".markdown") or low.ends_with(".txt")):
                     return "Supported files: DOCX, XLSX, CSV, MD, TXT"
+                if not utf8_bytes_valid(data):
+                    return "This file is not UTF-8 text. Save it as UTF-8 and import it again"
                 self._create(_unique(self.docs, base + ext), _decode(data))
 
     me _export(fmt: text) -> [text]:

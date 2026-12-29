@@ -220,6 +220,16 @@ step "the back gesture closes a document, then the app"
 key KEYCODE_BACK; see "Add slide"
 key KEYCODE_BACK; see "Search documents"
 
+SCALE=$(sh_ settings get system font_scale | tr -d '\r'); [ "$SCALE" != null ] || SCALE=1.0
+trap 'sh_ settings put system font_scale "$SCALE"; rm -rf "$TMP"' EXIT INT TERM
+step "back still closes a document after Android makes a new screen"
+tap "Welcome"; see "# Welcome to Simple Office"
+sh_ settings put system font_scale 1.15; sleep 4
+see "# Welcome to Simple Office"
+key KEYCODE_BACK; see "Search documents"
+sh_ settings put system font_scale "$SCALE"; sleep 4
+see "Search documents"
+
 step "search and delete"
 tap "Search documents"; type_ guish
 see "GuiSheet"; gone "Welcome"

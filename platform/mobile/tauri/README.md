@@ -33,7 +33,9 @@ APPLE_DEVELOPMENT_TEAM=<team id> \
 ```
 
 `spm` runs `scripts/package.shs`, which can also be used alone (`--unsigned`
-builds without a key). A release without a key is refused.
+builds without a key). A release without a key is refused. A signed bundle or
+APK is kept only after `scripts/check-android-bundle.shs <file>` passes, which
+also rejects home folders of the build computer in the binaries.
 
 The keystore file has `storeFile`, `storePassword`, `keyAlias`, `keyPassword`.
 Raise `version` in `src-tauri/tauri.conf.json` and `mobile.sdn` for every upload.
