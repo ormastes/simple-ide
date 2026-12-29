@@ -51,7 +51,7 @@ group_of() { # <spec>
 }
 
 build() { # <source> <binary>
-    rm -f "$2"
+    mkdir -p build; rm -f "$2"
     timeout 9000 "$SIMPLE_BIN" compile "$1" --format=native -o "$2" >"$2.log" 2>&1 && [ -x "$2" ] || {
         echo "::error::$1 does not build"; grep -E 'rror' "$2.log" | tail -n 40; return 1; }
 }
