@@ -116,6 +116,19 @@ describe "Office desktop shell":
         s = render(run_command(s, "dlg:discard").0)
         expect(s.running).to_equal(false)
 
+    it "opens a file from the desktop in its app and asks about unsaved work first":
+        val saved = save_and_open(enter_cell(start("sheets"), 0, 0, "kept"), "asked.csv")
+        expect(cell(saved, "A1")).to_equal("kept")
+        val path = OUT + "/asked.csv"
+        val fresh = render(run_command(start("word"), "openasked:" + path).0)
+        expect(fresh.active_app).to_equal("sheets")
+        expect(cell(fresh, "A1")).to_equal("kept")
+        val asked = render(run_command(enter_cell(start("sheets"), 0, 0, "unsaved"), "openasked:" + path).0)
+        expect(asked.dlg).to_equal("confirm")
+        expect(cell(asked, "A1")).to_equal("unsaved")
+        val opened = render(run_command(asked, "dlg:discard").0)
+        expect(cell(opened, "A1")).to_equal("kept")
+
 describe "Word workflow":
     it "formats, undoes, finds, and keeps the formatting in a DOCX file":
         var s = render(run_command(start("word"), "new!").0)

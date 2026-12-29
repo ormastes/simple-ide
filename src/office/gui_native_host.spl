@@ -487,6 +487,12 @@ pub fn run_office_native_gui(initial_app: text, args: [text]) -> i32:
 
         if not state.running:
             break
+        # One at a time: a file may first have to ask about unsaved work.
+        if state.dlg == "":
+            val asked = renderer.take_opened_file()
+            if asked != "":
+                state = run_command(flush_ime(state), "openasked:" + asked).0
+                dirty = true
         changed = changed or dirty
         if dirty:
             state = render(state)
