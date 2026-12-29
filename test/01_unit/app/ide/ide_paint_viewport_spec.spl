@@ -1,0 +1,144 @@
+# Paint documents in the native IDE window.
+#
+# Drives the window's own event entry points. The pane starts at (254, 36) and
+# the canvas 16 pixels inside it, so canvas pixel (x, y) is window pixel
+# (270 + x, 52 + y). Frames are compared whole above the status bar (y < 574):
+# the pixels a stroke must change are listed here, all others must stay.
+
+use std.spec
+use std.common.drawing.document.{DrawingDocument}
+use std.nogc_sync_mut.drawing.paint_file.{open_paint_file, save_paint_file}
+use std.editor.core.session.{EditSession}
+use std.io_runtime.{file_delete, file_exists, file_read, file_write}
+use app.ide.gui_native_host.{IdeNativeState, ide_native_state_new, ide_native_apply_event}
+use nogc_sync_mut.ui.gui_renderer.{GuiWindowEvent, GUI_EVT_CLOSE, GUI_EVT_KEYBOARD, GUI_EVT_TEXT_INPUT,
+    GUI_EVT_MOUSE_BUTTON, GUI_EVT_MOUSE_MOVED}
+use common.ui.key_code.{CANON_D, CANON_E, CANON_S, CANON_Y, CANON_Z}
+
+val BLACK: u32 = 0xFF000000u32
+
+fn _event(kind: i64, keycode: i64, mods: i64, pressed: bool, x: i64, y: i64, typed: text) -> GuiWindowEvent:
+    GuiWindowEvent(native_id: 1, kind: kind, scancode: 0, keycode: keycode, btn: 0, pressed: pressed,
+        x: x.to_f64(), y: y.to_f64(), mods: mods, text_ch: typed)
+
+fn _send(state: IdeNativeState, event: GuiWindowEvent) -> IdeNativeState:
+    ide_native_apply_event(state, event, "").0
+
+fn _ctrl(state: IdeNativeState, keycode: i64) -> IdeNativeState:
+    _send(state, _event(GUI_EVT_KEYBOARD, keycode, 2, true, 0, 0, ""))
+
+fn _type(state: IdeNativeState, typed: text) -> IdeNativeState:
+    var next = state
+    for i in 0..typed.len():
+        next = _send(next, _event(GUI_EVT_TEXT_INPUT, 0, 0, true, 0, 0, typed.char_at(i)))
+    next
+
+# Press, move and release at window positions.
+fn _drag(state: IdeNativeState, x0: i64, y0: i64, x1: i64, y1: i64) -> IdeNativeState:
+    var next = _send(state, _event(GUI_EVT_MOUSE_BUTTON, 0, 0, true, x0, y0, ""))
+    next = _send(next, _event(GUI_EVT_MOUSE_MOVED, 0, 0, false, x1, y1, ""))
+    _send(next, _event(GUI_EVT_MOUSE_BUTTON, 0, 0, false, x1, y1, ""))
+
+fn _open(path: text) -> IdeNativeState:
+    var session = EditSession.new()
+    session.open_file(path)
+    ide_native_state_new(session, "editor", "software")
+
+fn _new(name: text) -> text:
+    val path = "ide_paint_spec_{name}.spaint"
+    save_paint_file(path, DrawingDocument.create(24, 20))
+    path
+
+# "" when `after` differs from `before` in exactly the given window rectangle,
+# which is `ink` now.
+fn _changed(before: [u32], after: [u32], left: i64, top: i64, right: i64, bottom: i64, ink: u32) -> text:
+    for i in 0..574 * 960:
+        val x = i % 960
+        val y = i / 960
+        val inside = x >= left and x < right and y >= top and y < bottom
+        val expected = if inside: ink else: before[i]
+        if after[i] != expected:
+            return "{x},{y}"
+    ""
+
+describe "paint documents in the native IDE window":
+
+    it "shows a mouse stroke in exactly its pixels, and again after save and reopen":
+        val path = _new("stroke")
+        var state = _open(path)
+        val blank = state.last_frame.pixels
+        # The canvas is white and ends where it should.
+        expect(blank[52 * 960 + 270]).to_equal(0xFFFFFFFFu32)
+        expect(blank[71 * 960 + 293]).to_equal(0xFFFFFFFFu32)
+        expect(blank[72 * 960 + 294] == 0xFFFFFFFFu32).to_equal(false)
+        state = _drag(_type(state, "p[[[[[[["), 272, 55, 276, 55)
+        expect(_changed(blank, state.last_frame.pixels, 272, 55, 277, 56, BLACK)).to_equal("")
+        state = _ctrl(state, CANON_S)
+        expect(state.message).to_equal("saved")
+        val again = _open(path)
+        expect(_changed(blank, again.last_frame.pixels, 272, 55, 277, 56, BLACK)).to_equal("")
+        file_delete(path)
+
+    it "undoes and redoes on the screen":
+        val path = _new("undo")
+        var state = _open(path)
+        val blank = state.last_frame.pixels
+        state = _ctrl(_type(state, "f"), CANON_Z)
+        expect(state.message).to_equal("undone")
+        expect(_changed(blank, state.last_frame.pixels, 0, 0, 0, 0, BLACK)).to_equal("")
+        state = _ctrl(state, CANON_Y)
+        expect(_changed(blank, state.last_frame.pixels, 270, 52, 294, 72, BLACK)).to_equal("")
+        file_delete(path)
+
+    it "paints under the pointer when zoomed in":
+        val path = _new("zoom")
+        var state = _type(_open(path), "p[[[[[[[++")
+        expect(state.message).to_equal("zoom 400 %")
+        val blank = state.last_frame.pixels
+        # Four window pixels per canvas pixel: 281 and 289 lie in columns 2 and 4.
+        state = _drag(state, 281, 65, 289, 65)
+        expect(_changed(blank, state.last_frame.pixels, 278, 64, 290, 68, BLACK)).to_equal("")
+        file_delete(path)
+
+    it "fills only a selection dragged with the mouse":
+        val path = _new("select")
+        var state = _drag(_type(_open(path), "s"), 273, 57, 278, 61)
+        expect(state.message).to_equal("selected 6 x 5 at 3,5")
+        state = _ctrl(_type(state, "3f"), CANON_S)
+        val pixels = open_paint_file(path).unwrap().layers[0].pixels
+        var wrong = ""
+        for i in 0..480:
+            val x = i % 24
+            val y = i / 24
+            val inside = x >= 3 and x <= 8 and y >= 5 and y <= 9
+            if pixels[i] != (if inside: 4278190335 else: 0):
+                wrong = "{x},{y}"
+        expect(wrong).to_equal("")
+        file_delete(path)
+
+    it "stays open over unsaved strokes until they are saved or discarded":
+        val path = _new("close")
+        var state = _type(_open(path), "f")
+        state = _send(state, _event(GUI_EVT_CLOSE, 0, 0, false, 0, 0, ""))
+        expect(state.running).to_equal(true)
+        expect(state.message).to_equal("unsaved: Ctrl+S saves, Ctrl+D discards - {path}")
+        state = _ctrl(state, CANON_D)
+        expect(state.message).to_equal("changes discarded")
+        state = _send(state, _event(GUI_EVT_CLOSE, 0, 0, false, 0, 0, ""))
+        expect(state.running).to_equal(false)
+        file_delete(path)
+
+    it "exports beside the picture, but not over a PNG from elsewhere":
+        val path = _new("export")
+        val png = "ide_paint_spec_export.png"
+        file_write(png, "someone else's")
+        var state = _ctrl(_open(path), CANON_E)
+        expect(state.message).to_equal("export failed: {png} exists already")
+        expect(file_read(png)).to_equal("someone else's")
+        file_delete(png)
+        state = _ctrl(state, CANON_E)
+        expect(state.message).to_equal("exported {png}")
+        state = _ctrl(state, CANON_E)
+        expect(state.message).to_equal("exported {png}")
+        file_delete(png)
+        file_delete(path)

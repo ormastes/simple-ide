@@ -435,6 +435,11 @@ pub fn paint_tool_text(view: PaintView) -> text:
         case EraserTool: "eraser {brush.size.to_i64()} px"
         case _: view.app.active_tool.tool_name().lower() + " {brush.size.to_i64()} px #" + _pnt_hex(brush.color / 256)
 
+# Colours of the keys 1 to 8. Black, white, red, green, blue, yellow, cyan,
+# magenta, as RGBA words.
+pub fn paint_key_color(key: i64) -> i64:
+    [255, 4294967295, 4278190335, 16711935, 65535, 4294902015, 16777215, 4278255615][key - 1]
+
 fn _pnt_hex(rgb: i64) -> text:
     val digits = "0123456789abcdef"
     var out = ""
