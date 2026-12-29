@@ -205,7 +205,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [sheets, office, parts, gui, ide, documents]
+        group: [sheets, office, parts, gui, desktop, ide, documents]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4

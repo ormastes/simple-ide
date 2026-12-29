@@ -141,6 +141,8 @@ dir=src/native_specs/$out
 [ ! -e "$dir" ] || { echo "ERROR: $dir exists" >&2; exit 2; }
 mkdir -p "$dir"
 cat > "$dir/harness.spl" <<'SPL'
+use std.io_runtime.{env_get}
+
 var examples = 0
 var checks = 0
 var failed = 0
@@ -152,6 +154,11 @@ pub fn native_example(name: text) -> bool:
     checks_before = checks
     print "  {name}"
     true
+
+# After a crash, NATIVE_SPECS_FROM names the first spec that has not run.
+pub fn native_first() -> i64:
+    val first = env_get("NATIVE_SPECS_FROM") ?? ""
+    first.to_i64()
 
 pub fn step(name: text):
     print "    {name}"
@@ -173,7 +180,7 @@ pub fn native_verdict(expected: i64) -> i64:
     print "NATIVE SPECS: expected={expected} examples={examples} checks={checks} failed={failed}"
     if failed == 0 and examples == expected: 0 else: 1
 SPL
-calls=""; uses=""; total=0
+calls=""; uses=""; total=0; index=0
 for spec in "$@"; do
     name=in_$(echo "${spec%.spl}" | tr '/.-' '___')
     [ ! -e "$dir/$name.spl" ] || { echo "ERROR: two specs map to $name" >&2; exit 2; }
@@ -183,13 +190,16 @@ for spec in "$@"; do
     uses="$uses
 use native_specs.$out.$name.{run_$name}"
     calls="$calls
-    print \"$spec\"
-    run_$name()"
+    if first <= $index:
+        print \"$spec\"
+        run_$name()"
+    index=$((index + 1))
 done
 cat > "$dir/main.spl" <<SPL
-use native_specs.$out.harness.{native_verdict}$uses
+use native_specs.$out.harness.{native_first, native_verdict}$uses
 
-fn main() -> i64:$calls
+fn main() -> i64:
+    val first = native_first()$calls
     native_verdict($total)
 SPL
 echo "$dir/main.spl: $# specs, $total examples"

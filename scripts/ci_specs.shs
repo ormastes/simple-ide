@@ -32,27 +32,35 @@ LC_ALL=C comm -23 "$tmp/all" "$tmp/listed" > "$tmp/run"
 # One program for each group. The compiler holds a whole program in memory:
 # about 13 MB for each module, and 6.5 GB more while it compiles
 # src/office/sheets/formula.spl. Specs that load the same modules go together.
-groups="sheets office parts gui ide documents"
+groups="sheets office parts gui desktop ide documents"
 group_of() { # <spec>
     case $1 in
-        */paint_* | */diagram_* | */ide_paint_* | */ide_diagram_*) echo documents ;;
+        */ide_paint_* | */ide_ime_drag_clipboard_spec.spl | */simple_ide_gui_*) echo documents ;;
         */ide_sheets_harden_spec.spl) echo sheets ;;
+        */mobile_gui/*) echo ide ;;
+        */office/desktop/* | */formula_essentials_spec.spl | */mail/transport_spec.spl | \
+        */office_ime_drag_clipboard_spec.spl | */office_desktop_workflows_spec.spl | \
+        */office_native_sheets_render_spec.spl) echo desktop ;;
         test/*/app/ide/* | test/*/app/ide_* | test/*/app/editor/*) echo ide ;;
-        */*_gui_* | */office/desktop/* | */formula_essentials_spec.spl | */counter_route_spec.spl | \
+        */*_gui_* | */counter_route_spec.spl | \
         */cursor_hidden_row_invariant_spec.spl | */erp_bridge_spec.spl | */office/interactive_spec.spl | \
-        */mail/transport_spec.spl | */md_wysiwyg_render_spec.spl | */office_ime_drag_clipboard_spec.spl | \
-        */office_suite_spec.spl | */sheet_backspace_utf8_spec.spl | */office_desktop_workflows_spec.spl | \
-        */office_native_sheets_render_spec.spl) echo gui ;;
+        */md_wysiwyg_render_spec.spl | */office_suite_spec.spl | */sheet_backspace_utf8_spec.spl) echo gui ;;
         */office/sheets/*) echo sheets ;;
         */office/*/*) echo parts ;;
         *) echo office ;;
     esac
 }
 
-build() { # <source> <binary>
+build() { # <source> <binary> [directory of the program]
     mkdir -p build; rm -f "$2"
-    timeout 9000 "$SIMPLE_BIN" compile "$1" --format=native -o "$2" >"$2.log" 2>&1 && [ -x "$2" ] || {
-        echo "::error::$1 does not build"; grep -E 'rror' "$2.log" | tail -n 40; return 1; }
+    # When memory runs out, the kernel stops the compiler and not the runner.
+    # With a directory, native-build compiles in small parts. The programs that
+    # load the graphics modules need this: `compile` takes more than 29 GB.
+    (echo 1000 > /proc/self/oom_score_adj
+     [ -z "${3:-}" ] || exec env -u SIMPLE_BINARY timeout 9000 "$SIMPLE_BIN" native-build --jobs 2 \
+         --source "$3" --source src/lib --source src/app --entry "$1" -o "$2"
+     exec timeout 9000 "$SIMPLE_BIN" compile "$1" --format=native -o "$2") >"$2.log" 2>&1 && [ -x "$2" ] || {
+        echo "::error::$1 does not build (exit $?)"; grep -E 'rror' "$2.log" | tail -n 40; return 1; }
 }
 
 case ${1:-} in
@@ -65,6 +73,13 @@ check)
             echo "ERROR: .github/workflows/ci.yml does not run the group $group" >&2; exit 1; }
     done
     echo "Specs: $(wc -l < "$tmp/all") in the repository, $(wc -l < "$tmp/run") run, $(wc -l < "$tmp/listed") listed in $list"
+    {
+        echo "### Specs that CI does not run: $(wc -l < "$tmp/listed") of $(wc -l < "$tmp/all")"
+        echo; echo "| Specs | Reason |"; echo "|---|---|"
+        sed 's/^[^|]* | //' "$tmp/lines" | LC_ALL=C sort | uniq -c | sort -rn | sed 's/^ *\([0-9]*\) \(.*\)/| \1 | \2 |/'
+        echo; echo "| Spec | Reason |"; echo "|---|---|"
+        sed 's/\(.*_spec\.spl\) | \(.*\)/| \1 | \2 |/' "$tmp/lines"
+    } | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
     ;;
 wrong)
     mkdir -p build/wrong
@@ -89,11 +104,23 @@ run)
     cat "$tmp/made"
     examples=$(sed -n 's/^src.* specs, \([0-9][0-9]*\) examples$/\1/p' "$tmp/made")
     [ "${examples:-0}" -gt 0 ] || { echo "ERROR: no examples in group $part" >&2; exit 2; }
-    build "src/native_specs/$name/main.spl" "build/$name"
+    case $part in gui | desktop | documents) parts=src/native_specs/$name ;; *) parts= ;; esac
+    build "src/native_specs/$name/main.spl" "build/$name" "$parts"
     rc=0
     timeout 900 "./build/$name" > "build/$name.out" 2>&1 || rc=$?
     cat "build/$name.out"
-    [ "$rc" -eq 0 ] || { echo "::error::group $part failed (exit $rc)"; grep '^FAILED' "build/$name.out" || true; exit 1; }
+    # A crash fails the group, but the specs after it still report their errors.
+    from=0; crashed=$rc
+    while [ "$crashed" -ne 0 ] && ! grep -q '^NATIVE SPECS:' "build/$name.out"; do
+        started=$(grep -cE '^[^ ]+_spec\.spl$' "build/$name.out") || break
+        from=$((from + started))
+        echo "::error::$(grep -E '^[^ ]+_spec\.spl$' "build/$name.out" | tail -n 1) stopped the program (exit $crashed)"
+        [ "$from" -lt "$(echo "$specs" | wc -l)" ] || break
+        crashed=0
+        NATIVE_SPECS_FROM=$from timeout 900 "./build/$name" > "build/$name.out" 2>&1 || crashed=$?
+        cat "build/$name.out"
+    done
+    [ "$rc" -eq 0 ] || { echo "::error::group $part failed (exit $rc)"; exit 1; }
     # An early exit 0 is not a pass: the last line must count every example.
     grep -qE "^NATIVE SPECS: expected=$examples examples=$examples checks=[1-9][0-9]* failed=0\$" "build/$name.out" || {
         echo "::error::group $part ended without running its $examples examples"; exit 1; }

@@ -31,6 +31,7 @@ runs:
           src/app/game
           src/app/spm
           src/app/traceability
+          tools/electron-shell
         persist-credentials: false
 
     # Files of this repository win over the shared ones. src/app/editor and
@@ -48,6 +49,8 @@ runs:
         find _simple_stdlib/src -xtype l -print -delete
         cp -RL --update=none _simple_stdlib/src/lib/. src/lib/
         cp -RL --update=none _simple_stdlib/src/app/. src/app/
+        mkdir -p tools/electron-shell
+        cp -RL --update=none _simple_stdlib/tools/electron-shell/. tools/electron-shell/
 
     - name: Download and SHA-256 verify latest linux-x86_64 RC compiler
       id: sdk
