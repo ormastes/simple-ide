@@ -29,13 +29,21 @@ fi
 LC_ALL=C comm -23 "$tmp/all" "$tmp/listed" > "$tmp/run"
 [ -s "$tmp/run" ] || { echo "ERROR: every spec is listed, none would run" >&2; exit 1; }
 
-# One program for each group. The compiler holds a whole program in memory, about
-# 17 MB for each module it loads, so each group stays below what a runner has.
-groups="sheets office parts ide documents"
+# One program for each group. The compiler holds a whole program in memory:
+# about 13 MB for each module, and 6.5 GB more while it compiles
+# src/office/sheets/formula.spl. Specs that load the same modules go together.
+groups="sheets office parts gui ide ide-office documents"
 group_of() { # <spec>
     case $1 in
         */paint_* | */diagram_* | */ide_paint_* | */ide_diagram_*) echo documents ;;
+        */capability_truth_spec.spl | */ide_feature_check_width_spec.spl | */ide_sheets_harden_spec.spl | \
+        */ide_tui_profile_parity_spec.spl | */ide_office_plugin_suite_spec.spl) echo ide-office ;;
         test/*/app/ide/* | test/*/app/ide_* | test/*/app/editor/*) echo ide ;;
+        */*_gui_* | */office/desktop/* | */formula_essentials_spec.spl | */counter_route_spec.spl | \
+        */cursor_hidden_row_invariant_spec.spl | */erp_bridge_spec.spl | */office/interactive_spec.spl | \
+        */mail/transport_spec.spl | */md_wysiwyg_render_spec.spl | */office_ime_drag_clipboard_spec.spl | \
+        */office_suite_spec.spl | */sheet_backspace_utf8_spec.spl | */office_desktop_workflows_spec.spl | \
+        */office_native_sheets_render_spec.spl) echo gui ;;
         */office/sheets/*) echo sheets ;;
         */office/*/*) echo parts ;;
         *) echo office ;;

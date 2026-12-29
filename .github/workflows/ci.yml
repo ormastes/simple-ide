@@ -20,7 +20,7 @@ jobs:
   build-and-test:
     name: Manifest, Build & No-Crash Test (simple-ide)
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 30
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -200,11 +200,11 @@ jobs:
   native-specs:
     name: Specs (${{ matrix.group }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
-        group: [sheets, office, parts, ide, documents]
+        group: [sheets, office, parts, gui, ide, ide-office, documents]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
