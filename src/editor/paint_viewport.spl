@@ -195,6 +195,8 @@ impl PaintViewports:
                     return "save failed: the name must end in .spaint (:paint export writes a PNG)"
                 if self._view(path).is_some():
                     return "save failed: " + path + " is open"
+                if file_exists(path):
+                    return "save failed: " + path + " exists already"
                 _pnt_finish_stroke(view)
                 match save_paint_file(path, view.app.document):
                     case Err(error): "save failed: " + error.message()
