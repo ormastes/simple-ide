@@ -21,9 +21,7 @@ describe "standalone Office Calc CLI":
         match parsed:
             case Ok(options):
                 expect(options.path).to_equal("book.csv")
-                expect(options.tui).to_be(true)
-                expect(options.gui).to_be(false)
-                expect(options.frame_once).to_be(false)
+                expect(options.mode).to_equal("tui")
                 expect(options.access_port).to_equal(0)  # oracle: 0 — named expected value from the requirement
             case Err(message):
                 fail(message)
@@ -34,7 +32,7 @@ describe "standalone Office Calc CLI":
         match parsed:
             case Ok(options):
                 expect(options.path).to_equal("untitled.csv")
-                expect(options.frame_once).to_be(true)
+                expect(options.mode).to_equal("render")
             case Err(message):
                 fail(message)
 
@@ -62,8 +60,7 @@ describe "standalone Office Calc CLI":
         step("Verify: parses the browser GUI with a deterministic default or explicit port")
         match parse_calc_cli(["book.csv", "--gui"]):
             case Ok(options):
-                expect(options.gui).to_be(true)
-                expect(options.tui).to_be(false)
+                expect(options.mode).to_equal("web")
                 expect(options.access_port).to_equal(3000)  # oracle: 3000 — named expected value from the requirement
             case Err(message): fail(message)
         match parse_calc_cli(["book.csv", "--gui", "--ui-access-port", "38124"]):

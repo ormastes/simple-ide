@@ -11,7 +11,6 @@ use common.convert.{i64_to_text}
 use common.text_advanced.{escape_json}
 use std.nogc_sync_mut.io.tcp.{tcp_listener_bind_fd, tcp_listener_accept_fd_timeout, tcp_fd_close, tcp_fd_set_read_timeout, tcp_fd_read_line_or_empty, tcp_fd_read_text_or_empty, tcp_fd_write_text}
 use std.nogc_sync_mut.concurrent.channel.{channel_new_id, channel_close_by_id, channel_try_recv_by_id}
-use std.nogc_sync_mut.concurrent.thread.{thread_join_by_id}
 
 extern fn rt_terminal_enable_raw_mode() -> bool
 extern fn rt_terminal_disable_raw_mode() -> bool
@@ -21,7 +20,6 @@ extern fn rt_terminal_disable_raw_mode() -> bool
 # Phase-3 ownership lowering; named callbacks never capture a local host.
 var _calc_access_hosts: [CalcSessionHost] = []
 var _calc_access_input_channel_ids: [i64] = []
-var _calc_access_reader_handles: [i64] = []
 var _calc_access_stop_flags: [i64] = []
 var _calc_access_redraw_delays: [i64] = []
 var _calc_access_snapshot_rows: [text] = []
@@ -39,9 +37,6 @@ fn _calc_access_build_snapshot_rows():
         row = row + 1
     _calc_access_hosts = [host]
     _calc_access_snapshot_rows = rows
-
-fn _calc_access_running() -> bool:
-    _calc_access_hosts[0].running
 
 fn _calc_access_snapshot_prefix() -> text:
     var host = _calc_access_hosts[0]
@@ -216,28 +211,26 @@ fn _calc_access_write_response(fd: i64, status: i32, content_type: text, body: t
 
 fn _calc_access_drain_terminal():
     var host = _calc_access_hosts[0]
-    var queued = channel_try_recv_by_id(_calc_access_input_channel_ids[0])
-    while queued != nil:
-        val byte: i64 = queued
-        if byte < 0 or byte == 113:
+    var queued: i64? = channel_try_recv_by_id<i64>(_calc_access_input_channel_ids[0])
+    # Compiled code decodes the byte only with <i64> and an explicit unwrap.
+    while queued.is_some():
+        val byte: i64 = queued.unwrap()
+        if not host.apply_byte(byte):
             if _calc_access_redraw_delays.len() > 0 and _calc_access_redraw_delays[0] > 0:
                 host.redraw()
                 _calc_access_redraw_delays = [0]
             _calc_access_stop_flags = [1]
             _calc_access_hosts = [host]
             return
-        host.pending_escape = host.controller.apply_terminal_byte_direct(byte, host.pending_escape)
         _calc_access_snapshot_rows = []
         host.redraw()
-        queued = channel_try_recv_by_id(_calc_access_input_channel_ids[0])
+        queued = channel_try_recv_by_id<i64>(_calc_access_input_channel_ids[0])
     _calc_access_hosts = [host]
 
 fn _calc_access_close_input():
-    if _calc_access_reader_handles.len() > 0 and _calc_access_reader_handles[0] >= 0:
-        thread_join_by_id(_calc_access_reader_handles[0])
+    # The reader blocks on stdin until the process ends, so it is not joined.
     if _calc_access_input_channel_ids.len() > 0:
         channel_close_by_id(_calc_access_input_channel_ids[0])
-    _calc_access_reader_handles = []
     _calc_access_input_channel_ids = []
     _calc_access_stop_flags = []
     _calc_access_redraw_delays = []
@@ -255,8 +248,7 @@ fn run_calc_access_session_host(port: i32, in_path: text) -> i32:
         return 1
     var started_host = _calc_access_hosts[0]
     val input_channel_id = channel_new_id()
-    val reader_handle = calc_terminal_reader_start(input_channel_id)
-    _calc_access_reader_handles = [reader_handle]
+    val _reader = calc_terminal_reader_start(input_channel_id)
     _calc_access_input_channel_ids = [input_channel_id]
     _calc_access_stop_flags = [0]
     _calc_access_redraw_delays = [0]

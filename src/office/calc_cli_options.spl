@@ -1,11 +1,20 @@
 # Host-independent argument parsing for the standalone Calc command.
+# Modes: gui = desktop window, tui = terminal, cli = one operation, web = browser
+# host, render = one text frame. "frame" is only the suite's old one-frame GUI.
 
 struct CalcCliOptions:
     path: text
-    tui: bool
-    gui: bool
-    frame_once: bool
+    mode: text
     access_port: i32
+    operation: [text]
+
+# Exit status for a mode that this build does not have.
+fn calc_exit_mode_unavailable() -> i32: 3
+
+fn calc_modes() -> [text]: ["gui", "tui", "cli", "web", "render"]
+
+fn calc_mode_unavailable(message: text) -> bool:
+    message.starts_with("mode '")
 
 fn _parse_access_port(raw: text) -> i32:
     var port: i32 = 0
@@ -18,29 +27,63 @@ fn _parse_access_port(raw: text) -> i32:
             return 0
     port
 
+fn _default_port(mode: text, port: i32) -> i32:
+    if mode == "web" and port == 0: 3000 else: port
+
+# Value of `--name V` or `--name=V` at `index`; nil when it is another argument.
+fn _flag_value(args: [text], index: i64, name: text) -> text?:
+    if args[index].starts_with(name + "="):
+        return Some(args[index][name.len() + 1:args[index].len()])
+    if args[index] == name and index + 1 < args.len():
+        return Some(args[index + 1])
+    None
+
+fn _has_mode(args: [text]) -> bool:
+    for arg in args:
+        if arg == "--mode" or arg.starts_with("--mode="):
+            return true
+    false
+
+# `simple-calc` and `office calc`. Old names: --gui = web, --frame-once = render.
 fn parse_calc_cli(args: [text]) -> Result<CalcCliOptions, text>:
     var path = "untitled.csv"
     var has_path = false
-    var tui = false
-    var gui = false
-    var frame_once = false
-    var access_port = 0
+    var modes: [text] = []
+    var window_only = ""
+    var access_port: i32 = 0
+    var operation: [text] = []
     var index = 0
     while index < args.len():
         val arg = args[index]
-        if arg == "--tui":
-            tui = true
+        val inline = arg.contains("=")
+        if modes.contains("cli"):
+            operation.push(arg)
+        elif arg == "--tui":
+            modes.push("tui")
         elif arg == "--gui":
-            gui = true
+            modes.push("web")
         elif arg == "--frame-once":
-            frame_once = true
-        elif arg == "--ui-access-port":
-            if index + 1 >= args.len():
+            modes.push("render")
+        elif arg == "--mode" or arg.starts_with("--mode="):
+            val value = _flag_value(args, index, "--mode")
+            if value.is_none():
+                return Err("--mode requires a value")
+            val mode = value.unwrap()
+            if not calc_modes().contains(mode):
+                return Err("mode '{mode}' is not in this build; modes: {calc_modes().join(", ")}")
+            modes.push(mode)
+            if not inline: index = index + 1
+        elif arg == "--ui-access-port" or arg.starts_with("--ui-access-port="):
+            val value = _flag_value(args, index, "--ui-access-port")
+            if value.is_none():
                 return Err("--ui-access-port requires a port")
-            access_port = _parse_access_port(args[index + 1])
+            access_port = _parse_access_port(value.unwrap())
             if access_port == 0:
                 return Err("UI access port must be between 1 and 65535")
-            index = index + 1
+            if not inline: index = index + 1
+        elif arg == "--backend" or arg.starts_with("--backend=") or arg == "--capture-png" or arg.starts_with("--capture-png="):
+            window_only = arg
+            if not inline: index = index + 1
         elif arg == "--help" or arg == "-h":
             return Err("help")
         elif arg.starts_with("--"):
@@ -51,18 +94,76 @@ fn parse_calc_cli(args: [text]) -> Result<CalcCliOptions, text>:
             path = arg
             has_path = true
         index = index + 1
-    if not tui and not gui and not frame_once:
+    if modes.len() == 0:
         return Err("one of --tui, --gui, or --frame-once is required")
-    var mode_count = 0
-    if tui: mode_count = mode_count + 1
-    if gui: mode_count = mode_count + 1
-    if frame_once: mode_count = mode_count + 1
-    if mode_count > 1:
-        return Err("--tui, --gui, and --frame-once are mutually exclusive")
-    if gui and access_port == 0:
-        access_port = 3000
-    if access_port > 0 and not tui and not gui:
+    if modes.len() > 1:
+        for mode in modes:
+            if mode != modes[0]:
+                return Err("--tui, --gui, and --frame-once are mutually exclusive")
+    val mode = modes[0]
+    if window_only != "" and mode != "gui":
+        return Err("unknown option '{window_only}'")
+    if access_port > 0 and (mode == "render" or mode == "cli"):
         return Err("--ui-access-port requires --tui or --gui")
-    Ok(CalcCliOptions(path: path, tui: tui, gui: gui, frame_once: frame_once, access_port: access_port))
+    if mode == "cli" and operation.len() == 0:
+        return Err("--mode=cli requires an operation, for example: convert book.csv book.xlsx")
+    Ok(CalcCliOptions(path: path, mode: mode, access_port: _default_port(mode, access_port), operation: operation))
 
-export CalcCliOptions, parse_calc_cli
+# `simple office calc` and other calls of the suite. --gui is one frame, or the
+# desktop window with an access port or capture; the last path wins.
+fn parse_calc_suite(args: [text]) -> Result<CalcCliOptions, text>:
+    if _has_mode(args):
+        return parse_calc_cli(args)
+    var path = "untitled.csv"
+    var tui = false
+    var gui = false
+    var frame_once = false
+    var native = false
+    var capture = false
+    var port_given = false
+    var unknown = ""
+    var access_port: i32 = 0
+    var index = 0
+    while index < args.len():
+        val arg = args[index]
+        if arg == "--tui":
+            tui = true
+        elif arg == "--gui":
+            gui = true
+        elif arg == "--frame-once":
+            frame_once = true
+        elif arg == "--gui-native":
+            native = true
+        elif arg == "--ui-access-port" or arg.starts_with("--ui-access-port="):
+            port_given = true
+            val value = _flag_value(args, index, "--ui-access-port")
+            if value.is_none():
+                return Err("--ui-access-port requires a port")
+            access_port = _parse_access_port(value.unwrap())
+            if arg == "--ui-access-port": index = index + 1
+        elif arg == "--capture-png" or arg.starts_with("--capture-png="):
+            capture = true
+            if arg == "--capture-png": index = index + 1
+        elif arg == "--backend" or arg.starts_with("--backend="):
+            if arg == "--backend": index = index + 1
+        elif arg.starts_with("--"):
+            if unknown == "": unknown = arg
+        else:
+            path = arg
+        index = index + 1
+    if not frame_once and (native or (gui and (port_given or capture))):
+        return Ok(CalcCliOptions(path: path, mode: "gui", access_port: access_port, operation: []))
+    if capture and unknown == "": unknown = "--capture-png"
+    if native and unknown == "": unknown = "--gui-native"
+    if unknown != "":
+        return Err("unknown Calc option '{unknown}'")
+    if (gui or frame_once) and not port_given and not tui:
+        return Ok(CalcCliOptions(path: path, mode: "frame", access_port: 0, operation: []))
+    if not tui:
+        return Err("help")
+    if port_given and access_port == 0:
+        return Err("Calc UI access port must be between 1 and 65535")
+    Ok(CalcCliOptions(path: path, mode: "tui", access_port: access_port, operation: []))
+
+export CalcCliOptions, parse_calc_cli, parse_calc_suite
+export calc_modes, calc_mode_unavailable, calc_exit_mode_unavailable

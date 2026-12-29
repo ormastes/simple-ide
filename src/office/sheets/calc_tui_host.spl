@@ -16,7 +16,8 @@ fn run_calc_tui(path: text) -> i32:
     while not state.quit:
         state = calc_tui_apply_byte(state, rt_stdin_read_byte())
         if state.dirty:
-            val _ = sheet_save(state.sheet, path)
+            if not sheet_save(state.sheet, path):
+                state.status = "Error: could not save {path}"
         if not state.quit and state.pending_escape == 0:
             print calc_tui_frame(state, path, true)
     val restored = rt_terminal_disable_raw_mode()

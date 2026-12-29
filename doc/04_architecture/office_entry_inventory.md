@@ -1,0 +1,57 @@
+# Office entries, artifacts and modes
+
+Baseline: `simple-ide` `fe42e74`, 2026-12-29. Wave 0 of the Office binary and
+format consolidation. Update a row in the change that moves its entry.
+
+## Entries
+
+| Entry (`src/`) | Artifact | Channel | Modes today | Goes to |
+|---|---|---|---|---|
+| `office/mod.spl` | `simple-office` | release SPK (source), native release job | every suite command below | compatibility adapter |
+| `office_cli/main.spl` | `office` | cached executable that `bin/office` of the SDK looks for | `calc` itself, everything else through the suite | compatibility adapter |
+| `office/desktop/main.spl` | none released | local desktop build | one window, six apps, launcher and counter | GUI adapter of each product |
+| `office/pocket/main.spl` | `com.simple.office` (AAB, APK, IPA) | store manifest `packages/simple-office/mobile.sdn` | library inside the Tauri shell; its stdin loop is a test driver | the one mobile entry |
+| `office/mobile/main.spl` | none | listed in `packages/simple-office/package.sdn` | older prototype | dev only |
+| `office/md_wysiwyg_gui.spl`, `office/md_wysiwyg_ppm.spl` | none | none | Markdown preview, image probe | Word modes or tests |
+
+The SDK keeps a frozen copy under `src/app/office` and `src/app/office_cli`;
+change the code here, not there. The two entries `office` and `simple-office`
+contain the same engines, so installing both installs every app twice.
+
+Native baseline on macOS arm64 (`office_cli/main.spl`, before the Calc mode change):
+31.6 MB, links only `libSystem`, first Calc frame in under 10 ms with 7.5 MB resident.
+A native build needs `src/runtime` in the SDK checkout and `std.linalg.dense`;
+`std.linalg` pulls in PyTorch symbols and fails to link.
+
+## Commands of the suite
+
+| Group | Commands | Release, or test |
+|---|---|---|
+| Apps | `launcher`, `word`, `writer`, `sheets`, `calc`, `slides`, `mail`, `planner`, `counter` | release. Without a flag they print a summary; `--gui` draws one frame; `--gui-native` opens the window |
+| Calc | see [the Calc modes](../07_guide/app/ide_office_plugin_suite.md) | release |
+| Files | `open`, `convert`, `render`, `toc`, `merge`, `mail-merge`, `sort-sheet`, `find`, `find-sheet`, `stats`, `chart`, `pivot` | release |
+| Edits | `edit-sheet`, `md-edit`, `sheet-edit`, `slide-edit` | release |
+| ERP | `erp-to-sheet`, `erp-invoice` | release |
+| Samples | `notes-demo`, `db-demo`, `report-demo`, `publisher-demo`, `sheet-gui*`, `chart-gui`, `pivot-gui`, `slides-gui*` | test. They still ship in the suite |
+
+## Format routes
+
+| Route | Reads | Writes |
+|---|---|---|
+| Desktop window | see [desktop guide](../07_guide/app/office/desktop.md) | same guide |
+| Calc `sheet_io` | csv, ods, xlsx | csv, ods, xlsx, fods |
+| `office convert word` | odt, docx; anything else as Markdown | odt, docx, fodt; anything else as Markdown |
+| `office convert sheets` | ods, xlsx; anything else as CSV | ods, xlsx, fods; anything else as CSV |
+| `office convert slides` | pptx; anything else as a text deck | pptx; anything else as a text deck |
+| Pocket import | docx as Markdown, xlsx as CSV, csv, md, slides | see [mobile guide](../07_guide/app/office_mobile_app.md) |
+
+`office convert` writes the output file directly, not through the atomic save that
+Calc uses. Four separate routes choose a codec by file name. One registry replaces them in
+Wave 2.
+
+## To retire in Wave 6
+
+Seven source snapshots with no importer: `office_api.spl.pre-erp`,
+`mod.spl.pre-erp`, `erp_bridge.spl.pre-erp`, `odf_ooxml.spl.pre-comments`,
+`odf_ooxml.spl.pre-styles`, `file_formats.spl.pre-comments`,
+`word/html_render.spl.pre-comments`.
