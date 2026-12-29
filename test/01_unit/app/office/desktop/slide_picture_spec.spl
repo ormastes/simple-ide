@@ -35,7 +35,8 @@ describe "Pictures on slides":
         val e = placed(s)
         expect(e.width.to_i64()).to_equal(80)
         expect(e.height.to_i64()).to_equal(40)
-        expect(run_command(s, "undo").0.deck[0].elements.len()).to_equal(s.deck[0].elements.len() - 1)
+        val count = s.deck[0].elements.len()
+        expect(run_command(s, "undo").0.deck[0].elements.len()).to_equal(count - 1)
         expect(run_command(s, "picture:" + "README.md").0.dlg).to_equal("prompt")
 
     it "keep clear parts clear and color edges clean when scaled":

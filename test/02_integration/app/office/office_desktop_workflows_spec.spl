@@ -9,8 +9,9 @@ use std.nogc_sync_mut.sffi.host_heap.{heap_registry_count}
 use app.office.gui_native_host.{office_native_state_new, office_native_click, office_native_mouse_down, office_native_mouse_move, office_native_mouse_up, office_native_type, office_native_set_ime_preedit, office_native_flush_ime_preedit, office_native_handle_key_with_mods}
 use app.office.desktop.state.{OfficeNativeState, slide_text_of, doc_dirty, set_dirty, field_get, with_pending}
 use app.office.desktop.render.{render}
+use app.office.desktop.view_home.{page_height, preview_html, preview_max_scroll}
 use app.office.desktop.commands.{run_command, paste_cmd}
-use app.office.desktop.geometry.{word_flow, hit_box, col_x, row_y, caret_box, slide_canvas}
+use app.office.desktop.geometry.{BODY_Y, body_bottom, word_flow, hit_box, col_x, row_y, caret_box, slide_canvas}
 use app.office.desktop.files.{plan_text, parse_plan, mbox_text, parse_mbox}
 use app.office.desktop.word_model.{word_style_at}
 use app.office.desktop.state.{sheet_raw}
@@ -380,6 +381,13 @@ describe "Web preview":
         expect(w.word_text).to_equal(written)
         w = press_key(w, 34, 0)
         expect(w.preview_scroll > 0).to_equal(true)
+        # Layout knows the height the drawing has, so the page is drawn once
+        # and not again at two, four and eight screens.
+        val wide = if w.win_w > 1040: 960 else: w.win_w - 80
+        val high = page_height(preview_html(w, 15), wide.to_i32(), 400).to_i64()
+        val drawn = preview_max_scroll() + body_bottom(w) - BODY_Y - 24 - 40
+        expect(drawn > 1600).to_equal(true)
+        expect(high >= drawn and high < drawn + 200).to_equal(true)
 
 describe "Korean text":
     it "works in commands, cells, mail, file names and pasted rows":
@@ -444,7 +452,11 @@ describe "Tracked changes":
         s = save_and_open(s, "tracked.docx")
         expect(s.word.revisions.len()).to_equal(2)
         expect(run_command(s, "accept-all").0.word_text).to_equal("Pay 200 now")
+        s = run_command(s, "undo").0
+        expect(s.word.revisions.len()).to_equal(2)
         expect(run_command(s, "reject-all").0.word_text).to_equal("Pay 100  now")
+        s = run_command(s, "undo").0
+        expect(s.word_text).to_equal("Pay 100 200 now")
         s.text_cursor_cp = 5
         s.text_sel_anchor_cp = 5
         val one = run_command(s, "accept").0
@@ -467,6 +479,8 @@ describe "Nested lists":
         expect(s.word.kinds[1]).to_equal(105)
         expect(s.word_text).to_equal("a\nb")
         expect(press_key(s, 90, CMD).word.kinds[1]).to_equal(5)
+        s = run_command(s, "redo").0
+        expect(s.word.kinds[1]).to_equal(105)
         s = press_key(s, 13, 0)
         expect(s.word.kinds[2]).to_equal(105)
         s = press_key(s, 13, 0)
@@ -475,6 +489,8 @@ describe "Nested lists":
         expect(s.word.kinds[2]).to_equal(0)
         expect(s.word_text).to_equal("a\nb\n")
         expect(run_command(run_command(s, "select-all").0, "outdent").0.word.kinds[1]).to_equal(5)
+        s = run_command(s, "undo").0
+        expect(s.word.kinds[1]).to_equal(105)
         expect(save_and_open(s, "nested.docx").word.kinds[1]).to_equal(105)
         expect(save_and_open(s, "nested.md").word.kinds[1]).to_equal(105)
 
@@ -496,11 +512,14 @@ describe "Pivot table":
         expect(formats_get(one.formats[one.sheet_idx], "B4").bold).to_equal(true)
         val pct = run_command(start("sheets"), "pivot:Item, Share").0
         expect(formats_get(pct.formats[pct.sheet_idx], "B2").num_fmt).to_equal(formats_get(pct.formats[0], "E2").num_fmt)
+        s = press_key(one, 90, CMD)
+        expect(s.sheets.len()).to_equal(sheets)
         val two = run_command(s, "pivot:Region, Month, Sales, max").0
         expect([cell(two, "B1"), cell(two, "C1"), cell(two, "B2"), cell(two, "C2"), cell(two, "C3")].join("|")).to_equal("Jan|Feb|10|7|20")
+        s = press_key(two, 90, CMD)
+        expect(s.sheets.len()).to_equal(sheets)
         val bad = run_command(s, "pivot:Region, Profit").0
         expect(bad.dlg_note).to_contain("Region, Month, Sales")
-        expect(press_key(one, 90, CMD).sheets.len()).to_equal(sheets)
 
 # Objects kept by 100 small state changes.
 fn kept_by_changes(s: OfficeNativeState) -> i64:
@@ -536,7 +555,7 @@ describe "Memory":
                 i = i + 1
             val each = (heap_registry_count() - before) / 10
             print "{app}: {each} objects kept by a repaint"
-            expect(each < 3700).to_equal(true)
+            expect(each < 2800).to_equal(true)
 
     it "lays Word text out again when the text, a list or the zoom changes":
         var s = start("word")

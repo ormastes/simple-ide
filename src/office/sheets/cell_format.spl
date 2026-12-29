@@ -50,7 +50,8 @@ fn default_format_spec() -> FormatSpec:
 # Sheet Formats Container
 # =========================================================================
 
-pub struct SheetFormats:
+# A class, never changed in place: native code copies a struct argument with all it holds.
+pub class SheetFormats:
     """A1-ref -> FormatSpec mapping, stored as parallel arrays (see module
     docstring for why this is not a `Dict<text, FormatSpec>` field)."""
     keys: [text]
