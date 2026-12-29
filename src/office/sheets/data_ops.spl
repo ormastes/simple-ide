@@ -397,16 +397,17 @@ fn _ci_replace_all(haystack: text, needle: text, replacement: text) -> text:
         return haystack
     val nlow = needle.lower()
     var result = ""
+    var copied = 0
     var i = 0
-    while i < haystack.len():
+    while i < haystack.byte_len():
         val window = haystack.slice(i, i + needle.byte_len())
         if window.byte_len() == needle.byte_len() and window.lower() == nlow:
-            result = "{result}{replacement}"
+            result = result + haystack.slice(copied, i) + replacement
             i = i + needle.byte_len()
+            copied = i
         else:
-            result = "{result}{haystack.char_at(i)}"
             i = i + 1
-    result
+    result + haystack.slice(copied, haystack.byte_len())
 
 pub fn sheet_find(sheet: Sheet, needle: text, match_case: bool) -> [text]:
     """A1 refs (row-major over the used range) whose display text contains

@@ -306,9 +306,11 @@ fn tokenize_formula(source: text) -> [text]:
     val expr = _drop_absolute_marks(source)
     var tokens: [text] = []
     var i = 0
-    val len = expr.len()
+    var chars: [text] = []
+    for each in expr: chars.push(each)
+    val len = chars.len()
     while i < len:
-        val c = expr.char_at(i)
+        val c = chars[i]
         # Skip whitespace
         if c == " " or c == "\t":
             i = i + 1
@@ -325,7 +327,7 @@ fn tokenize_formula(source: text) -> [text]:
             continue
         if c == "<":
             if i + 1 < len:
-                val next = expr.char_at(i + 1)
+                val next = chars[i + 1]
                 if next == "=":
                     tokens.push("<=")
                     i = i + 2
@@ -338,7 +340,7 @@ fn tokenize_formula(source: text) -> [text]:
             i = i + 1
             continue
         if c == ">":
-            if i + 1 < len and expr.char_at(i + 1) == "=":
+            if i + 1 < len and chars[i + 1] == "=":
                 tokens.push(">=")
                 i = i + 2
                 continue
@@ -346,24 +348,24 @@ fn tokenize_formula(source: text) -> [text]:
             i = i + 1
             continue
         # Numbers
-        if _is_digit(c) or (c == "." and i + 1 < len and _is_digit(expr.char_at(i + 1))):
+        if _is_digit(c) or (c == "." and i + 1 < len and _is_digit(chars[i + 1])):
             var num_str = ""
             while i < len:
-                val ch = expr.char_at(i)
+                val ch = chars[i]
                 if _is_digit(ch) or ch == ".":
                     num_str = "{num_str}{ch}"
                     i = i + 1
                 else:
                     break
             # Exponent: 1E6, 2.5e-3
-            if i + 1 < len and expr.char_at(i).upper() == "E":
-                val signed = expr.char_at(i + 1) == "-" or expr.char_at(i + 1) == "+"
+            if i + 1 < len and chars[i].upper() == "E":
+                val signed = chars[i + 1] == "-" or chars[i + 1] == "+"
                 val first = if signed: i + 2 else: i + 1
-                if first < len and _is_digit(expr.char_at(first)):
-                    num_str = num_str + "E" + (if signed: expr.char_at(i + 1) else: "")
+                if first < len and _is_digit(chars[first]):
+                    num_str = num_str + "E" + (if signed: chars[i + 1] else: "")
                     i = first
-                    while i < len and _is_digit(expr.char_at(i)):
-                        num_str = num_str + expr.char_at(i)
+                    while i < len and _is_digit(chars[i]):
+                        num_str = num_str + chars[i]
                         i = i + 1
             tokens.push(num_str)
             continue
@@ -375,11 +377,11 @@ fn tokenize_formula(source: text) -> [text]:
         if _is_alpha(c):
             var word = ""
             while i < len:
-                val ch = expr.char_at(i)
+                val ch = chars[i]
                 if _is_alpha(ch) or _is_digit(ch):
                     word = "{word}{ch}"
                     i = i + 1
-                elif ch == "." and i + 1 < len and (_is_alpha(expr.char_at(i + 1)) or _is_digit(expr.char_at(i + 1))):
+                elif ch == "." and i + 1 < len and (_is_alpha(chars[i + 1]) or _is_digit(chars[i + 1])):
                     # Digit-tailed dotted names (T.DIST.2T / T.INV.2T) stay one token too.
                     word = "{word}."
                     i = i + 1
@@ -392,10 +394,10 @@ fn tokenize_formula(source: text) -> [text]:
             var str_val = ""
             i = i + 1
             while i < len:
-                val ch = expr.char_at(i)
+                val ch = chars[i]
                 if ch == "\"":
                     # A doubled quote is one quote inside the text.
-                    if i + 1 < len and expr.char_at(i + 1) == "\"":
+                    if i + 1 < len and chars[i + 1] == "\"":
                         str_val = "{str_val}{ch}"
                         i = i + 2
                         continue
@@ -2139,7 +2141,7 @@ fn _eval_aggregate(tokens: [text], pos: i32, mut sheet: Sheet, depth: i32) -> Ev
         if skip_hidden:
             val ref_val = parse_cell_ref(ref_str)
             if ref_val.is_some():
-                hidden = sheet.is_row_hidden((ref_val.row + 1).to_i64())
+                hidden = sheet.is_row_hidden(ref_val.unwrap().row.to_i64() + 1)
         if not hidden:
             val cell = sheet.get_cell(ref_str)
             if cell_display_text(cell) != "":
@@ -2174,7 +2176,7 @@ fn _resolve_cell_range_subtotal(range_str: text, mut sheet: Sheet, depth: i32, s
         if skip_hidden:
             val ref_val = parse_cell_ref(ref_str)
             if ref_val.is_some():
-                if sheet.is_row_hidden((ref_val.row + 1).to_i64()):
+                if sheet.is_row_hidden(ref_val.unwrap().row.to_i64() + 1):
                     include = false
         if include:
             val v = _resolve_cell_value(ref_str, sheet, depth + 1)
@@ -7262,14 +7264,14 @@ fn _array_offset(tokens: [text], pos: i32, sheet: Sheet) -> [[text]]:
         return []
     cur = _skip_comma(tokens, hh.next_pos)
     val ww = _read_array_num_arg(tokens, cur, sheet)
-    val hi = hh.value.to_i64().to_i32()
-    val wi = if ww.present: ww.value.to_i64().to_i32() else: 1
+    val hi = (hh.value as i64).to_i32()
+    val wi = if ww.present: (ww.value as i64).to_i32() else: 1
     if hi < 1 or wi < 1:
         return []
     if hi == 1 and wi == 1:
         return []
-    val r0 = ref.row + rr.value.to_i64().to_i32()
-    val c0 = ref.col + cc.value.to_i64().to_i32()
+    val r0 = ref.row + (rr.value as i64).to_i32()
+    val c0 = ref.col + (cc.value as i64).to_i32()
     if r0 < 0 or c0 < 0:
         return []
     val rng = CellRange(start: CellRef(col: c0, row: r0),
@@ -7591,8 +7593,8 @@ fn _array_makearray(tokens: [text], pos: i32, sheet: Sheet) -> [[text]]:
     val lam_params = lam.params
     if not lam.ok or lam_params.len() != 2:
         return []
-    val n_rows = a0.value.to_i64().to_i32()
-    val n_cols = a1.value.to_i64().to_i32()
+    val n_rows = (a0.value as i64).to_i32()
+    val n_cols = (a1.value as i64).to_i32()
     if n_rows < 1 or n_cols < 1:
         return []
     val rname = lam_params[0]
@@ -7633,8 +7635,8 @@ fn _array_sequence(tokens: [text], pos: i32, sheet: Sheet) -> [[text]]:
     if a2.present:
         cur = _skip_comma(tokens, a2.next_pos)
     val a3 = _read_array_num_arg(tokens, cur, sheet)
-    val rows = a0.value.to_i64().to_i32()
-    val cols = if a1.present: a1.value.to_i64().to_i32() else: 1
+    val rows = (a0.value as i64).to_i32()
+    val cols = if a1.present: (a1.value as i64).to_i32() else: 1
     val start = if a2.present: a2.value else: 1.0
     val step = if a3.present: a3.value else: 1.0
     if rows < 1 or cols < 1:
@@ -7769,7 +7771,7 @@ fn _array_sort(tokens: [text], pos: i32, sheet: Sheet) -> [[text]]:
     val src = _array_range_grid(rng, sheet)
     var cur = _skip_comma(tokens, pos + 3)
     val ka = _read_array_num_arg(tokens, cur, sheet)
-    val key_col = if ka.present: ka.value.to_i64().to_i32() else: 1
+    val key_col = if ka.present: (ka.value as i64).to_i32() else: 1
     if ka.present:
         cur = _skip_comma(tokens, ka.next_pos)
     val asc_a = _read_array_num_arg(tokens, cur, sheet)
@@ -7807,7 +7809,7 @@ fn _array_filter(tokens: [text], pos: i32, mut sheet: Sheet) -> [[text]]:
     val col_a = _read_array_num_arg(tokens, cur, sheet)
     if not col_a.present:
         return []
-    val col_index = col_a.value.to_i64().to_i32()
+    val col_index = (col_a.value as i64).to_i32()
     cur = _skip_comma(tokens, col_a.next_pos)
     if cur >= tokens.len():
         return []
@@ -7849,7 +7851,7 @@ fn _array_collect_nums(tokens: [text], pos: i32, sheet: Sheet) -> [i32]:
     while cur < tokens.len() and (tokens.get(cur) ?? "") != ")":
         val a = _read_array_num_arg(tokens, cur, sheet)
         if a.present:
-            out.push(a.value.to_i64().to_i32())
+            out.push((a.value as i64).to_i32())
             cur = _skip_comma(tokens, a.next_pos)
         else:
             cur = _skip_comma(tokens, cur + 1)
@@ -7997,7 +7999,7 @@ fn _array_wraprows(tokens: [text], pos: i32, sheet: Sheet) -> [[text]]:
     val cnt_a = _read_array_num_arg(tokens, cur, sheet)
     if not cnt_a.present:
         return [["#ERR"]]
-    val count = cnt_a.value.to_i64().to_i32()
+    val count = (cnt_a.value as i64).to_i32()
     if count < 1:
         return [["#ERR"]]
     cur = _skip_comma(tokens, cnt_a.next_pos)
@@ -8031,7 +8033,7 @@ fn _array_wrapcols(tokens: [text], pos: i32, sheet: Sheet) -> [[text]]:
     val cnt_a = _read_array_num_arg(tokens, cur, sheet)
     if not cnt_a.present:
         return [["#ERR"]]
-    val count = cnt_a.value.to_i64().to_i32()
+    val count = (cnt_a.value as i64).to_i32()
     if count < 1:
         return [["#ERR"]]
     cur = _skip_comma(tokens, cnt_a.next_pos)
@@ -8070,10 +8072,10 @@ fn _array_expand(tokens: [text], pos: i32, sheet: Sheet) -> [[text]]:
     val rows_a = _read_array_num_arg(tokens, cur, sheet)
     if not rows_a.present:
         return [["#ERR"]]
-    val nrows = rows_a.value.to_i64().to_i32()
+    val nrows = (rows_a.value as i64).to_i32()
     cur = _skip_comma(tokens, rows_a.next_pos)
     val cols_a = _read_array_num_arg(tokens, cur, sheet)
-    val ncols = if cols_a.present: cols_a.value.to_i64().to_i32() else: scols
+    val ncols = if cols_a.present: (cols_a.value as i64).to_i32() else: scols
     if cols_a.present:
         cur = _skip_comma(tokens, cols_a.next_pos)
     val pad_a = _read_array_text_arg(tokens, cur, sheet)
@@ -8449,7 +8451,7 @@ fn _array_munit(tokens: [text], pos: i32, sheet: Sheet) -> [[text]]:
     val a0 = _read_array_num_arg(tokens, pos, sheet)
     if not a0.present:
         return []
-    val n = a0.value.to_i64().to_i32()
+    val n = (a0.value as i64).to_i32()
     if n < 1:
         return [["#VALUE!"]]
     var out: [[text]] = []
@@ -8640,7 +8642,7 @@ fn _array_randarray(tokens: [text], pos: i32, sheet: Sheet) -> [[text]]:
     val rows_a = _read_array_num_arg(tokens, cur, sheet)
     var rows = 1
     if rows_a.present:
-        rows = rows_a.value.to_i64().to_i32()
+        rows = (rows_a.value as i64).to_i32()
         cur = rows_a.next_pos
     if rows < 1:
         return [["#ERR"]]
@@ -8648,7 +8650,7 @@ fn _array_randarray(tokens: [text], pos: i32, sheet: Sheet) -> [[text]]:
     val cols_a = _read_array_num_arg(tokens, cur, sheet)
     var cols = 1
     if cols_a.present:
-        cols = cols_a.value.to_i64().to_i32()
+        cols = (cols_a.value as i64).to_i32()
         cur = cols_a.next_pos
     if cols < 1:
         return [["#ERR"]]

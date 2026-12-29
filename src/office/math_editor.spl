@@ -20,16 +20,18 @@ fn _tokenize_math(expr: text) -> [text]:
     """Split a math expression into number / identifier / operator tokens."""
     var tokens: [text] = []
     var i = 0
-    val len = expr.len()
+    var chars: [text] = []
+    for each in expr: chars.push(each)
+    val len = chars.len()
     while i < len:
-        val c = expr.char_at(i)
+        val c = chars[i]
         if c == " " or c == "\t":
             i = i + 1
             continue
         if _is_digit(c):
             var num = ""
             while i < len:
-                val ch = expr.char_at(i)
+                val ch = chars[i]
                 if _is_digit(ch) or ch == ".":
                     num = "{num}{ch}"
                     i = i + 1
@@ -40,7 +42,7 @@ fn _tokenize_math(expr: text) -> [text]:
         if _is_alpha(c):
             var word = ""
             while i < len:
-                val ch = expr.char_at(i)
+                val ch = chars[i]
                 if _is_alpha(ch) or _is_digit(ch):
                     word = "{word}{ch}"
                     i = i + 1

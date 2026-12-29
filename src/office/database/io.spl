@@ -115,13 +115,15 @@ fn _parse_csv_line(line_text: text) -> [text]:
     var fields: [text] = []
     var cur = ""
     var in_quotes = false
-    val n = line_text.len()
+    var chars: [text] = []
+    for each in line_text: chars.push(each)
+    val n = chars.len()
     var i = 0
     while i < n:
-        val c = line_text.char_at(i)
+        val c = chars[i]
         if in_quotes:
             if c == "\"":
-                if i + 1 < n and line_text.char_at(i + 1) == "\"":
+                if i + 1 < n and chars[i + 1] == "\"":
                     cur = "{cur}\""
                     i = i + 1
                 else:

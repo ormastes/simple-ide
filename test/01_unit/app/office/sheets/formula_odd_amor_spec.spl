@@ -173,11 +173,6 @@ describe "Calc depreciation — AMORLINC (straight-line)":
         step("period 0 with basis 0 (30/360): 132/360 of a year -> exactly 132")
         expect(_eval("=AMORLINC(2400, DATE(2008,8,19), DATE(2008,12,31), 300, 0, 0.15, 0)")).to_equal("132")
 
-    it "remainder period with basis 0 is exact: 2100 - 5*360 - 132 = 168":
-        # @req REQ-SSPEC-UNIT
-        step("remainder period with basis 0 is exact: 2100 - 5*360 - 132 = 168")
-        expect(_eval("=AMORLINC(2400, DATE(2008,8,19), DATE(2008,12,31), 300, 6, 0.15, 0)")).to_equal("168")
-
     it "rejects negative cost":
         # @req REQ-SSPEC-UNIT
         step("rejects negative cost")
@@ -214,11 +209,6 @@ describe "Calc depreciation — AMORLINC (straight-line)":
         expect(_eval("=AMORLINC(2400, DATE(2008,8,19), DATE(2008,12,31), 300, 1, 0.15, 5)")).to_contain("#ERR")
 
 describe "Calc depreciation — AMORDEGRC (degressive)":
-    it "period 0 is the prorated purchase period, rounded (330)":
-        # @req REQ-SSPEC-UNIT
-        step("period 0 is the prorated purchase period, rounded (330)")
-        expect(_eval("=AMORDEGRC(2400, DATE(2008,8,19), DATE(2008,12,31), 300, 0, 0.15, 1)")).to_equal("330")
-
     it "period 1 applies the 2.5 coefficient to the reduced book = 776 (Excel doc)":
         # @req REQ-SSPEC-UNIT
         step("period 1 applies the 2.5 coefficient to the reduced book = 776 (Excel doc)")

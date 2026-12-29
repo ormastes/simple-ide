@@ -57,7 +57,7 @@ build() { # <source> <binary> [directory of the program]
     # With a directory, native-build compiles in small parts. The programs that
     # load the graphics modules need this: `compile` takes more than 29 GB.
     (echo 1000 > /proc/self/oom_score_adj
-     [ -z "${3:-}" ] || exec env -u SIMPLE_BINARY timeout 9000 "$SIMPLE_BIN" native-build --jobs 2 \
+     [ -z "${3:-}" ] || exec env -u SIMPLE_BINARY -u SIMPLE_BIN timeout 9000 "$SIMPLE_BIN" native-build --jobs 2 \
          --source "$3" --source src/lib --source src/app --entry "$1" -o "$2"
      exec timeout 9000 "$SIMPLE_BIN" compile "$1" --format=native -o "$2") >"$2.log" 2>&1 && [ -x "$2" ] || {
         echo "::error::$1 does not build (exit $?)"; grep -E 'rror' "$2.log" | tail -n 40; return 1; }
@@ -104,7 +104,7 @@ run)
     cat "$tmp/made"
     examples=$(sed -n 's/^src.* specs, \([0-9][0-9]*\) examples$/\1/p' "$tmp/made")
     [ "${examples:-0}" -gt 0 ] || { echo "ERROR: no examples in group $part" >&2; exit 2; }
-    case $part in gui | desktop | documents) parts=src/native_specs/$name ;; *) parts= ;; esac
+    case $part in gui | desktop | ide | documents) parts=src/native_specs/$name ;; *) parts= ;; esac
     build "src/native_specs/$name/main.spl" "build/$name" "$parts"
     rc=0
     timeout 900 "./build/$name" > "build/$name.out" 2>&1 || rc=$?

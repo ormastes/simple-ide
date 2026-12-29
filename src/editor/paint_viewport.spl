@@ -430,7 +430,7 @@ fn _pnt_selection_text(view: PaintView) -> text:
     if selection.is_empty:
         return "nothing selected"
     val area = selection.bounds
-    "selected {(area.right - area.left) as i64} x {(area.bottom - area.top) as i64} at {area.left.to_i64()},{area.top.to_i64()}"
+    "selected {(area.right - area.left) as i64} x {(area.bottom - area.top) as i64} at {area.left as i64},{area.top as i64}"
 
 pub fn paint_tool_text(view: PaintView) -> text:
     val brush = view.app.brush_config
