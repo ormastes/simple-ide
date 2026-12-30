@@ -1,5 +1,10 @@
 name: Simple toolchain
 description: Places the shared Simple modules in src/lib and src/app and downloads the released compiler
+inputs:
+  library:
+    description: Commit of ormastes/simple that the shared modules come from
+    # The source of the coming release candidate: move together with the release candidate.
+    default: da5dcbbd8e84d4493bbad39083e79fd0b0b6330f
 outputs:
   bin:
     description: Path of the released compiler
@@ -11,7 +16,7 @@ runs:
       uses: actions/checkout@v4
       with:
         repository: ormastes/simple
-        ref: release/1.0.0
+        ref: ${{ inputs.library }}
         path: _simple_stdlib
         fetch-depth: 1
         sparse-checkout: |
