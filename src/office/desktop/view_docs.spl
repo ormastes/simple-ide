@@ -274,6 +274,15 @@ pub fn draw_sheets(ui: Ui, s: OfficeNativeState):
     ui.hit("grid", ROWH_W, GRID_Y, s.win_w - ROWH_W, bottom - GRID_Y)
     ui.clip(0, GRID_Y, s.win_w, bottom - GRID_Y)
     val grid = if pal.light: argb(228, 231, 236, 255) else: argb(54, 57, 64, 255)
+    # Native code keeps every text it makes: name the columns once, not per cell.
+    val first = sheet_left(s)
+    var letters: [text] = []
+    c = first
+    x = ROWH_W
+    while x < s.win_w and c <= MAX_COL:
+        letters.push(col_to_letter(c.to_i32()))
+        x = x + col_width(s, c)
+        c = c + 1
     var r = sheet_top(s)
     var y = GRID_Y
     while y < bottom and r <= MAX_ROW:
@@ -281,17 +290,18 @@ pub fn draw_sheets(ui: Ui, s: OfficeNativeState):
             r = r + 1
             continue
         val on = r >= sel.r0 and r <= sel.r1
+        val row_name = (r + 1).to_text()
         ui.rect(0, y, ROWH_W, ROW_H, if on: pal.bar else: pal.chrome)
         if on:
             ui.rect(0, y, ROWH_W, ROW_H, pal.soft)
-        ui.centered(0, y, ROWH_W, ROW_H, (r + 1).to_text(), if on: pal.accent_ink else: pal.dim, 12)
+        ui.centered(0, y, ROWH_W, ROW_H, row_name, if on: pal.accent_ink else: pal.dim, 12)
         ui.rect(0, y + ROW_H - 1, s.win_w, 1, grid)
         ui.hit("rowhead:" + r.to_text(), 0, y, ROWH_W, ROW_H)
-        c = sheet_left(s)
+        c = first
         x = ROWH_W
         while x < s.win_w and c <= MAX_COL:
             val w = col_width(s, c)
-            val ref_str = a1(c, r)
+            val ref_str = letters[c - first] + row_name
             # Most of the grid is empty: nothing to look up or draw there.
             if sheet.cells.contains_key(ref_str) or fmt.keys.contains(ref_str):
                 val cell = sheet.get_cell(ref_str)
