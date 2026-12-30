@@ -32,7 +32,7 @@ A native build needs `src/runtime` in the SDK checkout and `std.linalg.dense`;
 | Files | `open`, `convert`, `render`, `toc`, `merge`, `mail-merge`, `sort-sheet`, `find`, `find-sheet`, `stats`, `chart`, `pivot` | release |
 | Edits | `edit-sheet`, `md-edit`, `sheet-edit`, `slide-edit` | release |
 | ERP | `erp-to-sheet`, `erp-invoice` | release |
-| Samples | `notes-demo`, `db-demo`, `report-demo`, `publisher-demo`, `sheet-gui*`, `chart-gui`, `pivot-gui`, `slides-gui*` | test. They still ship in the suite |
+| Samples | `notes-demo`, `db-demo`, `report-demo`, `publisher-demo`, `sheet-gui*`, `chart-gui`, `pivot-gui`, `slides-gui*` | test. Not in the suite: `test/03_system/app/office/office_demos.spl` |
 
 ## Format routes
 

@@ -112,7 +112,7 @@ describe "Office UI":
 
     it "builds launcher ui":
         val recent = [
-            RecentFile(path: "/tmp/test.sdoc", app_name: "word", title: "Test Doc", timestamp: "2026-03-25")
+            RecentFile(path: "/tmp/test.sdoc", app_name: "word", title: "Test Doc", timestamp: "2026-03-25", last_opened_at: 0)
         ]
         val ui = build_launcher_ui(recent)
         expect(ui.root_id).to_equal("root")
