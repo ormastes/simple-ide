@@ -70,8 +70,9 @@ build() { # <source> <binary> [directory of the program]
     # When memory runs out, the kernel stops the compiler and not the runner.
     # With a directory, native-build compiles in small parts. The programs that
     # load the graphics modules need this: `compile` takes more than 29 GB.
+    # The Mail window needs TLS, which only this runtime bundle has.
     (echo 1000 > /proc/self/oom_score_adj
-     [ -z "${3:-}" ] || exec env -u SIMPLE_BINARY -u SIMPLE_BIN timeout 18000 "$SIMPLE_BIN" native-build --jobs 2 \
+     [ -z "${3:-}" ] || exec env -u SIMPLE_BINARY -u SIMPLE_BIN timeout 18000 "$SIMPLE_BIN" native-build --jobs 2 --runtime-bundle core-c-bootstrap \
          --source "$3" --source src/lib --source src/app --entry "$1" -o "$2"
      exec timeout 18000 "$SIMPLE_BIN" compile "$1" --format=native -o "$2") >"$2.log" 2>&1 || built=$?
     kill "$watch"
