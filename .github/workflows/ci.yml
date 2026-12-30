@@ -218,12 +218,14 @@ jobs:
       # One program of a group can need more than the 16 GB of the runner.
       - name: Add swap space
         run: |
-          set -eu
-          sudo fallocate -l 12G /mnt/ci-swap
-          sudo chmod 600 /mnt/ci-swap
-          sudo mkswap /mnt/ci-swap
-          sudo swapon /mnt/ci-swap
-          free -g
+          swap=/swap.specs
+          if mountpoint -q /mnt && [ "$(df --output=avail -k /mnt | tail -1)" -gt 27000000 ]; then swap=/mnt/swap.specs; fi
+          sudo fallocate -l 24G "$swap"
+          sudo chmod 600 "$swap"
+          sudo mkswap "$swap"
+          sudo swapon "$swap"
+          free -h
+          df -h / /mnt
 
       - name: Build and run the specs
         env:
@@ -231,7 +233,17 @@ jobs:
         run: |
           set -eu
           export SIMPLE_HOME="$PWD/_simple_stdlib" SIMPLE_LIB="$PWD/_simple_stdlib/src" SIMPLE_BINARY="$SIMPLE_BIN"
-          sh scripts/ci_specs.shs run ${{ matrix.group }}
+          # 13 GB of memory and 20 GB of swap: more than the runner's memory, less
+          # than memory and swap together. An overrun stops the compiler with an
+          # error here, and the rest of the memory keeps the runner alive.
+          sudo -E systemd-run --scope -q -p MemoryMax=13G -p MemorySwapMax=20G -p OOMPolicy=continue \
+            --uid="$(id -u)" --gid="$(id -g)" env PATH="$PATH" HOME="$HOME" sh -c '
+              rc=0; sh scripts/ci_specs.shs run "$1" || rc=$?
+              group=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)
+              echo "Memory peak: $(($(cat "$group/memory.peak") / 1048576)) MB, swap peak: $(($(cat "$group/memory.swap.peak") / 1048576)) MB"
+              killed=$(sed -n "s/^oom_kill //p" "$group/memory.events")
+              [ "$killed" = 0 ] || echo "::error::$killed processes were stopped: the group needs more than 13 GB of memory and 20 GB of swap"
+              exit "$rc"' sh ${{ matrix.group }}
 
   tauri-mobile-rust-test:
     name: Tauri 2.0 Mobile Rust Library Tests
