@@ -1,7 +1,7 @@
 """Hosted raw-terminal adapter for the portable Calc TUI model."""
 
 use app.office.sheets.calc_tui.{calc_tui_new, calc_tui_frame, calc_tui_apply_byte}
-use app.office.sheets.sheet_io.{sheet_load, sheet_save}
+use app.office.sheets.sheet_io.{sheet_load, sheet_save_problem}
 
 extern fn rt_stdin_read_byte() -> i64
 extern fn rt_terminal_enable_raw_mode() -> bool
@@ -16,8 +16,9 @@ fn run_calc_tui(path: text) -> i32:
     while not state.quit:
         state = calc_tui_apply_byte(state, rt_stdin_read_byte())
         if state.dirty:
-            if not sheet_save(state.sheet, path):
-                state.status = "Error: could not save {path}"
+            val problem = sheet_save_problem(state.sheet, path)
+            if problem != "":
+                state.status = "Error: " + problem
         if not state.quit and state.pending_escape == 0:
             print calc_tui_frame(state, path, true)
     val restored = rt_terminal_disable_raw_mode()

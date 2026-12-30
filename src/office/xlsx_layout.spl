@@ -124,8 +124,9 @@ fn sheet_paths(zip_bytes: [u8]) -> [text]:
     val rels = zip_extract_text(zip_bytes, "xl/_rels/workbook.xml.rels")
     var out: [text] = []
     val parts = zip_extract_text(zip_bytes, "xl/workbook.xml").split("<sheet ")
-    for p in parts[1:parts.len()]:
-        out.push(rel_target(rels, "xl/workbook.xml", attr_of(" " + p, "r:id")))
+    # By index: a slice of a list that is not used again loses its text in compiled builds.
+    for i in 1..parts.len():
+        out.push(rel_target(rels, "xl/workbook.xml", attr_of(" " + parts[i], "r:id")))
     out
 
 fn read_widths(xml: text) -> [i64]:
@@ -175,6 +176,14 @@ fn read_chart(xml: text, sheet_idx: i64, x: i64, y: i64) -> ChartView?:
         labels: local_ref(between(between(ser, "<cat>", "</cat>"), "<f>", "</f>")), values: values, sheet_idx: sheet_idx, x: x, y: y
     ))
 
+# Adds the name of every feature whose mark is in `xml`; `marks` holds pairs.
+fn add_lost(lost: [text], xml: text, marks: [text]) -> [text]:
+    var out = lost
+    for i in 0..marks.len() / 2:
+        if xml.contains(marks[i * 2]) and not out.contains(marks[i * 2 + 1]):
+            out.push(marks[i * 2 + 1])
+    out
+
 # Read the layout. `cell_w` and `cell_h` place charts that are anchored to a
 # cell rather than to a position.
 pub fn xlsx_layout(zip_bytes: [u8], cell_w: i64, cell_h: i64) -> WorkbookLayout:
@@ -186,12 +195,8 @@ pub fn xlsx_layout(zip_bytes: [u8], cell_w: i64, cell_h: i64) -> WorkbookLayout:
         val xml = zip_extract_text(zip_bytes, path)
         if n == 0:
             widths = read_widths(xml)
-        val marks = ["<mergeCell ", "merged cells", "<conditionalFormatting", "conditional formatting", "<dataValidation ", "data validation", "<hyperlink ", "links", "<legacyDrawing", "comments", "<pane ", "frozen panes", "<tablePart ", "tables"]
-        var m: i64 = 0
-        while m < marks.len():
-            if xml.contains(marks[m]) and not lost.contains(marks[m + 1]):
-                lost.push(marks[m + 1])
-            m = m + 2
+        lost = add_lost(lost, xml, ["<mergeCell ", "merged cells", "<conditionalFormatting", "conditional formatting", "<dataValidation ", "data validation", "<hyperlink ", "links", "<legacyDrawing", "comments", "<pane ", "frozen panes", "<tablePart ", "tables", "<autoFilter", "filters", "<sheetProtection", "sheet protection", " customHeight=\"1\"", "row heights"])
+        lost = add_lost(lost, rels_of(zip_bytes, path), ["/pivotTable\"", "pivot tables"])
         val did = attr_of(" " + after(xml, "<drawing "), "r:id")
         if did != "":
             val dpath = rel_target(rels_of(zip_bytes, path), path, did)
@@ -214,4 +219,10 @@ pub fn xlsx_layout(zip_bytes: [u8], cell_w: i64, cell_h: i64) -> WorkbookLayout:
                     if (got.is_none() or chart.split("<ser>").len() > 2) and not lost.contains("charts with several series"):
                         lost.push("charts with several series")
         n = n + 1
+    lost = add_lost(lost, zip_extract_text(zip_bytes, "xl/workbook.xml"), ["<definedName ", "named ranges", " state=\"hidden\"", "hidden sheets", " state=\"veryHidden\"", "hidden sheets"])
+    # One empty border is always there.
+    val styles = zip_extract_text(zip_bytes, "xl/styles.xml")
+    if styles.split("</border>").len() > 2:
+        lost.push("cell borders")
+    lost = add_lost(lost, styles, ["<i/>", "italic and underline", "<u/>", "italic and underline"])
     WorkbookLayout(col_widths: widths, charts: charts, lost: lost)

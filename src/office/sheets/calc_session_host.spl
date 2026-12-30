@@ -5,7 +5,7 @@
 # the opt-in access adapter composes it when --ui-access-port is requested.
 
 use app.office.sheets.access_controller.{CalcAccessController, calc_access_controller_with_sheet}
-use app.office.sheets.sheet_io.{sheet_load, sheet_save}
+use app.office.sheets.sheet_io.{sheet_load, sheet_save_problem, sheet_save_note}
 use std.nogc_sync_mut.concurrent.channel.{channel_send_i64_by_id}
 use std.nogc_sync_mut.concurrent.thread.{thread_spawn_with_i64_args_id}
 use std.common.string_core.{char_from_code}
@@ -47,7 +47,8 @@ class CalcSessionHost:
         self.pending_escape = outcome
         if outcome == 4:
             self.pending_escape = 0
-            self.notice = if sheet_save(self.controller.sheet, self.path): "saved" else: "Error: could not save {self.path}"
+            val problem = sheet_save_problem(self.controller.sheet, self.path)
+            self.notice = if problem == "": "saved" + sheet_save_note(self.controller.sheet, self.path) else: "Error: " + problem
         true
 
     me redraw():
