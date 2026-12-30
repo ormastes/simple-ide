@@ -71,6 +71,13 @@ office calc --mode=cli OPERATION [ARGS]
 | `web` | browser page, port 3000 (old name `--gui`) | no, the page is a view |
 | `render` | one text frame, then exits (old name `--frame-once`) | no |
 
+In `cli`, an operation of Calc needs no app name: `office calc --mode=cli convert
+book.csv book.xlsx`. `office sheets --mode=...` is the same command.
+
+Word and Slides have `--mode=gui` and `--mode=cli`, for example `office word
+--mode=cli convert report.docx --out report.odt`. Mail and Planner have
+`--mode=gui`. Another mode exits with status 3 and lists the modes there are.
+
 In `tui` without `--ui-access-port`, `s` and `q` are commands whenever nothing has
 been typed yet, so a cell value cannot begin with either letter. Start such text as
 a formula (`="salary"`). With `--ui-access-port`, Enter starts an edit first, and then

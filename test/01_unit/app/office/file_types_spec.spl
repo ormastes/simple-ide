@@ -1,0 +1,28 @@
+"""File types of Simple Office: which app opens a file and what it saves."""
+use std.spec.*
+use app.office.file_types.{app_formats, app_for_path, save_type, file_ext}
+
+describe "Office file types":
+    it "lists the types an app saves, default first":
+        expect(app_formats("word").join(" ")).to_equal("docx md odt txt html")
+        expect(app_formats("sheets").join(" ")).to_equal("xlsx csv ods swbk")
+        expect(app_formats("slides").join(" ")).to_equal("pptx")
+        expect(app_formats("mail").join(" ")).to_equal("mbox")
+        expect(app_formats("planner").join(" ")).to_equal("splan")
+        expect(app_formats("other").len()).to_equal(0)
+
+    it "finds the app that opens a file":
+        for row in ["docx word", "md word", "markdown word", "odt word", "txt word", "xlsx sheets", "csv sheets", "ods sheets", "swbk sheets", "pptx slides", "deck slides", "mbox mail", "eml mail", "splan planner"]:
+            val f = row.split(" ")
+            expect(app_for_path("/a.b/file." + f[0])).to_equal(f[1])
+        expect(app_for_path("/a/REPORT.XLSX")).to_equal("sheets")
+
+    it "opens nothing it does not know":
+        for name in ["page.html", "talk.odp", "note.rtf", "flat.fods", "xlsx", "", "/a.xlsx/file", "file."]:
+            expect(app_for_path(name)).to_equal("")
+
+    it "reads the type a path asks for":
+        expect(save_type("A.Markdown")).to_equal("md")
+        expect(save_type("a.tar.CSV")).to_equal("csv")
+        expect(file_ext("A.Markdown")).to_equal("markdown")
+        expect(file_ext("/a.b/none")).to_equal("")

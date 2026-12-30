@@ -9,7 +9,8 @@ use app.office.desktop.menus.{menu_names, menu_items, item_part}
 use app.office.desktop.flow.{flow_selection, flow_caret, flow_underline}
 use app.office.desktop.geometry.{MENU_H, TOOL_H, STAT_H, BODY_Y, field_shown, field_lines, field_offset, field_origin}
 use app.office.desktop.word_model.{word_style_at, base_kind}
-use app.office.desktop.files.{app_formats, save_type, mail_account}
+use app.office.file_types.{app_formats, save_type}
+use app.office.desktop.files.{mail_account}
 use app.office.sheets.cell_format.{formats_get}
 use nogc_sync_mut.ui.studio_text_buffer.{StudioTextBuffer}
 

@@ -71,4 +71,12 @@ check "access: edit, save, quit" 'vv~squid~>~=B2+3~sq' 'item,qty;pen,2;squid,5' 
 printf '# T\n\n| Name | Qty |\n| --- | --- |\n| Pen | 12 |\n' > "$dir/t.md"
 "$bin" convert word "$dir/t.md" "$dir/t.docx" >/dev/null && "$bin" convert word "$dir/t.docx" "$dir/back.md" >/dev/null
 grep -q '| Pen | 12 |' "$dir/back.md" || { echo "FAIL — a Word table came back empty"; exit 1; }
+# An app's own operation needs no app name; a mode an app does not have is said.
+printf 'a,b\n1,2\n' > "$dir/m.csv"
+"$bin" calc --mode=cli convert "$dir/m.csv" "$dir/m.xlsx" >/dev/null && [ -s "$dir/m.xlsx" ] || { echo "FAIL — calc --mode=cli convert"; exit 1; }
+"$bin" word --mode=cli convert "$dir/t.docx" --out "$dir/m.odt" >/dev/null && [ -s "$dir/m.odt" ] || { echo "FAIL — word --mode=cli convert"; exit 1; }
+for app in word slides mail planner; do
+  why=$("$bin" $app --mode=tui); rc=$?
+  case "$rc $why" in "3 "*"modes: gui"*) ;; *) echo "FAIL — $app --mode=tui: $rc $why"; exit 1 ;; esac
+done
 echo "PASS — $checked terminal session(s) checked"

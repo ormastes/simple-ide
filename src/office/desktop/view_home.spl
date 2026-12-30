@@ -7,7 +7,8 @@ use app.office.desktop.state.{OfficeNativeState, field_get, selected_task, doc_n
 use app.office.desktop.geometry.{BODY_Y, MENU_H, body_bottom}
 use app.office.desktop.view_shell.{draw_field, empty_note}
 use app.office.desktop.commands.{mail_in_view, today, pad2, PLAN_COLUMNS}
-use app.office.desktop.files.{base_name, parent_dir, app_for_path}
+use app.office.file_types.{base_name, app_for_path}
+use app.office.desktop.files.{parent_dir}
 use app.office.desktop.word_model.{word_to_document}
 use app.office.desktop.flow.{flow}
 use app.office.mail.attachments.{attachments_from_lines}

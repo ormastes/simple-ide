@@ -20,6 +20,7 @@ use office.mobile.file_io.{mobile_disk_exists, mobile_disk_read, mobile_disk_del
 use common.string_core.{char_from_code}
 use common.text_bytes.{bytes_to_text}
 use common.text_bytes.{utf8_bytes_valid}
+use office.file_types.{save_type}
 use office.pocket.store_update.{store_update}
 use office.pocket.formula.{Calc, show, ref_at, col_name, tail}
 use office.pocket.convert.{csv_parse, csv_text, markdown_html, markdown_docx, docx_markdown, rows_xlsx, xlsx_rows}
@@ -271,22 +272,23 @@ class Suite:
             case Err(_):
                 "The file could not be read"
             case Ok(data):
-                val low = file_name.to_lower()
+                val kind = save_type(file_name)
                 val stem = _clean(_stem(file_name))
                 val base = if stem == "": "Imported" else: stem
-                if low.ends_with(".docx"):
+                if kind == "docx":
                     val md = docx_markdown(data)
                     if md == "":
                         return "This is not a readable Word document"
                     return self._create(_unique(self.docs, base + ".md"), md)
-                if low.ends_with(".xlsx"):
+                if kind == "xlsx":
                     val rows = xlsx_rows(data)
                     if rows.len() == 0:
                         return "This is not a readable Excel workbook"
                     return self._create(_unique(self.docs, base + ".csv"), csv_text(rows))
-                val ext = if low.ends_with(".csv"): ".csv" elif low.ends_with(".slides"): ".slides" else: ".md"
-                if not (low.ends_with(".csv") or low.ends_with(".slides") or low.ends_with(".md") or low.ends_with(".markdown") or low.ends_with(".txt")):
-                    return "Supported files: DOCX, XLSX, CSV, MD, TXT"
+                val ext = match kind:
+                    "csv", "slides": "." + kind
+                    "md", "txt": ".md"
+                    _: return "Supported files: DOCX, XLSX, CSV, MD, TXT"
                 if not utf8_bytes_valid(data):
                     return "This file is not UTF-8 text. Save it as UTF-8 and import it again"
                 self._create(_unique(self.docs, base + ext), _decode(data))
