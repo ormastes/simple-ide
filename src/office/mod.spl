@@ -890,7 +890,9 @@ fn _run_calc(args: [text], parsed: Result<CalcCliOptions, text>) -> i32:
             if options.mode == "frame":
                 return _run_office_engine2d_gui_command("calc", args)
             if options.mode == "cli":
-                return run_office(app_operation("sheets", options.operation))
+                match app_operation("sheets", options.operation):
+                    case Ok(op): return run_office(op)
+                    case Err(message): return calc_cli_error(message)
             return run_calc_mode(options, args)
 
 # @allow(primitive_api): CLI entrypoint returns POSIX i32 exit code
@@ -905,7 +907,11 @@ fn _run_app_mode(args: [text]) -> i32:
             return if calc_mode_unavailable(message): calc_exit_mode_unavailable() else: 1
         case Ok(chosen):
             if chosen.mode == "cli":
-                return run_office(app_operation(args[0], chosen.rest))
+                match app_operation(args[0], chosen.rest):
+                    case Ok(op): return run_office(op)
+                    case Err(message):
+                        print "Error: {message}"
+                        return 1
             return run_office_native_gui(args[0], chosen.rest)
 
 # @allow(primitive_api): CLI/GUI entrypoint returns POSIX i32 exit code

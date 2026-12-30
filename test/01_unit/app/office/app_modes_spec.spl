@@ -7,6 +7,11 @@ fn parsed(line: text) -> text:
         Ok(m): m.mode + ": " + m.rest.join(" ")
         Err(why): why
 
+fn operated(app: text, line: text) -> text:
+    match app_operation(app, line.split(" ")):
+        Ok(args): args.join(" ")
+        Err(why): why
+
 describe "Office app modes":
     it "reads the mode and keeps the other arguments":
         expect(parsed("word a.docx --mode=gui --backend cpu")).to_equal("gui: a.docx --backend cpu")
@@ -17,6 +22,9 @@ describe "Office app modes":
         expect(parsed("word --mode=tui")).to_equal("mode 'tui' is not in this build of word; modes: gui, cli")
         expect(parsed("planner --mode=cli add")).to_equal("mode 'cli' is not in this build of planner; modes: gui")
         expect(parsed("word --mode")).to_equal("--mode requires a value")
+        expect(parsed("word --mode=")).to_equal("--mode requires a value")
+        expect(parsed("word --mode=gui --mode")).to_equal("--mode requires a value")
+        expect(parsed("word --mode=--mode=gui")).to_equal("mode '--mode=gui' is not in this build of word; modes: gui, cli")
         expect(parsed("word --mode=cli")).to_contain("requires an operation")
 
     it "leaves a command without a mode alone":
@@ -25,9 +33,14 @@ describe "Office app modes":
         expect(wants_app_mode("word --mode=gui".split(" "))).to_equal(true)
 
     it "names the app in its own operations":
-        expect(app_operation("sheets", "convert a.csv b.xlsx".split(" ")).join(" ")).to_equal("convert sheets a.csv b.xlsx")
-        expect(app_operation("sheets", "convert calc a.csv b.xlsx".split(" ")).join(" ")).to_equal("convert calc a.csv b.xlsx")
-        expect(app_operation("word", "convert a.docx --out b.odt".split(" ")).join(" ")).to_equal("convert word a.docx b.odt")
-        expect(app_operation("word", "convert a.docx --out=b.odt".split(" ")).join(" ")).to_equal("convert word a.docx b.odt")
-        expect(app_operation("word", "stats a.md".split(" ")).join(" ")).to_equal("stats a.md")
-        expect(app_operation("word", "render suite".split(" ")).join(" ")).to_equal("render suite")
+        expect(operated("sheets", "convert a.csv b.xlsx")).to_equal("convert sheets a.csv b.xlsx")
+        expect(operated("sheets", "convert calc a.csv b.xlsx")).to_equal("convert calc a.csv b.xlsx")
+        expect(operated("word", "convert a.docx --out b.odt")).to_equal("convert word a.docx b.odt")
+        expect(operated("word", "convert a.docx --out=b.odt")).to_equal("convert word a.docx b.odt")
+        expect(operated("word", "convert --out out.odt in.docx")).to_equal("convert word in.docx out.odt")
+        expect(operated("word", "convert --out=out.odt in.docx")).to_equal("convert word in.docx out.odt")
+        expect(operated("word", "convert in.docx --out=a--out=b.odt")).to_equal("convert word in.docx a--out=b.odt")
+        expect(operated("word", "convert in.docx --out")).to_equal("--out requires a value")
+        expect(operated("word", "convert in.docx --out=")).to_equal("--out requires a value")
+        expect(operated("word", "stats a.md")).to_equal("stats a.md")
+        expect(operated("word", "render suite")).to_equal("render suite")

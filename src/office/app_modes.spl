@@ -29,11 +29,15 @@ pub fn parse_app_mode(args: [text]) -> Result<AppMode, text>:
         if mode == "cli":
             rest.push(arg)
         elif arg.starts_with("--mode="):
-            value = arg.replace("--mode=", "")
-        elif arg == "--mode" and i + 1 < args.len():
+            value = arg.slice(7, arg.byte_len())
+            if value == "":
+                return Err("--mode requires a value")
+        elif arg == "--mode":
+            if i + 1 >= args.len():
+                return Err("--mode requires a value")
             i = i + 1
             value = args[i]
-        elif arg != "--mode":
+        else:
             rest.push(arg)
         if value != "":
             if not app_modes(app).contains(value):
@@ -46,19 +50,31 @@ pub fn parse_app_mode(args: [text]) -> Result<AppMode, text>:
         return Err("--mode=cli requires an operation, for example: convert in.docx --out out.odt")
     Ok(AppMode(mode: mode, rest: rest))
 
-pub fn app_operation(app: text, operation: [text]) -> [text]:
+pub fn app_operation(app: text, operation: [text]) -> Result<[text], text>:
     """The suite command for an app's own operation: `convert a b` in Calc is
     `convert sheets a b`. `--out FILE` is the same as naming the file last."""
     if operation.len() == 0 or not ["convert", "open"].contains(operation[0]):
-        return operation
+        return Ok(operation)
     var out: [text] = [operation[0]]
     if operation.len() < 2 or not ["word", "writer", "sheets", "calc", "slides"].contains(operation[1]):
         out.push(app)
+    var out_file = ""
     var i = 1
     while i < operation.len():
-        if operation[i].starts_with("--out="):
-            out.push(operation[i].replace("--out=", ""))
-        elif operation[i] != "--out":
-            out.push(operation[i])
+        val arg = operation[i]
+        if arg.starts_with("--out="):
+            val value = arg.slice(6, arg.byte_len())
+            if value == "":
+                return Err("--out requires a value")
+            out_file = value
+        elif arg == "--out":
+            if i + 1 >= operation.len() or operation[i + 1] == "":
+                return Err("--out requires a value")
+            i = i + 1
+            out_file = operation[i]
+        else:
+            out.push(arg)
         i = i + 1
-    out
+    if out_file != "":
+        out.push(out_file)
+    Ok(out)

@@ -42,7 +42,7 @@ A native build needs `src/runtime` in the SDK checkout and `std.linalg.dense`;
 | Calc `sheet_io` | csv, ods, xlsx | csv, ods, xlsx, fods |
 | `office convert word` | docx, odt, md, txt | docx, odt, fodt, md, html, txt |
 | `office convert sheets` | xlsx, ods, fods, swbk, csv, txt | xlsx, ods, fods, swbk, csv, txt (as CSV) |
-| `office convert slides` | pptx, deck, txt | pptx, deck, txt (as a text deck) |
+| `office convert slides` | pptx, deck, md, txt | pptx, deck, md, txt (as a text deck) |
 | Pocket import | docx as Markdown, xlsx as CSV, csv, md, slides | see [mobile guide](../07_guide/app/office_mobile_app.md) |
 
 `src/office/file_types.spl` says which app opens a file and what the desktop saves.
