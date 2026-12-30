@@ -1,0 +1,33 @@
+"""`--mode=` of Word, Slides, Mail and Planner."""
+use std.spec.*
+use app.office.app_modes.{parse_app_mode, app_operation, wants_app_mode}
+
+fn parsed(line: text) -> text:
+    match parse_app_mode(line.split(" ")):
+        Ok(m): m.mode + ": " + m.rest.join(" ")
+        Err(why): why
+
+describe "Office app modes":
+    it "reads the mode and keeps the other arguments":
+        expect(parsed("word a.docx --mode=gui --backend cpu")).to_equal("gui: a.docx --backend cpu")
+        expect(parsed("mail --mode gui")).to_equal("gui: ")
+        expect(parsed("slides --mode=cli convert a.pptx b.deck --mode=x")).to_equal("cli: convert a.pptx b.deck --mode=x")
+
+    it "names the modes an app has":
+        expect(parsed("word --mode=tui")).to_equal("mode 'tui' is not in this build of word; modes: gui, cli")
+        expect(parsed("planner --mode=cli add")).to_equal("mode 'cli' is not in this build of planner; modes: gui")
+        expect(parsed("word --mode")).to_equal("--mode requires a value")
+        expect(parsed("word --mode=cli")).to_contain("requires an operation")
+
+    it "leaves a command without a mode alone":
+        expect(wants_app_mode("word a.docx --gui".split(" "))).to_equal(false)
+        expect(wants_app_mode("convert word a --mode=gui".split(" "))).to_equal(false)
+        expect(wants_app_mode("word --mode=gui".split(" "))).to_equal(true)
+
+    it "names the app in its own operations":
+        expect(app_operation("sheets", "convert a.csv b.xlsx".split(" ")).join(" ")).to_equal("convert sheets a.csv b.xlsx")
+        expect(app_operation("sheets", "convert calc a.csv b.xlsx".split(" ")).join(" ")).to_equal("convert calc a.csv b.xlsx")
+        expect(app_operation("word", "convert a.docx --out b.odt".split(" ")).join(" ")).to_equal("convert word a.docx b.odt")
+        expect(app_operation("word", "convert a.docx --out=b.odt".split(" ")).join(" ")).to_equal("convert word a.docx b.odt")
+        expect(app_operation("word", "stats a.md".split(" ")).join(" ")).to_equal("stats a.md")
+        expect(app_operation("word", "render suite".split(" ")).join(" ")).to_equal("render suite")

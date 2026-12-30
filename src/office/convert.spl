@@ -1,0 +1,158 @@
+"""`office convert`: read one file, write it as another type.
+
+Uses the suite's own save functions, so a failed write leaves an existing file
+as it was, and what the new type cannot hold is printed."""
+
+use app.office.file_types.{file_ext, save_type, base_name}
+use app.office.file_formats.{parse_markdown_document, parse_csv_sheet}
+use app.office.odf_ooxml.{docx_bytes_to_document, odt_bytes_to_document, ods_content_to_sheet, xlsx_bytes_to_sheets}
+use app.office.xlsx_layout.{xlsx_layout}
+use app.office.zip_text.{zip_extract_text}
+use app.office.pptx_export.{pptx_bytes_to_deck}
+use app.office.slides.deck_format.{parse_deck}
+use app.office.slides.slide.{Slide}
+use app.office.sheets.spreadsheet.{Sheet, Workbook}
+use app.office.sheets.workbook_codec.{workbook_load}
+use app.office.office_api.{WriterSaveError, writer_save_as, calc_save_as, slides_save_as,
+    macro_parse_formats, macro_save_xlsx_formatted, macro_save_fods_formatted}
+use common.rich_text.attributed_text.{RichDocument}
+use std.io_runtime.{read_file, file_read_bytes, file_exists}
+
+val USAGE: text = "Usage: simple office convert <word|sheets|slides> <in-file> <out-file> [--styles <fmt-file>]"
+
+fn _reject(why: text) -> i32:
+    print "office-convert: rejected ({why})"
+    2
+
+fn _finish(surface: text, from: text, to: text, label: text, saved: Result<[text], WriterSaveError>, more: [text]) -> i32:
+    match saved:
+        Err(why):
+            match why:
+                WriterSaveError.UnsupportedFormat(format): return _reject("unsupported-type: {to}")
+                _: pass_do_nothing
+            print "office-convert: failed to write {to}"
+            return 2
+        Ok(dropped):
+            print "office-convert: {surface} {from} -> {to} ({file_read_bytes(to).len()} bytes{label})"
+            var left: [text] = []
+            for d in dropped:
+                # The new file names its sheet after itself.
+                if d != "sheet_name":
+                    left.push(d.replace("_", " "))
+            for m in more:
+                left.push(m)
+            if left.len() > 0:
+                print "office-convert: left out: " + left.join(", ")
+            return 0
+
+# A name without an extension is the plain text type of its app.
+fn _type_or(path: text, plain: text) -> text:
+    val ext = save_type(path)
+    if ext == "": plain else: ext
+
+fn _word(surface: text, from: text, to: text) -> i32:
+    val name = base_name(from)
+    val ext = _type_or(from, "md")
+    var doc = RichDocument.new(name)
+    match ext:
+        "docx": doc = docx_bytes_to_document(file_read_bytes(from), name)
+        "odt": doc = odt_bytes_to_document(file_read_bytes(from), name)
+        "md", "txt": doc = parse_markdown_document(read_file(from), name)
+        _: return _reject("unsupported-type: {from}")
+    if doc.blocks.len() == 0 and (ext == "docx" or ext == "odt"):
+        return _reject("unreadable: {from}")
+    val kind = _type_or(to, "md")
+    val label = if kind == "docx" or kind == "odt": ", " + kind else: ""
+    _finish(surface, from, to, label, writer_save_as(doc, to, kind, true), [])
+
+fn _sheets(surface: text, from: text, to: text, styles: text) -> i32:
+    val name = base_name(from)
+    var book = Workbook(title: "", sheets: [], active_sheet: 0)
+    var more: [text] = []
+    match _type_or(from, "csv"):
+        "xlsx":
+            val bytes = file_read_bytes(from)
+            var formatted = false
+            for one in xlsx_bytes_to_sheets(bytes):
+                book.sheets.push(one.sheet)
+                formatted = formatted or one.formats.keys.len() > 0
+            if book.sheets.len() > 0:
+                more = xlsx_layout(bytes, 104, 24).lost
+            if formatted:
+                more.push("cell formats")
+        "ods", "fods":
+            val xml = if file_ext(from) == "fods": read_file(from) else: zip_extract_text(file_read_bytes(from), "content.xml")
+            val tables = xml.split("<table:table ").len() - 1
+            if tables > 0:
+                book.sheets.push(ods_content_to_sheet(xml, name))
+            if tables > 1:
+                more.push("the other sheets")
+        "swbk":
+            match workbook_load(read_file(from)):
+                Ok(loaded): book = loaded
+                Err(_): pass_do_nothing
+        "csv", "txt": book.sheets.push(parse_csv_sheet(read_file(from), name))
+        _: return _reject("unsupported-type: {from}")
+    if book.sheets.len() == 0:
+        return _reject("unreadable: {from}")
+    var kind = _type_or(to, "csv")
+    if kind == "txt":
+        kind = "csv"
+    val label = if kind == "xlsx" or kind == "ods": ", zip" else: ""
+    if styles == "":
+        return _finish(surface, from, to, label, calc_save_as(book, to, kind, true), more)
+    val formats = macro_parse_formats(read_file(styles))
+    val sheet = book.active()
+    if book.sheets.len() > 1:
+        more.push("the other sheets")
+    val saved = match kind:
+        "xlsx": macro_save_xlsx_formatted(sheet, formats, to)
+        "fods": macro_save_fods_formatted(sheet, formats, to)
+        _: return _reject("styles-need-xlsx-or-fods: {to}")
+    _finish(surface, from, to, label, if saved: Ok([]) else: Err(WriterSaveError.WriteFailed(path: to)), more)
+
+fn _slides(surface: text, from: text, to: text) -> i32:
+    var deck: [Slide] = []
+    match _type_or(from, "deck"):
+        "pptx": deck = pptx_bytes_to_deck(file_read_bytes(from))
+        "deck", "txt": deck = parse_deck(read_file(from))
+        _: return _reject("unsupported-type: {from}")
+    if deck.len() == 0:
+        return _reject("unreadable: {from}")
+    var kind = _type_or(to, "deck")
+    if kind == "txt":
+        kind = "deck"
+    _finish(surface, from, to, if kind == "pptx": ", pptx" else: "", slides_save_as(deck, to, kind, true), [])
+
+pub fn run_convert_command(args_in: [text]) -> i32:
+    """`args_in[0]` is the command word. `--styles` applies per-cell formats
+    from a text file, one cell per line, such as `B2 num_fmt=0.00 bold
+    bg=#ffe4b5` (see macro_parse_formats); .xlsx and .fods hold them."""
+    var args: [text] = []
+    var styles = ""
+    var i = 1
+    while i < args_in.len():
+        if args_in[i] == "--styles" and i + 1 < args_in.len():
+            styles = args_in[i + 1]
+            i = i + 1
+        else:
+            args.push(args_in[i])
+        i = i + 1
+    if args.len() < 3:
+        print USAGE
+        return 1
+    val from = args[1]
+    val to = args[2]
+    if styles != "" and not file_exists(styles):
+        return _reject("missing-styles: {styles}")
+    if not file_exists(from):
+        return _reject("missing-file: {from}")
+    if from == to:
+        return _reject("same-file: {to}")
+    match args[0]:
+        "word", "writer": _word(args[0], from, to)
+        "sheets", "calc", "excel": _sheets(args[0], from, to, styles)
+        "slides", "impress", "ppt": _slides(args[0], from, to)
+        _:
+            print "office-convert: rejected (unsupported-surface: {args[0]})"
+            1

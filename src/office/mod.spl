@@ -4,6 +4,8 @@
 
 use std.sffi.cli (cli_get_args)
 use app.office.launcher.{build_launcher_ui}
+use app.office.convert.{run_convert_command}
+use app.office.app_modes.{wants_app_mode, parse_app_mode, app_operation}
 use app.office.gui.{chart_session_set_kind}
 use app.office.word.word_app.{WordApp}
 use app.office.sheets.sheets_app.{SheetsApp}
@@ -22,14 +24,11 @@ use common.office.file_ops.{RecentFileStore}
 use app.office.sheets.cell.{cell_ref_to_string, parse_cell_ref, CellRef, col_to_letter, cell_display_text}
 use app.office.render_adapter.{office_render, office_render_source}
 use app.office.file_formats.{parse_markdown_document, document_to_markdown, parse_csv_sheet, sheet_to_csv, recalculate_formula_cells}
-use app.office.slides.deck_format.{parse_deck, deck_to_text}
-use app.office.odf_export.{document_to_fodt, sheet_to_fods, sheet_to_fods_formatted}
-use app.office.office_api.{macro_parse_formats}
-use app.office.pptx_export.{deck_to_pptx_bytes, pptx_bytes_to_deck}
-use app.office.odf_ooxml.{odt_bytes_to_document, docx_bytes_to_document, document_to_odt_bytes, document_to_docx_bytes, ods_bytes_to_sheet, xlsx_bytes_to_sheet, sheet_to_ods_bytes, sheet_to_xlsx_bytes, sheet_to_xlsx_bytes_formatted}
+use app.office.slides.deck_format.{parse_deck}
+use app.office.odf_ooxml.{docx_bytes_to_document, document_to_docx_bytes, sheet_to_xlsx_bytes}
 use app.office.interactive.{run_sheet_editor_mode, run_sheet_tui_mode, run_sheet_gui_live, run_slides_gui_live}
 use app.office.gui_native_host.{run_office_native_gui}
-use app.office.calc_cli_options.{CalcCliOptions, parse_calc_cli, parse_calc_suite}
+use app.office.calc_cli_options.{CalcCliOptions, parse_calc_cli, parse_calc_suite, has_mode, calc_mode_unavailable, calc_exit_mode_unavailable}
 use app.office.calc_cli.{calc_cli_error, run_calc_mode}
 use app.office.word.toc.{toc_generate}
 use app.office.word.mail_merge.{merge_all_markdown, merge_all}
@@ -891,7 +890,7 @@ fn _run_calc(args: [text], parsed: Result<CalcCliOptions, text>) -> i32:
             if options.mode == "frame":
                 return _run_office_engine2d_gui_command("calc", args)
             if options.mode == "cli":
-                return run_office(options.operation)
+                return run_office(app_operation("sheets", options.operation))
             return run_calc_mode(options, args)
 
 # @allow(primitive_api): CLI entrypoint returns POSIX i32 exit code
@@ -899,10 +898,24 @@ pub fn run_office_calc(args: [text]) -> i32:
     """`office calc`: like `run_office(["calc", ...])` with the standalone defaults."""
     _run_calc(args, parse_calc_cli(_args_after_first(args)))
 
+fn _run_app_mode(args: [text]) -> i32:
+    match parse_app_mode(args):
+        case Err(message):
+            print "Error: {message}"
+            return if calc_mode_unavailable(message): calc_exit_mode_unavailable() else: 1
+        case Ok(chosen):
+            if chosen.mode == "cli":
+                return run_office(app_operation(args[0], chosen.rest))
+            return run_office_native_gui(args[0], chosen.rest)
+
 # @allow(primitive_api): CLI/GUI entrypoint returns POSIX i32 exit code
 pub fn run_office(args: [text]) -> i32:
     """Dispatch to the requested office app or show the launcher."""
     val cmd = if args.len() > 0: args[0] else: "launcher"
+    if wants_app_mode(args):
+        return _run_app_mode(args)
+    if cmd == "sheets" and has_mode(args):
+        return run_office_calc(args)
     match cmd:
         "launcher" =>
             if _office_has_native_gui_flag(args):
@@ -1027,7 +1040,7 @@ pub fn run_office(args: [text]) -> i32:
         "open" =>
             return _run_open_command(args)
         "convert" =>
-            return _run_convert_command(args)
+            return run_convert_command(args)
         "toc" =>
             return _run_toc_command(args)
         "merge" =>
@@ -1089,130 +1102,6 @@ fn _run_open_command(args: [text]) -> i32:
         print "office-open: failed to write {out_path}"
         return 2
     return 0
-
-fn _run_convert_command(args_in: [text]) -> i32:
-    """Round-trip a document through parse+serialize, proving persistence.
-
-    Usage: simple office convert <word|sheets|slides> <in-file> <out-file> [--styles <fmt-file>]
-
-    `--styles` (sheets only, .xlsx/.fods outputs) applies per-cell formats
-    from a plain-text spec file — one cell per line, e.g.
-    `B2 num_fmt=0.00 bold bg=#ffe4b5 fg=#7a2e00` (see macro_parse_formats)."""
-    var args: [text] = []
-    var styles_path = ""
-    var ai = 0
-    while ai < args_in.len():
-        if args_in[ai] == "--styles" and ai + 1 < args_in.len():
-            styles_path = args_in[ai + 1]
-            ai = ai + 2
-        else:
-            args.push(args_in[ai])
-            ai = ai + 1
-    if args.len() < 4:
-        print "Usage: simple office convert <word|sheets|slides> <in-file> <out-file> [--styles <fmt-file>]"
-        return 1
-    if styles_path != "" and not file_exists(styles_path):
-        print "office-convert: rejected (missing-styles: {styles_path})"
-        return 2
-    val surface = args[1]
-    val in_path = args[2]
-    val out_path = args[3]
-    if not file_exists(in_path):
-        print "office-convert: rejected (missing-file: {in_path})"
-        return 2
-    var serialized = ""
-    if surface == "word" or surface == "writer":
-        var doc = parse_markdown_document("", _basename(in_path))
-        if in_path.ends_with(".odt") or in_path.ends_with(".docx"):
-            val zip_bytes = file_read_bytes(in_path)
-            if zip_bytes == nil:
-                print "office-convert: rejected (unreadable: {in_path})"
-                return 2
-            if in_path.ends_with(".odt"):
-                doc = odt_bytes_to_document(zip_bytes, _basename(in_path))
-            else:
-                doc = docx_bytes_to_document(zip_bytes, _basename(in_path))
-        else:
-            doc = parse_markdown_document(read_file(in_path), _basename(in_path))
-        if out_path.ends_with(".odt"):
-            val odt = document_to_odt_bytes(doc)
-            if file_write_bytes(out_path, odt):
-                print "office-convert: {surface} {in_path} -> {out_path} ({odt.len()} bytes, odt)"
-                return 0
-            print "office-convert: failed to write {out_path}"
-            return 2
-        if out_path.ends_with(".docx"):
-            val docx = document_to_docx_bytes(doc)
-            if file_write_bytes(out_path, docx):
-                print "office-convert: {surface} {in_path} -> {out_path} ({docx.len()} bytes, docx)"
-                return 0
-            print "office-convert: failed to write {out_path}"
-            return 2
-        if out_path.ends_with(".fodt"):
-            serialized = document_to_fodt(doc)
-        else:
-            serialized = document_to_markdown(doc)
-    elif surface == "sheets" or surface == "calc" or surface == "excel":
-        var sheet = Sheet.new(_basename(in_path))
-        if in_path.ends_with(".ods") or in_path.ends_with(".xlsx"):
-            val zip_bytes = file_read_bytes(in_path)
-            if zip_bytes == nil:
-                print "office-convert: rejected (unreadable: {in_path})"
-                return 2
-            if in_path.ends_with(".ods"):
-                sheet = ods_bytes_to_sheet(zip_bytes, _basename(in_path))
-            else:
-                sheet = xlsx_bytes_to_sheet(zip_bytes, _basename(in_path))
-        else:
-            sheet = parse_csv_sheet(read_file(in_path), _basename(in_path))
-        if out_path.ends_with(".ods") or out_path.ends_with(".xlsx"):
-            var container: [u8] = []
-            if out_path.ends_with(".ods"):
-                container = sheet_to_ods_bytes(sheet)
-            elif styles_path != "":
-                val fmts = macro_parse_formats(read_file(styles_path))
-                container = sheet_to_xlsx_bytes_formatted(sheet, fmts)
-            else:
-                container = sheet_to_xlsx_bytes(sheet)
-            if file_write_bytes(out_path, container):
-                print "office-convert: {surface} {in_path} -> {out_path} ({container.len()} bytes, zip)"
-                return 0
-            print "office-convert: failed to write {out_path}"
-            return 2
-        if out_path.ends_with(".fods"):
-            if styles_path != "":
-                val fmts = macro_parse_formats(read_file(styles_path))
-                serialized = sheet_to_fods_formatted(sheet, fmts)
-            else:
-                serialized = sheet_to_fods(sheet)
-        else:
-            serialized = sheet_to_csv(sheet)
-    elif surface == "slides" or surface == "impress" or surface == "ppt":
-        var deck: [Slide] = []
-        if in_path.ends_with(".pptx"):
-            val zip_bytes = file_read_bytes(in_path)
-            if zip_bytes == nil:
-                print "office-convert: rejected (unreadable: {in_path})"
-                return 2
-            deck = pptx_bytes_to_deck(zip_bytes)
-        else:
-            deck = parse_deck(read_file(in_path))
-        if out_path.ends_with(".pptx"):
-            val pptx = deck_to_pptx_bytes(deck)
-            if file_write_bytes(out_path, pptx):
-                print "office-convert: {surface} {in_path} -> {out_path} ({pptx.len()} bytes, pptx)"
-                return 0
-            print "office-convert: failed to write {out_path}"
-            return 2
-        serialized = deck_to_text(deck)
-    else:
-        print "office-convert: rejected (unsupported-surface: {surface})"
-        return 1
-    if write_file(out_path, serialized):
-        print "office-convert: {surface} {in_path} -> {out_path} ({serialized.len()} bytes)"
-        return 0
-    print "office-convert: failed to write {out_path}"
-    return 2
 
 fn _run_render_command(args: [text]) -> i32:
     """Render an office surface to a styled HTML page.

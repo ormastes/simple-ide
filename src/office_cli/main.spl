@@ -11,6 +11,7 @@ use office_cli.argv.{office_user_args}
 fn _usage():
     print "Usage: office <launcher|word|writer|sheets|calc|slides|mail|planner|counter|open|convert|render|toc|merge|mail-merge|sort-sheet|find|find-sheet|stats|chart|pivot|md-edit|sheet-edit|slide-edit> [OPTIONS]"
     print "       office calc [FILE] --mode=gui|tui|cli|web|render [--ui-access-port N]"
+    print "       office word|slides [FILE] --mode=gui|cli, office mail|planner [FILE] --mode=gui"
 
 fn main() -> i64:
     val args = office_user_args(cli_process_args_v1())

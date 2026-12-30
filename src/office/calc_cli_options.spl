@@ -38,7 +38,7 @@ fn _flag_value(args: [text], index: i64, name: text) -> text?:
         return Some(args[index + 1])
     None
 
-fn _has_mode(args: [text]) -> bool:
+pub fn has_mode(args: [text]) -> bool:
     for arg in args:
         if arg == "--mode" or arg.starts_with("--mode="):
             return true
@@ -112,7 +112,7 @@ fn parse_calc_cli(args: [text]) -> Result<CalcCliOptions, text>:
 # `simple office calc` and other calls of the suite. --gui is one frame, or the
 # desktop window with an access port or capture; the last path wins.
 fn parse_calc_suite(args: [text]) -> Result<CalcCliOptions, text>:
-    if _has_mode(args):
+    if has_mode(args):
         return parse_calc_cli(args)
     var path = "untitled.csv"
     var tui = false

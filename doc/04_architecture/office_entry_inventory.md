@@ -40,14 +40,16 @@ A native build needs `src/runtime` in the SDK checkout and `std.linalg.dense`;
 |---|---|---|
 | Desktop window | see [desktop guide](../07_guide/app/office/desktop.md) | same guide |
 | Calc `sheet_io` | csv, ods, xlsx | csv, ods, xlsx, fods |
-| `office convert word` | odt, docx; anything else as Markdown | odt, docx, fodt; anything else as Markdown |
-| `office convert sheets` | ods, xlsx; anything else as CSV | ods, xlsx, fods; anything else as CSV |
-| `office convert slides` | pptx; anything else as a text deck | pptx; anything else as a text deck |
+| `office convert word` | docx, odt, md, txt | docx, odt, fodt, md, html, txt |
+| `office convert sheets` | xlsx, ods, fods, swbk, csv, txt | xlsx, ods, fods, swbk, csv, txt (as CSV) |
+| `office convert slides` | pptx, deck, txt | pptx, deck, txt (as a text deck) |
 | Pocket import | docx as Markdown, xlsx as CSV, csv, md, slides | see [mobile guide](../07_guide/app/office_mobile_app.md) |
 
-`office convert` writes the output file directly, not through the atomic save that
-Calc uses. Four separate routes choose a codec by file name. One registry replaces them in
-Wave 2.
+`src/office/file_types.spl` says which app opens a file and what the desktop saves.
+The desktop window, `office convert` and Pocket read a file's type through it.
+`office convert` refuses other types, uses the suite's atomic save, and prints what
+the new type cannot hold. A name without an extension is plain text. Calc
+`sheet_io` still has its own check.
 
 ## To retire in Wave 6
 
