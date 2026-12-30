@@ -33,6 +33,13 @@ for t in xlsx ods fods; do
   ok
 done
 
+# A deck may be written as Markdown.
+printf '# One\n\n- first point\n\n---\n\n# Two\n' > "$dir/d.md"
+conv slides "$dir/d.md" "$dir/d.PPTX" || fail "md to PPTX"
+conv slides "$dir/d.PPTX" "$dir/d.back.md" || fail "PPTX to md"
+grep -q 'first point' "$dir/d.back.md" && grep -q 'Two' "$dir/d.back.md" || fail "the deck lost text"
+ok
+
 # A web page is a web page, not Markdown under another name.
 conv word "$dir/a.md" "$dir/a.html" || fail "md to html"
 grep -qi '<html' "$dir/a.html" || fail "the html file is not html"

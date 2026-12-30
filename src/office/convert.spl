@@ -115,12 +115,12 @@ fn _slides(surface: text, from: text, to: text) -> i32:
     var deck: [Slide] = []
     match _type_or(from, "deck"):
         "pptx": deck = pptx_bytes_to_deck(file_read_bytes(from))
-        "deck", "txt": deck = parse_deck(read_file(from))
+        "deck", "md", "txt": deck = parse_deck(read_file(from))
         _: return _reject("unsupported-type: {from}")
     if deck.len() == 0:
         return _reject("unreadable: {from}")
     var kind = _type_or(to, "deck")
-    if kind == "txt":
+    if kind == "txt" or kind == "md":
         kind = "deck"
     _finish(surface, from, to, if kind == "pptx": ", pptx" else: "", slides_save_as(deck, to, kind, true), [])
 
