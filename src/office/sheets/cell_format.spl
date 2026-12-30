@@ -225,7 +225,7 @@ fn _cf_fmt_decimals_grouped(v_in: f64, decimals: i32, grouped: bool) -> text:
         v = 0.0 - v
     val scale = _cf_pow_f64(10.0, decimals.to_f64())
     val scaled = _cf_floor_f64(v * scale + 0.5)
-    var int_part = (scaled / scale).to_i64()
+    var int_part = (scaled / scale) as i64
     val frac_scaled = scaled.to_i64() - int_part * scale.to_i64()
     var int_txt = "{int_part}"
     if grouped:

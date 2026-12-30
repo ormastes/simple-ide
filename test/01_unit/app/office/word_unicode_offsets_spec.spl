@@ -4,7 +4,7 @@ use app.office.word.mail_merge.{merge_fields}
 use app.office.word.edit_ops.{document_find, document_replace}
 
 fn paragraph(content: text) -> DocBlock:
-    val span = TextSpan(text: content, style: InlineStyle.Normal, link_url: "", footnote_id: "", comment_id: "")
+    val span = TextSpan(text: content, style: InlineStyle.Normal, link_url: "", footnote_id: "", comment_id: "", revision_id: "")
     DocBlock(kind: BlockKind.Paragraph, spans: [span])
 
 fn placeholder(name: text) -> text:

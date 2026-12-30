@@ -185,8 +185,8 @@ impl Ui:
             val sq = rad * rad - d * d
             if sq > 0.0:
                 val half = sq.sqrt()
-                val x0 = ((mid - half) * 256.0).to_i64()
-                val x1 = ((mid + half) * 256.0).to_i64()
+                val x0 = ((mid - half) * 256.0) as i64
+                val x1 = ((mid + half) * 256.0) as i64
                 val a = (x0 + 255) / 256
                 val b = x1 / 256
                 val yy = (top + row).to_i32()

@@ -1,0 +1,80 @@
+#!/bin/sh
+# pack_spirv_tables.shs <shared library, the folder that holds src/lib>
+# TEMPORARY, for CI only: rewrites the shader byte tables in the checked-out copy
+# of the shared graphics library as hex text, and stops when one byte differs.
+# Reason: rc.89 needs more than 30 GB to compile one of the larger tables as an
+# array literal. Record in ormastes/simple: doc/08_tracking/bug/
+# p3a_spirv_blob_module_compile_peak_rss_12_to_30gb_2026-11-30.md
+# Remove this script and its call in .github/actions/simple-toolchain/action.yml
+# with the first release candidate that compiles such tables as constant data.
+set -eu
+root=$PWD
+dir=$1/src/lib/gc_async_mut/gpu/engine2d
+new=$(mktemp); trap 'rm -f "$new"' EXIT
+bytes() { # <file>: the bytes of all tables, in order, as hex digits
+    awk '/^    \[$/ { table = 1; next } /^    \]$/ { table = 0 }
+         table { sub(/#.*/, ""); gsub(/0x|[ ,\r]/, ""); printf "%s", toupper($0) }
+         /^    _spirv_hex_[a-z0-9_]*\("/ { split($0, part, "\""); printf "%s", part[2] }' "$1"
+}
+packed=0 shaders=0 count=0
+# The check that native code decodes the text to the same bytes: length and sum of
+# each shader, taken here from the original tables, and programs that print them.
+mkdir -p "$root/src/native_specs/shaders"; rm -f "$root"/src/native_specs/shaders/*; : > "$root/src/native_specs/shaders/want"
+for file in "$dir"/backend_vulkan_*spirv*.spl; do
+    grep -q '^    \[$' "$file" || continue
+    awk '
+        BEGIN { for (i = 0; i < 16; i++) value[substr("0123456789ABCDEF", i + 1, 1)] = i }
+        /^(pub )?fn / { name = $0; sub(/^(pub )?fn /, "", name); sub(/\(.*/, "", name)
+                        if (name ~ /^spirv_/ && /\(\) -> \[u8\]/) list[++n] = name }
+        /^    \[$/ { table = 1; next } /^    \]$/ { table = 0 }
+        table { sub(/#.*/, ""); gsub(/0x|[ ,\r]/, ""); hex[name] = hex[name] toupper($0) }
+        !/^(pub )?fn / { line = $0; while (match(line, /_spirv_[a-z0-9_]*\(\)/)) {
+                parts[name] = parts[name] " " substr(line, RSTART, RLENGTH - 2); line = substr(line, RSTART + RLENGTH) } }
+        END { for (i = 1; i <= n; i++) {
+                all = hex[list[i]]; m = split(parts[list[i]], p, " "); for (j = 1; j <= m; j++) all = all hex[p[j]]
+                sum = 7; for (j = 1; j < length(all); j += 2)
+                    sum = (sum * 31 + value[substr(all, j, 1)] * 16 + value[substr(all, j + 1, 1)]) % 1000003
+                print list[i], length(all) / 2, sum } }' "$file" > "$new"
+    # Two modules have a shader of the same name, so each module that repeats
+    # one goes into a program of its own.
+    program=1; while cut -d' ' -f1 "$new" | grep -qxFf - "$root/src/native_specs/shaders/names$program" 2>/dev/null; do program=$((program + 1)); done
+    cut -d' ' -f1 "$new" >> "$root/src/native_specs/shaders/names$program"; cat "$new" >> "$root/src/native_specs/shaders/want"
+    echo "use std.gc_async_mut.gpu.engine2d.$(basename "$file" .spl).{$(cut -d' ' -f1 "$new" | paste -sd, -)}" >> "$root/src/native_specs/shaders/use$program"
+    # A name per module: private functions of one name in two modules can mix.
+    fn=_spirv_hex_$(basename "$file" .spl)
+    awk -v fn="$fn" '
+        /^    \[$/ { table = 1; hex = ""; next }
+        table && /^    \]$/ { table = 0; printf "    %s(\"%s\")\n", fn, hex; next }
+        table { sub(/#.*/, ""); gsub(/0x|[ ,\r]/, ""); hex = hex toupper($0); next }
+        { print }
+        END {
+            print ""
+            print "fn " fn "(digits: text) -> [u8]:"
+            print "    var bytes: [u8] = []"
+            print "    var high: i64 = -1"
+            print "    for each in digits:"
+            print "        val code: i64 = each.char_code_at(0)"
+            print "        val digit: i64 = if code < 58: code - 48 else: code - 55"
+            print "        if high < 0:"
+            print "            high = digit"
+            print "        else:"
+            print "            bytes.push((high * 16 + digit) as u8)"
+            print "            high = -1"
+            print "    bytes"
+        }' "$file" > "$new"
+    before=$(bytes "$file"); after=$(bytes "$new")
+    case $before in *[!0-9A-F]* | '') echo "ERROR: $file has a table of another form" >&2; exit 1 ;; esac
+    [ "$before" = "$after" ] && [ $((${#before} % 2)) -eq 0 ] || { echo "ERROR: the bytes of $file changed" >&2; exit 1; }
+    cat "$new" > "$file"; packed=$((packed + 1)); count=$((count + ${#before} / 2))
+    shaders=$((shaders + $(grep -cE "^(pub )?fn spirv_[a-z0-9_]*\\(\\) -> \\[u8\\]" "$file")))
+done
+[ "$packed" -gt 0 ] || { echo "ERROR: no shader table in $dir" >&2; exit 1; }
+for names in "$root"/src/native_specs/shaders/names*; do
+    program=${names##*names}
+    {
+        cat "$root/src/native_specs/shaders/use$program"
+        printf '\nfn show(name: text, bytes: [u8]):\n    var sum: i64 = 7\n    for each in bytes:\n        sum = (sum * 31 + (each as i64)) %% 1000003\n    print "{name} {bytes.len()} {sum}"\n\nfn main() -> i64:\n'
+        sed 's/.*/    show("&", &())/' "$names"; echo "    0"
+    } > "$root/src/native_specs/shaders/show$program.spl"
+done
+echo "Shader tables packed: $shaders shaders in $packed modules, $count bytes compared, all the same"

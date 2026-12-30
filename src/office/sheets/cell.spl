@@ -135,7 +135,7 @@ fn _round_shown(value: f64) -> f64:
     var scale = 1.0
     while size * scale < 100000000000000.0:
         scale = scale * 10.0
-    val scaled = (size * scale + 0.5).to_i64().to_f64() / scale
+    val scaled = ((size * scale + 0.5) as i64).to_f64() / scale
     if value < 0.0: 0.0 - scaled else: scaled
 
 fn _format_fixed(value: f64, decimals: i32) -> text:
@@ -143,11 +143,11 @@ fn _format_fixed(value: f64, decimals: i32) -> text:
     if value < 0.0:
         return "-" + _format_fixed(0.0 - value, decimals)
     if decimals <= 0:
-        val rounded = (value + 0.5).to_i64()
+        val rounded = (value + 0.5) as i64
         return "{rounded}"
     val factor = office_pow10_f64(decimals)
     val shifted = value * factor
-    val rounded_i = (shifted + 0.5).to_i64()
+    val rounded_i = (shifted + 0.5) as i64
     val int_part = rounded_i / factor.to_i64()
     val frac_part = rounded_i - (int_part * factor.to_i64())
     var frac_str = "{frac_part}"

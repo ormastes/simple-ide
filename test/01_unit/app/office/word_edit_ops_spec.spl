@@ -15,14 +15,14 @@ fn _test_doc(md: text, title: text) -> RichDocument:
 
 # Helper: simple block
 fn _para(text_: text) -> DocBlock:
-    DocBlock(kind: BlockKind.Paragraph, spans: [TextSpan(text: text_, style: InlineStyle.Normal, link_url: "", footnote_id: "", comment_id: "")])
+    DocBlock(kind: BlockKind.Paragraph, spans: [TextSpan(text: text_, style: InlineStyle.Normal, link_url: "", footnote_id: "", comment_id: "", revision_id: "")])
 
 # Helper: block with multiple spans (to test span-level replacement)
 fn _para_mixed(normal: text, bold: text, normal2: text) -> DocBlock:
     DocBlock(kind: BlockKind.Paragraph, spans: [
-        TextSpan(text: normal, style: InlineStyle.Normal, link_url: "", footnote_id: "", comment_id: ""),
-        TextSpan(text: bold, style: InlineStyle.Bold, link_url: "", footnote_id: "", comment_id: ""),
-        TextSpan(text: normal2, style: InlineStyle.Normal, link_url: "", footnote_id: "", comment_id: "")
+        TextSpan(text: normal, style: InlineStyle.Normal, link_url: "", footnote_id: "", comment_id: "", revision_id: ""),
+        TextSpan(text: bold, style: InlineStyle.Bold, link_url: "", footnote_id: "", comment_id: "", revision_id: ""),
+        TextSpan(text: normal2, style: InlineStyle.Normal, link_url: "", footnote_id: "", comment_id: "", revision_id: "")
     ])
 
 describe "document find: locate text occurrences":
@@ -181,7 +181,7 @@ describe "document statistics: word/character/paragraph counts":
             _para("text"),
             _para(""),
             _para("more")
-        ], comments: [])
+        ], comments: [], revisions: [])
         val count = document_paragraph_count(doc)
         # Only 2 non-empty blocks
         expect(count).to_equal(2)

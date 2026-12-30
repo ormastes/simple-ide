@@ -143,7 +143,7 @@ fn read_widths(xml: text) -> [i64]:
                 out.push(0)
             var i = lo
             while i <= hi and i >= 1 and i <= out.len():
-                out[i - 1] = (width.to_f64() * 7.0 + 5.5).to_i64()
+                out[i - 1] = (width.to_f64() * 7.0 + 5.5) as i64
                 i = i + 1
     out
 

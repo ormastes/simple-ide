@@ -167,7 +167,7 @@ fn fill_series_value(pattern: FillPattern, seed: [Cell], index: i32) -> Cell:
             val base = if index >= 0: seed.len().to_i32() + index else: index
             number_cell(start + step * base.to_f64())
         FillPattern.TextNumber(prefix, start, step, pad):
-            val base = if index >= 0: seed.len().to_i32() + index else: index
+            val base: i32 = if index >= 0: seed.len().to_i32() + index else: index
             val n = start + step.to_i64() * base.to_i64()
             text_cell("{prefix}{_pad_number(n, pad)}")
         FillPattern.NameCycle(list_id, start_index, step):

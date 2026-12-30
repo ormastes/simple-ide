@@ -23,6 +23,10 @@ use app.office.sheets.math_bridge.{
     excel_degrees, excel_radians
 }
 
+# In a compiled program the abs(i64) of any other module replaces the built-in one.
+fn abs(x: f64) -> f64:
+    if x < 0.0: 0.0 - x else: x
+
 describe "Comprehensive Math Bridge Tests":
     # @manual scenario evidence
 

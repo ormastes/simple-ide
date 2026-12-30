@@ -10,6 +10,7 @@ parse_markdown_document, Sheet via set_value) — no file I/O."""
 
 use std.spec
 use app.office.file_formats.{parse_markdown_document, document_to_markdown}
+use common.rich_text.attributed_text.{RichDocument}
 use app.office.word.mail_merge_ui.{merge_fields_of, merge_preview, merge_validate}
 use app.office.sheets.spreadsheet.{Sheet}
 
@@ -24,7 +25,7 @@ fn _template_md() -> text:
     val zip_ph = _ph("Zip")
     "Dear " + name_ph + ", " + city_ph + " awaits you. Code: " + zip_ph + "."
 
-fn _template_doc():
+fn _template_doc() -> RichDocument:
     parse_markdown_document(_template_md(), "letter")
 
 # Header row: Name, City, Phone — Zip is never a header (whole-column

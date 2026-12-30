@@ -419,7 +419,7 @@ fn _parse_transition_timing_line(t: text) -> TransitionTiming?:
     val ms_tok = rest.slice(0, sp)
     if ms_tok.byte_len() > 9 or not _is_int_token(ms_tok) or sp >= n:
         return None
-    match transition_timing_new(ms_tok.to_i32(), rest.slice(sp, n).trim()):
+    match transition_timing_new(ms_tok.to_i64().to_i32(), rest.slice(sp, n).trim()):
         Ok(timing):
             Some(timing)
         Err(_):
@@ -488,7 +488,7 @@ fn _parse_build_line(t: text) -> AnimStep?:
         else:
             return None
         i = i + 1
-    Some(anim_step_new(fields[0], fields[1], fields[2], fields[3], toks[4].to_i32(), toks[5].to_i32()))
+    Some(anim_step_new(fields[0], fields[1], fields[2], fields[3], toks[4].to_i64().to_i32(), toks[5].to_i64().to_i32()))
 
 fn deck_build_problems(content: text) -> [text]:
     """One `line <n>: malformed @build: line: <text>` entry (1-based line of
@@ -662,16 +662,16 @@ fn _apply_geometry(elements: [SlideElement], lines: [text]) -> [SlideElement]:
                 if not _is_int_token(tok):
                     numeric = false
             if numeric:
-                val slot = nums[0].to_i32()
+                val slot = nums[0].to_i64().to_i32()
                 if slot >= 0 and slot < out.len():
                     val e = out[slot]
                     out[slot] = SlideElement(
                         id: e.id,
                         kind: e.kind,
-                        x: nums[1].to_i32(),
-                        y: nums[2].to_i32(),
-                        width: nums[3].to_i32(),
-                        height: nums[4].to_i32()
+                        x: nums[1].to_i64().to_i32(),
+                        y: nums[2].to_i64().to_i32(),
+                        width: nums[3].to_i64().to_i32(),
+                        height: nums[4].to_i64().to_i32()
                     )
     out
 
