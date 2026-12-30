@@ -6,6 +6,8 @@
 
 use app.plugin.registry.{PluginEntry, plugin_entry_new, plugin_manifest_to_text, parse_plugin_manifest_text}
 use app.ide.capabilities.{ide_capabilities}
+use std.common.code_mode.contracts.{ToolDescriptorV1, ToolCatalogSnapshotV1}
+use std.common.code_mode.plugin_adapter.{cm_descriptor_from_extension_command, cm_catalog_from_plugin_descriptors}
 
 struct IdePluginManifestProbe:
     entry_count: i64
@@ -65,3 +67,21 @@ fn ide_plugin_manifest_validate(entries: [PluginEntry]) -> text:
 
 fn ide_plugin_manifest_is_valid() -> bool:
     ide_plugin_manifest_validate(ide_plugin_entries()) == ""
+
+# Project IDE plugin manifest entries into the shared Code Mode catalog as
+# dormant EditorHost ReadOnly descriptors without activating any extension.
+pub fn ide_plugin_code_mode_catalog(workspace_handle: text) -> ToolCatalogSnapshotV1:
+    val ws = if workspace_handle != "": workspace_handle else: "ws:ide"
+    var descriptors: [ToolDescriptorV1] = []
+    for entry in ide_plugin_entries():
+        for fn_name in entry.functions:
+            if fn_name != "":
+                descriptors.push(cm_descriptor_from_extension_command(
+                    entry.name,
+                    "editor_host",
+                    fn_name,
+                    "IDE plugin " + entry.name + " (" + entry.library + "): " + fn_name,
+                    "ide",
+                    false
+                ))
+    cm_catalog_from_plugin_descriptors("ide-plugin-manifest-v1", ws, descriptors)
