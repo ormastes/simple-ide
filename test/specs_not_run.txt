@@ -26,13 +26,10 @@ test/01_unit/app/office/calc_cli_spec.spl | not yet run natively
 test/01_unit/app/office/calc_csv_roundtrip_spec.spl | not yet run natively
 test/01_unit/app/office/calc_slides_lossy_save_spec.spl | not yet run natively
 test/01_unit/app/office/chart_gui_view_spec.spl | not yet run natively
-test/01_unit/app/office/counter_route_spec.spl | not yet run natively
 test/01_unit/app/office/cursor_hidden_row_invariant_spec.spl | not yet run natively
 test/01_unit/app/office/docx_image_restore_jit_spec.spl | not yet run natively
-test/01_unit/app/office/erp_bridge_spec.spl | not yet run natively
 test/01_unit/app/office/file_formats_spec.spl | not yet run natively
 test/01_unit/app/office/fods_styles_spec.spl | not yet run natively
-test/01_unit/app/office/office_suite_spec.spl | not yet run natively
 test/01_unit/app/office/pivot_gui_view_spec.spl | not yet run natively
 test/01_unit/app/office/plugins_spec.spl | not yet run natively
 test/01_unit/app/office/pocket/pocket_suite_spec.spl | not yet run natively
