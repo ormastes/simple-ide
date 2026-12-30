@@ -122,6 +122,17 @@ run)
     examples=$(sed -n 's/^src.* specs, \([0-9][0-9]*\) examples$/\1/p' "$tmp/made")
     [ "${examples:-0}" -gt 0 ] || { echo "ERROR: no examples in group $part" >&2; exit 2; }
     case $part in gui | desktop | documents) parts=src/native_specs/$name ;; *) parts= ;; esac
+    # The packed shader tables (pack_spirv_tables.shs) must decode to their old bytes.
+    if [ -n "$parts" ]; then
+        shaders=src/native_specs/shaders
+        for show in "$shaders"/show*.spl; do
+            build "$show" "build/$(basename "$show" .spl)"
+            "./build/$(basename "$show" .spl)" >> "$tmp/shaders"
+        done
+        sort "$shaders/want" > "$tmp/want"
+        sort "$tmp/shaders" | diff "$tmp/want" - || { echo "::error::a packed shader table decodes to other bytes"; exit 1; }
+        echo "Packed shader tables: $(wc -l < "$tmp/want") shaders decode to their old bytes in native code"
+    fi
     build "src/native_specs/$name/main.spl" "build/$name" "$parts"
     rc=0
     timeout 900 "./build/$name" > "build/$name.out" 2>&1 || rc=$?

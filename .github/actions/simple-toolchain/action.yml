@@ -47,6 +47,7 @@ runs:
         done
         # Links to folders outside the sparse checkout lead nowhere.
         find _simple_stdlib/src -xtype l -print -delete
+        sh scripts/pack_spirv_tables.shs _simple_stdlib
         cp -RL --update=none _simple_stdlib/src/lib/. src/lib/
         cp -RL --update=none _simple_stdlib/src/app/. src/app/
         mkdir -p tools/electron-shell
