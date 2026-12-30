@@ -390,7 +390,7 @@ pub fn parse_plan(body: text) -> Project?:
 fn addr_text(a: EmailAddress) -> text:
     if a.name == "": a.address else: a.name + " <" + a.address + ">"
 
-fn addr_list(list: [EmailAddress]) -> text:
+pub fn addr_list(list: [EmailAddress]) -> text:
     var out: [text] = []
     for a in list:
         out.push(addr_text(a))

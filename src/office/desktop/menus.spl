@@ -37,7 +37,7 @@ pub fn menu_items(app: text, name: text) -> [text]:
         ]
         "Design" => design_menu()
         "Message" => [
-            "New message|compose|Cmd N", "Reply|reply|Cmd R", "Forward|forward|", "-",
+            "New message|compose|Cmd N", "Reply|reply|Cmd R", "Forward|forward|", "Edit draft|draft-edit|", "-",
             "Get mail|mail-get|", "Send Outbox|mail-flush|", "Mail account...|mail-account|", "-",
             "Star|star|", "Mark as unread|unread|", "-", "Move to Inbox|mail-inbox|", "Delete|mail-del|Del"
         ]

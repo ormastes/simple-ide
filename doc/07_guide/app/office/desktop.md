@@ -33,6 +33,8 @@ The app holds one program. The window, Finder and the terminal command all start
 ```bash
 ln -s "/Applications/Simple Office.app/Contents/Resources/bin/simple-calc" /usr/local/bin/simple-calc
 simple-calc --mode=tui budget.xlsx        # also gui, cli, web, render
+# simple-word, simple-slides, simple-mail and simple-planner are next to it.
+# They open the window; simple-word and simple-slides also take --mode=cli.
 ```
 
 In Finder, **Open With** offers the app for xlsx, ods, csv, docx, odt, md and
@@ -156,6 +158,12 @@ at or after the text of the item above it.
 A document with tracked changes shows new text green and underlined, and deleted
 text red and struck out. The Insert menu accepts or rejects the change at the
 cursor, or all of them. Word does not record new edits as tracked changes.
+
+## Drafts
+
+Save draft keeps the message in Drafts. Edit, on a message in Drafts or the
+Outbox, opens it again with its addresses and files; saving or sending replaces
+the older text, and Discard leaves it as it was.
 
 ## Mail attachments
 
