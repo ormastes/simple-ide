@@ -6,22 +6,12 @@
 
 use std.nogc_sync_mut.io.tcp.{TcpStream}
 use std.tmux.{
-    tmux_capture_pane, tmux_send_keys, tmux_send_text, tmux_send_enter,
-    tmux_server_running, tmux_list_sessions, tmux_list_panes
+    tmux_capture_pane, tmux_server_running, tmux_list_sessions, tmux_list_panes
 }
-use app.ui.web.async_ws.{read_ws_frame}
+use app.llm_dashboard.gui.terminal_relay.{TerminalTarget, relay_terminal_frames}
 use app.ui.web.tls_serve_loop.{ConnStream}
 use app.ui.web.ws_handler.{extract_ws_key, compute_ws_accept, send_ws_text, escape_json_string}
 use std.text.{to_int_or}
-
-# =========================================================================
-# Terminal Target
-# =========================================================================
-
-struct TerminalTarget:
-    session: text
-    window_index: i64
-    pane_index: i64
 
 # =========================================================================
 # Terminal WebSocket Handler
@@ -62,45 +52,6 @@ fn handle_terminal_ws(stream: TcpStream, headers: text, query: text):
     send_ws_text(ConnStream.from_tcp(stream), info_msg)
 
     relay_terminal_frames(stream, target, initial.content)
-
-fn relay_terminal_frames(stream: TcpStream, target: TerminalTarget, shown: text):
-    """Send the keystrokes from the browser to tmux until the connection ends."""
-    # Without a read limit a missing frame is the end of the connection, never a late one.
-    stream.wait_for_messages()
-    var last_content = shown
-    loop:
-        match read_ws_frame(stream):
-            Some(frame_data):
-                if frame_data == "":
-                    break
-                val msg_type = _extract_field(frame_data, "type")
-
-                if msg_type == "key":
-                    val key_val = _extract_field(frame_data, "key")
-                    if key_val != "":
-                        tmux_send_keys(target.session, target.window_index, target.pane_index, key_val)
-
-                elif msg_type == "text":
-                    val text_val = _extract_field(frame_data, "text")
-                    if text_val != "":
-                        tmux_send_text(target.session, target.window_index, target.pane_index, text_val)
-
-                elif msg_type == "enter":
-                    tmux_send_enter(target.session, target.window_index, target.pane_index)
-
-                elif msg_type == "refresh":
-                    pass_dn
-
-                # After any input, capture and send updated content
-                val updated = tmux_capture_pane(target.session, target.window_index, target.pane_index)
-                if updated.content != last_content:
-                    last_content = updated.content
-                    val esc = escape_json_string(updated.content)
-                    val update_msg = "{\"type\": \"output\", \"content\": \"{esc}\", \"rows\": {updated.rows}}"
-                    send_ws_text(ConnStream.from_tcp(stream), update_msg)
-
-            None:
-                break
 
 # =========================================================================
 # Terminal Panel HTML
@@ -310,38 +261,3 @@ fn parse_terminal_query(query: text) -> TerminalTarget:
         window_index: window_index,
         pane_index: pane_index
     )
-
-# =========================================================================
-# JSON Field Extraction (internal)
-# =========================================================================
-
-fn _extract_field(json: text, field: text) -> text:
-    val search = "\"{field}\""
-    val idx = json.find(search)
-    if idx < 0:
-        return ""
-
-    var pos = idx + search.len()
-    while pos < json.len() and json[pos] != ":":
-        pos = pos + 1
-    pos = pos + 1
-
-    while pos < json.len() and (json[pos] == " " or json[pos] == "\t"):
-        pos = pos + 1
-
-    if pos >= json.len() or json[pos] != "\"":
-        return ""
-    pos = pos + 1
-
-    var value = ""
-    while pos < json.len() and json[pos] != "\"":
-        val ch = json[pos]
-        if ch == "\\":
-            pos = pos + 1
-            if pos < json.len():
-                value = "{value}{json[pos]}"
-        else:
-            value = "{value}{ch}"
-        pos = pos + 1
-
-    return value
