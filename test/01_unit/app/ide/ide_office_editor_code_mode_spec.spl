@@ -1,0 +1,241 @@
+# Purpose and audience: executable specification evidence for the owning engineering team.
+# @req REQ-SSPEC-UNIT
+#
+# IDE, Office, and Editor MCP Code Mode integration spec.
+#
+# Verifies that IDE plugin manifest entries, Office plugin registrations, and
+# Editor MCP tool definitions project cleanly into the shared SDK Code Mode
+# catalog (`std.common.code_mode.*`) with dormant read-only plugin descriptors,
+# typed required/optional parameters, accurate read-only vs mutating metadata,
+# and working `cm_catalog_search` / `cm_catalog_describe` discovery.
+
+use std.spec
+use std.spec.step
+use std.common.code_mode.contracts.{
+    CODE_MODE_SCHEMA_VERSION_V1,
+    ToolEffectClass, ToolApprovalClass, ToolPlacement, ToolResultErrorClass,
+    cm_effect_name, cm_approval_name, cm_placement_name
+}
+use std.common.code_mode.catalog.{
+    cm_catalog_find, cm_catalog_search, cm_catalog_describe,
+    cm_catalog_filter_authorized
+}
+use app.ide.plugin_manifest.{ide_plugin_entries, ide_plugin_code_mode_catalog}
+use app.office.plugins.{office_plugin_entries, office_plugin_code_mode_catalog}
+use app.editor.mcp_tools.{editor_mcp_tools, editor_mcp_tools_code_mode_snapshot}
+
+describe "IDE plugin manifest Code Mode catalog":
+    it "projects all IDE plugin functions as dormant read-only EditorHost descriptors":
+        # @req REQ-SSPEC-UNIT
+        step("Build IDE plugin Code Mode catalog snapshot")
+        val snap = ide_plugin_code_mode_catalog("ws:ide-test")
+        var expected_count: i64 = 0
+        for entry in ide_plugin_entries():
+            expected_count = expected_count + entry.functions.len()
+
+        expect(snap.schema_version).to_equal(CODE_MODE_SCHEMA_VERSION_V1)
+        expect(snap.workspace_handle).to_equal("ws:ide-test")
+        expect(snap.descriptors.len()).to_equal(expected_count)
+        expect(snap.descriptors.len() > 0).to_equal(true)
+        expect(snap.alias_collisions.len()).to_equal(0)
+        expect(snap.revision).to_start_with("rev:ide-plugin-manifest-v1:")
+
+        var all_dormant_ro_editor = true
+        for d in snap.descriptors:
+            if not d.read_only:
+                all_dormant_ro_editor = false
+            if cm_effect_name(d.effect) != "read_only":
+                all_dormant_ro_editor = false
+            if cm_approval_name(d.approval) != "auto_read_only":
+                all_dormant_ro_editor = false
+            if cm_placement_name(d.placement) != "editor_host":
+                all_dormant_ro_editor = false
+            var has_dormant = false
+            for t in d.tags:
+                if t == "dormant":
+                    has_dormant = true
+            if not has_dormant:
+                all_dormant_ro_editor = false
+        expect(all_dormant_ro_editor).to_equal(true)
+
+    it "defaults empty workspace handle and supports cm_catalog_search and cm_catalog_describe":
+        # @req REQ-SSPEC-UNIT
+        step("Search and describe IDE plugin descriptors")
+        val snap = ide_plugin_code_mode_catalog("")
+        expect(snap.workspace_handle).to_equal("ws:ide")
+
+        val search = cm_catalog_search(snap, "sheets", "ide_sheets", "", 10)
+        expect(search.total_matches).to_equal(2)
+        expect(search.hits.len()).to_equal(2)
+        expect(search.catalog_revision).to_equal(snap.revision)
+
+        val first_op = search.hits[0].operation_id
+        val described = cm_catalog_describe(snap, [first_op], snap.revision)
+        expect(described.ok).to_equal(true)
+        expect(described.entries.len()).to_equal(1)
+        expect(described.missing_ids.len()).to_equal(0)
+        expect(described.entries[0].effect).to_equal("read_only")
+        expect(described.entries[0].placement).to_equal("editor_host")
+        expect(described.entries[0].simple_signature).to_contain("fn ")
+
+        val stale = cm_catalog_describe(snap, [first_op], "rev:stale:0")
+        expect(stale.ok).to_equal(false)
+        expect(stale.error_class).to_equal(ToolResultErrorClass.StaleCatalog)
+
+describe "Office plugin Code Mode catalog":
+    it "projects office-word, office-ppt, and office-excel as dormant read-only descriptors":
+        # @req REQ-SSPEC-UNIT
+        step("Build Office plugin Code Mode catalog snapshot")
+        val snap = office_plugin_code_mode_catalog("ws:office-test")
+        var expected_count: i64 = 0
+        for entry in office_plugin_entries():
+            expected_count = expected_count + entry.functions.len()
+
+        expect(snap.schema_version).to_equal(CODE_MODE_SCHEMA_VERSION_V1)
+        expect(snap.workspace_handle).to_equal("ws:office-test")
+        expect(snap.descriptors.len()).to_equal(expected_count)
+        expect(snap.descriptors.len() >= 3).to_equal(true)
+        expect(snap.alias_collisions.len()).to_equal(0)
+
+        var saw_word = false
+        var saw_ppt = false
+        var saw_excel = false
+        var all_dormant_ro = true
+        for d in snap.descriptors:
+            if d.namespace_alias == "office_word":
+                saw_word = true
+            elif d.namespace_alias == "office_ppt":
+                saw_ppt = true
+            elif d.namespace_alias == "office_excel":
+                saw_excel = true
+            if not d.read_only or cm_effect_name(d.effect) != "read_only":
+                all_dormant_ro = false
+            if cm_approval_name(d.approval) != "auto_read_only":
+                all_dormant_ro = false
+            var has_dormant = false
+            for t in d.tags:
+                if t == "dormant":
+                    has_dormant = true
+            if not has_dormant:
+                all_dormant_ro = false
+
+        expect(saw_word).to_equal(true)
+        expect(saw_ppt).to_equal(true)
+        expect(saw_excel).to_equal(true)
+        expect(all_dormant_ro).to_equal(true)
+
+    it "supports cm_catalog_search and cm_catalog_describe over office plugins":
+        # @req REQ-SSPEC-UNIT
+        step("Search and describe Office plugin descriptors")
+        val snap = office_plugin_code_mode_catalog("")
+        expect(snap.workspace_handle).to_equal("ws:office")
+
+        val excel_hits = cm_catalog_search(snap, "formula", "office_excel", "", 10)
+        expect(excel_hits.total_matches >= 1).to_equal(true)
+        expect(excel_hits.hits[0].namespace_alias).to_equal("office_excel")
+        expect(excel_hits.hits[0].effect).to_equal("read_only")
+
+        val word_hits = cm_catalog_search(snap, "render", "office_word", "", 10)
+        expect(word_hits.total_matches >= 1).to_equal(true)
+
+        val op_ids = [excel_hits.hits[0].operation_id, word_hits.hits[0].operation_id]
+        val desc = cm_catalog_describe(snap, op_ids, snap.revision)
+        expect(desc.ok).to_equal(true)
+        expect(desc.entries.len()).to_equal(2)
+        expect(desc.entries[0].simple_example).to_contain("use tools.")
+
+describe "Editor MCP tools Code Mode snapshot":
+    it "projects every editor_mcp_tools() entry without alias collisions":
+        # @req REQ-SSPEC-UNIT
+        step("Build Editor MCP Code Mode snapshot")
+        val defs = editor_mcp_tools()
+        val snap = editor_mcp_tools_code_mode_snapshot()
+
+        expect(snap.schema_version).to_equal(CODE_MODE_SCHEMA_VERSION_V1)
+        expect(snap.descriptors.len()).to_equal(defs.len())
+        expect(snap.descriptors.len() > 0).to_equal(true)
+        expect(snap.alias_collisions.len()).to_equal(0)
+        expect(snap.revision).to_start_with("rev:editor-mcp-tools-v1:")
+
+    it "classifies read-only and mutating editor tools accurately":
+        # @req REQ-SSPEC-UNIT
+        step("Verify read-only vs mutating classification and authorization filtering")
+        val snap = editor_mcp_tools_code_mode_snapshot()
+
+        val read_only_tools = [
+            "editor.read_buffer",
+            "editor.open_file",
+            "editor.search",
+            "editor.diagnostics",
+            "editor.goto_definition",
+            "editor.wiki_tasks",
+            "editor.wiki_daily_note"
+        ]
+        for name in read_only_tools:
+            match cm_catalog_find(snap, name):
+                case Some(d):
+                    expect(d.read_only).to_equal(true)
+                    expect(cm_effect_name(d.effect)).to_equal("read_only")
+                    expect(cm_approval_name(d.approval)).to_equal("auto_read_only")
+                case None:
+                    expect(name).to_equal("found")
+
+        val mutating_tools = [
+            "editor.edit",
+            "editor.run_command",
+            "editor.lsp_rename",
+            "editor.lsp_formatting",
+            "editor.lsp_range_formatting",
+            "editor.wiki_set_property",
+            "editor.wiki_create_note",
+            "editor.wiki_attachment_insert",
+            "editor.wiki_template_insert",
+            "editor.wiki_daily_note_create"
+        ]
+        for name in mutating_tools:
+            match cm_catalog_find(snap, name):
+                case Some(d):
+                    expect(d.read_only).to_equal(false)
+                    expect(cm_effect_name(d.effect)).to_equal("mutating")
+                    expect(cm_approval_name(d.approval)).to_equal("explicit_approval")
+                case None:
+                    expect(name).to_equal("found")
+
+        val ro_snap = cm_catalog_filter_authorized(snap, ["workspace_read"], false)
+        expect(ro_snap.descriptors.len()).to_equal(snap.descriptors.len() - mutating_tools.len())
+
+    it "projects typed required/optional parameters and supports search and describe":
+        # @req REQ-SSPEC-UNIT
+        step("Verify typed parameter projection, cm_catalog_search, and cm_catalog_describe")
+        val snap = editor_mcp_tools_code_mode_snapshot()
+
+        val search = cm_catalog_search(snap, "wiki_vault_tasks", "editor", "", 10)
+        expect(search.total_matches >= 1).to_equal(true)
+        expect(search.hits[0].tool_name).to_equal("editor.wiki_vault_tasks")
+
+        val desc = cm_catalog_describe(
+            snap,
+            ["editor.wiki_vault_tasks", "editor.wiki_set_property", "editor.read_buffer", "editor.nonexistent"],
+            snap.revision
+        )
+        expect(desc.ok).to_equal(true)
+        expect(desc.entries.len()).to_equal(3)
+        expect(desc.missing_ids.len()).to_equal(1)
+        expect(desc.missing_ids[0]).to_equal("editor.nonexistent")
+
+        # editor.wiki_vault_tasks has required root: text and optional checked: bool
+        expect(desc.entries[0].simple_signature).to_contain("root: text")
+        expect(desc.entries[0].simple_signature).to_contain("checked: bool?")
+        expect(desc.entries[0].input_schema_json).to_contain("\"boolean\"")
+        expect(desc.entries[0].input_schema_json).to_contain("\"required\":[\"root\"]")
+
+        # editor.wiki_set_property has required path, key, value and mutating effect
+        expect(desc.entries[1].effect).to_equal("mutating")
+        expect(desc.entries[1].simple_signature).to_contain("path: text")
+        expect(desc.entries[1].simple_signature).to_contain("key: text")
+        expect(desc.entries[1].simple_signature).to_contain("value: text")
+        expect(desc.entries[1].input_schema_json).to_contain("\"required\":[\"path\",\"key\",\"value\"]")
+
+        # editor.read_buffer has no params
+        expect(desc.entries[2].effect).to_equal("read_only")
+        expect(desc.entries[2].input_schema_json).to_contain("\"required\":[]")
