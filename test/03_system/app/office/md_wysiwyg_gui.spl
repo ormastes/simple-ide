@@ -8,7 +8,7 @@
 #
 # Run (window):
 #   SIMPLE_GUI=1 SIMPLE_TIMEOUT_SECONDS=0 scripts/macos-gui-run.shs \
-#     src/app/office/md_wysiwyg_gui.spl doc.md
+#     test/03_system/app/office/md_wysiwyg_gui.spl doc.md
 # Headless: drop SIMPLE_GUI / use bin/simple run.
 
 use std.gc_async_mut.gpu.browser_engine.simple_web_renderer.{
