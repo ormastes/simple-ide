@@ -17,6 +17,12 @@
 
 use app.plugin.registry.{PluginEntry, plugin_entry_new, plugin_manifest_to_text, parse_plugin_manifest_text}
 use std.editor.extensions.builtin.index.{builtin_manifest_providers}
+use std.common.code_mode.contracts.{ToolDescriptorV1, ToolCatalogSnapshotV1}
+use std.common.code_mode.plugin_adapter.{
+    cm_plugin_tool_contribution_new,
+    cm_descriptor_from_plugin_contribution,
+    cm_catalog_from_plugin_descriptors
+}
 
 # A snapshot of the office plugin manifest for verification / display.
 struct OfficePluginProbe:
@@ -91,3 +97,23 @@ fn office_plugin_validate(entries: [PluginEntry]) -> text:
 fn office_plugin_is_valid() -> bool:
     """Whether the office plugin manifest is well-formed."""
     office_plugin_validate(office_plugin_entries()) == ""
+
+pub fn office_plugin_code_mode_catalog(workspace_handle: text) -> ToolCatalogSnapshotV1:
+    """Project the registered office plugins (office-word, office-ppt,
+    office-excel) into the shared Code Mode catalog as dormant read-only
+    render and formula evaluation descriptors without activating any plugin."""
+    val ws = if workspace_handle != "": workspace_handle else: "ws:office"
+    var descriptors: [ToolDescriptorV1] = []
+    for entry in office_plugin_entries():
+        for fn_name in entry.functions:
+            if fn_name != "":
+                val contrib = cm_plugin_tool_contribution_new(
+                    fn_name,
+                    fn_name,
+                    entry.name,
+                    "Office plugin " + entry.name + " (" + entry.library + "): " + fn_name,
+                    "read_only",
+                    entry.library + "." + fn_name
+                )
+                descriptors.push(cm_descriptor_from_plugin_contribution(entry.name, contrib))
+    cm_catalog_from_plugin_descriptors("office-plugins-v1", ws, descriptors)

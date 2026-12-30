@@ -41,6 +41,13 @@ if [ -z "$BIN" ]; then
         tail -n 20 "$WORK/build.log" >&2; echo "FAIL — office program; log: $WORK/build.log" >&2; exit 1; }
 fi
 
+# The compiler (v1.0.1) frees a list right after slicing or copying it when the
+# list is not used again; the slice then reads freed text. Loop by index instead.
+freed=$(otool -tV "$BIN" | awk '
+    /^_/ { fn = $1; prev = ""; next }
+    /\tbl\t_rt_/ { if ($NF == "_rt_array_free_deep" && prev ~ /^_rt_(slice|array_copy)$/ && fn ~ /office/) print fn; prev = $NF }')
+[ -z "$freed" ] || { echo "FAIL — reads a list after it is freed: $freed" >&2; exit 1; }
+
 APP="$OUT/Simple Office.app"
 rm -rf "$APP"
 C="$APP/Contents"

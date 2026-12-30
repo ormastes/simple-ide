@@ -1475,7 +1475,7 @@ fn _office_chart_stem(path: text) -> text:
     val parts = base.split(".")
     if parts.len() <= 1:
         return base
-    parts[0:parts.len() - 1].join(".")
+    base.slice(0, base.byte_len() - parts[parts.len() - 1].byte_len() - 1)
 
 fn _chart_split_columns(range_a1: text) -> [text]:
     """Split a two-column A1 range into [first-column-range, second-column-range]."""
@@ -1807,8 +1807,9 @@ fn _load_slide_cli_source(source: text) -> Slide:
     val decoded = _decode_office_cli_text(source)
     val entries = decoded.split(";")
     var offset: i32 = 0
-    for entry in entries:
-        val trimmed = entry.trim()
+    # By index: a slice of a list that is not used again loses its text in compiled builds.
+    for i in 0..entries.len():
+        val trimmed = entries[i].trim()
         if trimmed.len() > 0:
             val parts = trimmed.split("=")
             if parts.len() >= 2:

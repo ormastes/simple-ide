@@ -42,9 +42,33 @@ check() { # <name> <keys> <expected CSV, ";" for a newline> [args]
   fi
   checked=$((checked + 1))
 }
+# Saving puts the edited sheet back into its workbook, or refuses.
+here="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+save() { expect "$dir/keys.exp" "$bin" "$1" 'vvvvxaq~sq' || { echo "FAIL — $1: exit $?"; exit 1; }; checked=$((checked + 1)); }
+cp "$here/fixtures/two_sheets.xlsx" "$dir/two.xlsx"; save "$dir/two.xlsx"
+case "$(unzip -p "$dir/two.xlsx" xl/workbook.xml xl/worksheets/sheet1.xml xl/worksheets/sheet2.xml xl/styles.xml)" in
+  *'name="Sheet2"'*xaq*' s="1"'*'<b/>'*) ;;
+  *) echo "FAIL — saving two_sheets.xlsx lost a sheet, the bold cell or the edit"; exit 1 ;;
+esac
+mkdir "$dir/ods"
+printf '<x><table:table a=""></table:table><table:table b=""></table:table></x>' > "$dir/ods/content.xml"
+(cd "$dir/ods" && zip -q0 ../two.ods content.xml)
+printf 'not a workbook' > "$dir/broken.xlsx"
+# Merged cells, which Sheets cannot keep.
+mkdir "$dir/merged"
+(cd "$dir/merged" && unzip -q "$here/fixtures/two_sheets.xlsx" &&
+  sed 's#</sheetData>#</sheetData><mergeCells count="1"><mergeCell ref="C1:D1"/></mergeCells>#' xl/worksheets/sheet1.xml > new && mv new xl/worksheets/sheet1.xml && zip -qr0 ../merged.xlsx .)
+for f in two.ods broken.xlsx merged.xlsx; do
+  cp "$dir/$f" "$dir/before"; save "$dir/$f"
+  cmp -s "$dir/before" "$dir/$f" || { echo "FAIL — $f was overwritten"; exit 1; }
+done
 port="${CALC_CHECK_PORT:-38190}"
 check "quit keeps the file" 'q' 'item,qty;pen,2;'
 check "edit, save, quit" 'vvxaq~sq' 'item,qty;pen,2;xaq,'
 check "access: quit keeps the file" 'q' 'item,qty;pen,2;' --ui-access-port "$port"
 check "access: edit, save, quit" 'vv~squid~>~=B2+3~sq' 'item,qty;pen,2;squid,5' --ui-access-port "$((port + 1))"
+# A Word table read back from the file.
+printf '# T\n\n| Name | Qty |\n| --- | --- |\n| Pen | 12 |\n' > "$dir/t.md"
+"$bin" convert word "$dir/t.md" "$dir/t.docx" >/dev/null && "$bin" convert word "$dir/t.docx" "$dir/back.md" >/dev/null
+grep -q '| Pen | 12 |' "$dir/back.md" || { echo "FAIL — a Word table came back empty"; exit 1; }
 echo "PASS — $checked terminal session(s) checked"
