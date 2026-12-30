@@ -1,0 +1,15 @@
+#!/bin/sh
+# process_run_timeout of the pinned library starts nothing on Ubuntu (dash: "exec: --:
+# not found"). This takes the one file that ormastes/simple d050f956639 corrected.
+# Stops when the library holds another version of the file than the one corrected here:
+# a newer library must not get this older file. Then remove this script and its calls.
+# usage: sh scripts/ci/library_fix.shs <checkout of ormastes/simple>
+set -eu
+file=src/lib/nogc_sync_mut/io/process_ops.spl
+from=380adf77b91b007fbf138d9b844ebc8422d310c7
+fix=d050f9566397a16b93be96c17631aac2c3e2858a
+has=$(git -C "$1" rev-parse "HEAD:$file")
+[ "$has" = "$from" ] || { echo "::error::$file of the library is $has, this fix is for $from: remove scripts/ci/library_fix.shs if the library has $fix"; exit 1; }
+git -C "$1" fetch -q --depth 1 origin "$fix"
+git -C "$1" checkout -q "$fix" -- "$file"
+echo "$file is the one of $fix"
