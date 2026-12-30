@@ -77,7 +77,8 @@ build() { # <source> <binary> [directory of the program]
     kill "$watch"
     [ "$built" -eq 0 ] && [ -x "$2" ] || {
         echo "::error::$1 does not build (exit $built)"; progress "$2.log" "?"
-        grep -E 'rror' "$2.log" | tail -n 40; return 1; }
+        grep -E 'rror' "$2.log" | grep -v bootstrap-error-count | tail -n 40
+        echo "Last lines of the build log:"; tail -n 25 "$2.log" | cut -c 1-400; return 1; }
 }
 
 case ${1:-} in
