@@ -45,6 +45,12 @@ runs:
       shell: bash
       run: |
         set -eu
+        # process_run_timeout of the pinned library starts nothing on Ubuntu (dash:
+        # "exec: --: not found"). This takes the one corrected file. Remove it when
+        # the library moves to a commit that contains d050f956639.
+        fix=d050f9566397a16b93be96c17631aac2c3e2858a
+        git -C _simple_stdlib fetch -q --depth 1 origin "$fix"
+        git -C _simple_stdlib checkout -q "$fix" -- src/lib/nogc_sync_mut/io/process_ops.spl
         mkdir -p src/lib src/app
         for dir in src/*/; do
           name=$(basename "$dir")
