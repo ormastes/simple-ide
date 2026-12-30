@@ -7,7 +7,8 @@ use app.office.desktop.state.{OfficeNativeState, OfficeNativeFrame, new_state, o
 use app.office.desktop.render.{render, word_count}
 use app.office.desktop.input.{flush_ime, press, drag, release, scroll, key, reveal_caret, enter_key, tab_key, erase_key}
 use app.office.desktop.commands.{run_command, run_mail_job}
-use app.office.desktop.files.{load_settings, app_for_path}
+use app.office.file_types.{app_for_path}
+use app.office.desktop.files.{load_settings}
 use app.office.desktop.geometry.{caret_box}
 use app.office.sheets.cell.{cell_display_text}
 use nogc_sync_mut.ui.studio_text_buffer.{stb_clamp, stb_cp_len}
