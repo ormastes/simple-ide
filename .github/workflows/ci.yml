@@ -255,6 +255,14 @@ jobs:
               [ "$killed" = 0 ] || echo "::error::$killed processes were stopped: the group needs more than 13 GB of memory and 20 GB of swap"
               exit "$rc"' sh ${{ matrix.group }}
 
+      - name: Keep the whole build log of a failed group
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log-${{ matrix.group }}
+          path: build/*.log
+          retention-days: 7
+
   tauri-mobile-rust-test:
     name: Tauri 2.0 Mobile Rust Library Tests
     # The runners are shared with the other repositories of the account: one
