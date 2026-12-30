@@ -35,7 +35,7 @@ LC_ALL=C comm -23 "$tmp/all" "$tmp/listed" > "$tmp/run"
 groups="sheets office parts gui desktop ide documents"
 group_of() { # <spec>
     case $1 in
-        */ide_paint_* | */ide_ime_drag_clipboard_spec.spl | */simple_ide_gui_*) echo documents ;;
+        */ide_paint_* | */ide_scene_viewport_spec.spl | */ide_ime_drag_clipboard_spec.spl | */simple_ide_gui_*) echo documents ;;
         */ide_sheets_harden_spec.spl) echo sheets ;;
         */mobile_gui/*) echo ide ;;
         */office/desktop/* | */formula_essentials_spec.spl | */mail/transport_spec.spl | \
@@ -51,16 +51,33 @@ group_of() { # <spec>
     esac
 }
 
+# One line on how far the compiler is: a build that is cut off says where it stood.
+progress() { # <log of the build> <minutes>
+    group=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)
+    echo "$(date -u +%T) build after $2 min: $(awk '
+        /^\[file-worker\] unit picked=/ { split($3, n, "="); parts++; begun += n[2] }
+        /^\[file-worker\] unit-dispatch total=/ { split($3, n, "="); total = n[2] }
+        /^\[build\] phase=/ { last = $2; for (i = 3; i <= NF; i++) if ($i ~ /^(done|total|current)=/) last = last " " $i }
+        END { if (parts) printf "%d of %d modules begun in %d parts; ", begun, total, parts; print last }' "$1")"
+    [ ! -r "$group/memory.current" ] || echo "    memory $(($(cat "$group/memory.current") / 1048576)) MB, swap $(($(cat "$group/memory.swap.current") / 1048576)) MB, waiting for memory: $(sed -n 's/^full //p' "$group/memory.pressure")"
+}
+
 build() { # <source> <binary> [directory of the program]
     mkdir -p build; rm -f "$2"
+    : > "$2.log"
+    (minutes=0; while sleep 180 >/dev/null 2>&1; do minutes=$((minutes + 3)); progress "$2.log" "$minutes"; done) &
+    watch=$!; built=0
     # When memory runs out, the kernel stops the compiler and not the runner.
     # With a directory, native-build compiles in small parts. The programs that
     # load the graphics modules need this: `compile` takes more than 29 GB.
     (echo 1000 > /proc/self/oom_score_adj
-     [ -z "${3:-}" ] || exec env -u SIMPLE_BINARY -u SIMPLE_BIN timeout 9000 "$SIMPLE_BIN" native-build --jobs 2 \
+     [ -z "${3:-}" ] || exec env -u SIMPLE_BINARY -u SIMPLE_BIN timeout 18000 "$SIMPLE_BIN" native-build --jobs 2 \
          --source "$3" --source src/lib --source src/app --entry "$1" -o "$2"
-     exec timeout 9000 "$SIMPLE_BIN" compile "$1" --format=native -o "$2") >"$2.log" 2>&1 && [ -x "$2" ] || {
-        echo "::error::$1 does not build (exit $?)"; grep -E 'rror' "$2.log" | tail -n 40; return 1; }
+     exec timeout 18000 "$SIMPLE_BIN" compile "$1" --format=native -o "$2") >"$2.log" 2>&1 || built=$?
+    kill "$watch"
+    [ "$built" -eq 0 ] && [ -x "$2" ] || {
+        echo "::error::$1 does not build (exit $built)"; progress "$2.log" "?"
+        grep -E 'rror' "$2.log" | tail -n 40; return 1; }
 }
 
 case ${1:-} in
@@ -104,7 +121,7 @@ run)
     cat "$tmp/made"
     examples=$(sed -n 's/^src.* specs, \([0-9][0-9]*\) examples$/\1/p' "$tmp/made")
     [ "${examples:-0}" -gt 0 ] || { echo "ERROR: no examples in group $part" >&2; exit 2; }
-    case $part in gui | desktop | ide | documents) parts=src/native_specs/$name ;; *) parts= ;; esac
+    case $part in gui | desktop | documents) parts=src/native_specs/$name ;; *) parts= ;; esac
     build "src/native_specs/$name/main.spl" "build/$name" "$parts"
     rc=0
     timeout 900 "./build/$name" > "build/$name.out" 2>&1 || rc=$?

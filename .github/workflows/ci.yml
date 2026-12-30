@@ -200,7 +200,7 @@ jobs:
   native-specs:
     name: Specs (${{ matrix.group }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 350
     strategy:
       fail-fast: false
       matrix:
