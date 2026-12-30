@@ -50,6 +50,12 @@ fn _say(bench: Bench, words: text) -> text:
 fn _view(bench: Bench) -> PaintView:
     bench.paints.active(bench.session).unwrap()
 
+# The picture on the screen, or no pixels when none is open.
+fn _shown(bench: Bench) -> [u32]:
+    match bench.paints.active(bench.session):
+        case Some(view): paint_image(view)
+        case None: []
+
 # Canvas position of a pixel's centre.
 fn _at(x: i64, y: i64) -> SkPoint:
     SkPoint(x: x.to_f64() + 0.5, y: y.to_f64() + 0.5)
@@ -89,19 +95,19 @@ describe "paint documents of a session":
     it "paints exactly the pixels under a pencil stroke, and keeps them over save and reopen":
         val bench = _open("pencil")
         _act(bench, PENCIL_LINE)
-        expect(_differs(paint_image(_view(bench)), BLACK, WHITE, _on_line)).to_equal("")
+        expect(_differs(_shown(bench), BLACK, WHITE, _on_line)).to_equal("")
         expect(bench.session.active_buffer().dirty).to_equal(true)
         expect(bench.paints.save(bench.session)).to_equal("saved")
         expect(bench.session.active_buffer().dirty).to_equal(false)
         val again = _reopen(bench.path)
-        expect(_differs(paint_image(_view(again)), BLACK, WHITE, _on_line)).to_equal("")
+        expect(_differs(_shown(again), BLACK, WHITE, _on_line)).to_equal("")
         file_delete(bench.path)
 
     it "paints a round brush within its radius, in its colour and size":
         val bench = _open("brush")
         _act(bench, [PaintAction.Tool(tool: DrawingTool.BrushTool), PaintAction.Color(word: 4278190335),
             PaintAction.Size(pixels: 6.0), PaintAction.Press(at: _at(10, 10)), PaintAction.Release])
-        val image = paint_image(_view(bench))
+        val image = _shown(bench)
         var wrong = ""
         for y in 0..HIGH:
             for x in 0..WIDE:
@@ -134,10 +140,10 @@ describe "paint documents of a session":
     it "fills and erases":
         val bench = _open("erase")
         _act(bench, [PaintAction.Color(word: 4278190335), PaintAction.Fill])
-        expect(_differs(paint_image(_view(bench)), RED, WHITE, \x, y: true)).to_equal("")
+        expect(_differs(_shown(bench), RED, WHITE, \x, y: true)).to_equal("")
         _act(bench, [PaintAction.Tool(tool: DrawingTool.EraserTool), PaintAction.Size(pixels: 6.0),
             PaintAction.Press(at: _at(10, 10)), PaintAction.Release])
-        expect(_differs(paint_image(_view(bench)), WHITE, RED, \x, y: (x - 10) * (x - 10) + (y - 10) * (y - 10) <= 9)).to_equal("")
+        expect(_differs(_shown(bench), WHITE, RED, \x, y: (x - 10) * (x - 10) + (y - 10) * (y - 10) <= 9)).to_equal("")
         file_delete(bench.path)
 
     it "keeps paint inside a dragged selection, until a click clears it":
@@ -146,20 +152,20 @@ describe "paint documents of a session":
             PaintAction.Press(at: _at(8, 9)), PaintAction.Drag(at: _at(3, 5)), PaintAction.Release])
         expect(message).to_equal("selected 6 x 5 at 3,5")
         _act(bench, [PaintAction.Color(word: 4278190335), PaintAction.Fill])
-        expect(_differs(paint_image(_view(bench)), RED, WHITE, \x, y: x >= 3 and x <= 8 and y >= 5 and y <= 9)).to_equal("")
+        expect(_differs(_shown(bench), RED, WHITE, \x, y: x >= 3 and x <= 8 and y >= 5 and y <= 9)).to_equal("")
         expect(_act(bench, [PaintAction.Press(at: _at(1, 1)), PaintAction.Release])).to_equal("nothing selected")
         _act(bench, [PaintAction.Fill])
-        expect(_differs(paint_image(_view(bench)), RED, WHITE, \x, y: true)).to_equal("")
+        expect(_differs(_shown(bench), RED, WHITE, \x, y: true)).to_equal("")
         file_delete(bench.path)
 
     it "undoes and redoes a stroke as one step":
         val bench = _open("undo")
         _act(bench, PENCIL_LINE)
         expect(_act(bench, [PaintAction.Undo])).to_equal("undone")
-        expect(_differs(paint_image(_view(bench)), BLACK, WHITE, _nowhere)).to_equal("")
+        expect(_differs(_shown(bench), BLACK, WHITE, _nowhere)).to_equal("")
         expect(_act(bench, [PaintAction.Undo])).to_equal("nothing to undo")
         expect(_act(bench, [PaintAction.Redo])).to_equal("redone")
-        expect(_differs(paint_image(_view(bench)), BLACK, WHITE, _on_line)).to_equal("")
+        expect(_differs(_shown(bench), BLACK, WHITE, _on_line)).to_equal("")
         file_delete(bench.path)
 
 describe "paint documents without losing work":
@@ -172,10 +178,10 @@ describe "paint documents without losing work":
             "unsaved changes in {bench.path}: save them or use :paint discard")
         expect(bench.session.active_document().path()).to_equal(bench.path)
         expect(bench.session.active_buffer().dirty).to_equal(true)
-        expect(_differs(paint_image(_view(bench)), BLACK, WHITE, _on_line)).to_equal("")
+        expect(_differs(_shown(bench), BLACK, WHITE, _on_line)).to_equal("")
         expect(bench.paints.unsaved().unwrap_or("")).to_equal(bench.path)
         expect(_say(bench, "discard")).to_equal("changes discarded")
-        expect(_differs(paint_image(_view(bench)), BLACK, WHITE, _nowhere)).to_equal("")
+        expect(_differs(_shown(bench), BLACK, WHITE, _nowhere)).to_equal("")
         expect(bench.paints.unsaved().is_none()).to_equal(true)
         bench.session.close_tab()
         expect(bench.paints.sync(bench.host, bench.session).is_none()).to_equal(true)
@@ -265,12 +271,12 @@ describe "paint commands":
         _say(bench, "tool pencil")
         _say(bench, "size 1")
         expect(_say(bench, "stroke 2,3 6,3")).to_equal("painted")
-        expect(_differs(paint_image(_view(bench)), BLACK, WHITE, _on_line)).to_equal("")
+        expect(_differs(_shown(bench), BLACK, WHITE, _on_line)).to_equal("")
         _say(bench, "undo")
         expect(_say(bench, "select 3,5 6,5")).to_equal("selected 6 x 5 at 3,5")
         _say(bench, "color #ff0000")
         _say(bench, "fill")
-        expect(_differs(paint_image(_view(bench)), RED, WHITE, \x, y: x >= 3 and x <= 8 and y >= 5 and y <= 9)).to_equal("")
+        expect(_differs(_shown(bench), RED, WHITE, \x, y: x >= 3 and x <= 8 and y >= 5 and y <= 9)).to_equal("")
         file_delete(bench.path)
 
     it "answers a wrong command with a reason and paints nothing":
@@ -280,7 +286,7 @@ describe "paint commands":
         expect(_say(bench, "color red")).to_equal("not a colour: red (use #rrggbb)")
         expect(_say(bench, "size 0")).to_equal("invalid value: brush size")
         expect(_say(bench, "smudge").starts_with("unknown paint command: smudge")).to_equal(true)
-        expect(_differs(paint_image(_view(bench)), BLACK, WHITE, _nowhere)).to_equal("")
+        expect(_differs(_shown(bench), BLACK, WHITE, _nowhere)).to_equal("")
         expect(bench.session.active_buffer().dirty).to_equal(false)
         file_delete(bench.path)
 
