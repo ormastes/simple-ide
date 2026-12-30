@@ -9,6 +9,8 @@ use std.tmux.{
     tmux_capture_pane, tmux_send_keys, tmux_send_text, tmux_send_enter,
     tmux_server_running, tmux_list_sessions, tmux_list_panes
 }
+use app.ui.web.async_ws.{read_ws_frame}
+use app.ui.web.tls_serve_loop.{ConnStream}
 use app.ui.web.ws_handler.{extract_ws_key, compute_ws_accept, send_ws_text, escape_json_string}
 use std.text.{to_int_or}
 
@@ -46,24 +48,29 @@ fn handle_terminal_ws(stream: TcpStream, headers: text, query: text):
 
     if not tmux_server_running():
         val err_msg = "{\"type\": \"error\", \"message\": \"tmux server not running\"}"
-        send_ws_text(stream, err_msg)
+        send_ws_text(ConnStream.from_tcp(stream), err_msg)
         return
 
     # Send initial capture
     val initial = tmux_capture_pane(target.session, target.window_index, target.pane_index)
     val escaped = escape_json_string(initial.content)
     val init_msg = "{\"type\": \"output\", \"content\": \"{escaped}\", \"rows\": {initial.rows}}"
-    send_ws_text(stream, init_msg)
+    send_ws_text(ConnStream.from_tcp(stream), init_msg)
 
     # Send session info
     val info_msg = "{\"type\": \"info\", \"session\": \"{target.session}\", \"window\": {target.window_index}, \"pane\": {target.pane_index}}"
-    send_ws_text(stream, info_msg)
+    send_ws_text(ConnStream.from_tcp(stream), info_msg)
 
-    # Read loop: receive keystrokes from browser, send to tmux
-    var last_content = initial.content
+    relay_terminal_frames(stream, target, initial.content)
+
+fn relay_terminal_frames(stream: TcpStream, target: TerminalTarget, shown: text):
+    """Send the keystrokes from the browser to tmux until the connection ends."""
+    # Without a read limit a missing frame is the end of the connection, never a late one.
+    stream.wait_for_messages()
+    var last_content = shown
     loop:
-        match stream.read_ws_frame():
-            Ok(frame_data):
+        match read_ws_frame(stream):
+            Some(frame_data):
                 if frame_data == "":
                     break
                 val msg_type = _extract_field(frame_data, "type")
@@ -90,9 +97,9 @@ fn handle_terminal_ws(stream: TcpStream, headers: text, query: text):
                     last_content = updated.content
                     val esc = escape_json_string(updated.content)
                     val update_msg = "{\"type\": \"output\", \"content\": \"{esc}\", \"rows\": {updated.rows}}"
-                    send_ws_text(stream, update_msg)
+                    send_ws_text(ConnStream.from_tcp(stream), update_msg)
 
-            Err(_):
+            None:
                 break
 
 # =========================================================================
