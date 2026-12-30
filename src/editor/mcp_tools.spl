@@ -5,6 +5,11 @@
 
 use std.editor.services.md_search.*
 use app.editor.mcp_tools_helpers.*
+use std.common.code_mode.contracts.{
+    ToolParamV1, ToolDescriptorV1, ToolCatalogSnapshotV1,
+    cm_param, cm_tool_descriptor_from_mcp
+}
+use std.common.code_mode.catalog.{cm_catalog_build}
 
 extern fn rt_file_read_text(path: text) -> text
 extern fn rt_file_write_text(path: text, content: text) -> bool
@@ -634,3 +639,76 @@ fn editor_mcp_dispatch(session: EditSession, tool_name: text, args: [text]) -> M
         session.open_file(path)
         return McpToolResult(ok: true, content: "created " + path)
     McpToolResult(ok: false, content: "unknown tool: {tool_name}")
+
+fn _editor_tool_is_read_only(name: text) -> bool:
+    if name == "editor.edit" or name == "editor.run_command" or name == "editor.lsp_rename" or name == "editor.lsp_formatting" or name == "editor.lsp_range_formatting":
+        return false
+    if name == "editor.wiki_set_property" or name == "editor.wiki_create_note" or name == "editor.wiki_attachment_insert" or name == "editor.wiki_template_insert" or name == "editor.wiki_daily_note_create":
+        return false
+    true
+
+fn _editor_param_json_type(param_type: text) -> text:
+    if param_type == "text":
+        return "string"
+    if param_type == "bool":
+        return "boolean"
+    if param_type == "i64" or param_type == "int":
+        return "integer"
+    if param_type == "f64" or param_type == "float":
+        return "number"
+    param_type
+
+# Project all Editor MCP tools into the shared Code Mode catalog snapshot
+# with typed required/optional parameters and read-only vs mutating metadata.
+pub fn editor_mcp_tools_code_mode_snapshot() -> ToolCatalogSnapshotV1:
+    val defs = editor_mcp_tools()
+    var descs: [ToolDescriptorV1] = []
+    for td in defs:
+        var params: [ToolParamV1] = []
+        var prop_parts: [text] = []
+        var req_parts: [text] = []
+        for p in td.params:
+            val json_ty = _editor_param_json_type(p.param_type)
+            params.push(cm_param(p.name, json_ty, p.name, p.required))
+            prop_parts.push("\"" + p.name + "\":{\"type\":\"" + json_ty + "\"}")
+            if p.required:
+                req_parts.push("\"" + p.name + "\"")
+        val schema = "{\"type\":\"object\",\"properties\":{" + prop_parts.join(",") + "},\"required\":[" + req_parts.join(",") + "]}"
+        val is_ro = _editor_tool_is_read_only(td.name)
+        val base = cm_tool_descriptor_from_mcp(
+            "editor-mcp",
+            "editor",
+            td.name,
+            td.description,
+            schema,
+            is_ro,
+            false,
+            is_ro,
+            false,
+            ["editor"]
+        )
+        descs.push(ToolDescriptorV1(
+            provider_instance_id: base.provider_instance_id,
+            operation_id: base.operation_id,
+            tool_name: base.tool_name,
+            namespace_alias: base.namespace_alias,
+            simple_fn_name: base.simple_fn_name,
+            summary: base.summary,
+            tags: base.tags,
+            params: params,
+            input_schema_json: base.input_schema_json,
+            output_schema_json: base.output_schema_json,
+            effect: base.effect,
+            approval: base.approval,
+            placement: base.placement,
+            required_grants: base.required_grants,
+            timeout_ms: base.timeout_ms,
+            max_result_bytes: base.max_result_bytes,
+            binding_kind: base.binding_kind,
+            binding_ref: base.binding_ref,
+            read_only: base.read_only,
+            destructive: base.destructive,
+            idempotent: base.idempotent,
+            open_world: base.open_world
+        ))
+    cm_catalog_build("editor-mcp-tools-v1", "policy-v1", "ws:editor", descs)

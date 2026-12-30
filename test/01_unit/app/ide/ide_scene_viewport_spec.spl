@@ -1,0 +1,144 @@
+# 3D scenes in the native IDE window.
+#
+# Drives the window's own event entry points and reads the frame's pixels. The
+# editor pane starts at (254, 36); the scene is fitted, so its red cube covers
+# the middle of the pane and leaves the corners to the background.
+
+use std.spec
+use std.io_runtime.{file_read, file_write, file_delete}
+use std.editor.core.session.{EditSession}
+use app.ide.gui_native_host.{IdeNativeState, ide_native_state_new, ide_native_apply_event, ide_native_settle}
+use nogc_sync_mut.ui.gui_renderer.{GuiWindowEvent, GUI_EVT_KEYBOARD, GUI_EVT_TEXT_INPUT,
+    GUI_EVT_MOUSE_BUTTON, GUI_EVT_MOUSE_MOVED, GUI_EVT_MOUSE_WHEEL}
+use common.ui.key_code.{CANON_S, CANON_T, CANON_RIGHT}
+
+val BACK: u32 = 0xFF203040u32
+val MIDDLE_X: i64 = 600
+val MIDDLE_Y: i64 = 300
+
+fn _scene(size: text) -> text:
+    "scene:\n  name: \"s\"\n  background: \"203040\"\n  nodes: [\{ name: \"cube\", shape: \"box\", center: [0.0, 0.0, 0.0], size: [{size}, 2.0, 2.0], color: \"CC3020\" \}]\n"
+
+fn _event(kind: i64, keycode: i64, mods: i64, pressed: bool, x: i64, y: i64, typed: text) -> GuiWindowEvent:
+    GuiWindowEvent(native_id: 1, kind: kind, scancode: 0, keycode: keycode, btn: 0, pressed: pressed,
+        x: x.to_f64(), y: y.to_f64(), mods: mods, text_ch: typed)
+
+fn _send(state: IdeNativeState, event: GuiWindowEvent) -> IdeNativeState:
+    ide_native_settle(ide_native_apply_event(state, event, "").0)
+
+fn _ctrl(state: IdeNativeState, keycode: i64) -> IdeNativeState:
+    _send(state, _event(GUI_EVT_KEYBOARD, keycode, 2, true, 0, 0, ""))
+
+fn _type(state: IdeNativeState, typed: text) -> IdeNativeState:
+    _send(state, _event(GUI_EVT_TEXT_INPUT, 0, 0, true, 0, 0, typed))
+
+# Press at one place, move to the other and release there.
+fn _drag(state: IdeNativeState, x0: i64, y0: i64, x1: i64, y1: i64) -> IdeNativeState:
+    val down = _send(state, _event(GUI_EVT_MOUSE_BUTTON, 0, 0, true, x0, y0, ""))
+    val moved = _send(down, _event(GUI_EVT_MOUSE_MOVED, 0, 0, false, x1, y1, ""))
+    _send(moved, _event(GUI_EVT_MOUSE_BUTTON, 0, 0, false, x1, y1, ""))
+
+fn _open(path: text, content: text) -> IdeNativeState:
+    file_write(path, content)
+    var session = EditSession.new()
+    session.open_file(path)
+    ide_native_state_new(session, "editor", "software")
+
+fn _pixel(state: IdeNativeState, x: i64, y: i64) -> u32:
+    state.last_frame.pixels[y * 960 + x]
+
+# Pixels of the pane that show the scene and not its background.
+fn _covered(state: IdeNativeState) -> i64:
+    var count = 0
+    for y in 40..560:
+        if y % 8 == 0:
+            for x in 256..952:
+                if x % 8 == 0 and _pixel(state, x, y) != BACK:
+                    count = count + 1
+    count
+
+fn _buffer(state: IdeNativeState) -> text:
+    state.session.active_buffer().full_text()
+
+describe "3D scenes in the native IDE window":
+
+    it "draws the scene and names what is clicked":
+        val path = "ide_scene_spec_draw.scene.sdn"
+        val state = _open(path, _scene("2.0"))
+        expect(state.message).to_start_with("drag turns")
+        expect(_pixel(state, 258, 40)).to_equal(BACK)
+        expect(_pixel(state, MIDDLE_X, MIDDLE_Y) == BACK).to_equal(false)
+        val hit = _drag(state, MIDDLE_X, MIDDLE_Y, MIDDLE_X, MIDDLE_Y)
+        expect(hit.message).to_start_with("cube at (")
+        # The selected node changes colour.
+        expect(_pixel(hit, MIDDLE_X, MIDDLE_Y) == _pixel(state, MIDDLE_X, MIDDLE_Y)).to_equal(false)
+        expect(_drag(hit, 258, 40, 258, 40).message).to_equal("nothing at 4,4")
+        file_delete(path)
+
+    it "turns, zooms and hides without touching the text":
+        val path = "ide_scene_spec_turn.scene.sdn"
+        val source = _scene("6.0")
+        val state = _open(path, source)
+        val before = _covered(state)
+        val turned = _drag(state, MIDDLE_X, MIDDLE_Y, MIDDLE_X + 90, MIDDLE_Y)
+        expect(_covered(turned) == before).to_equal(false)
+        # A drag selects nothing.
+        expect(turned.message).to_equal("")
+        val near = _covered(turned)
+        val far = _send(turned, _event(GUI_EVT_MOUSE_WHEEL, 0, 0, false, 0, -4, ""))
+        expect(_covered(far) < near).to_equal(true)
+        val key = _send(far, _event(GUI_EVT_KEYBOARD, CANON_RIGHT, 0, true, 0, 0, ""))
+        expect(_covered(key) == _covered(far)).to_equal(false)
+        val picked = _drag(key, MIDDLE_X, MIDDLE_Y, MIDDLE_X, MIDDLE_Y)
+        expect(_covered(_type(picked, "h"))).to_equal(0)
+        expect(_covered(_type(picked, "a")) > 0).to_equal(true)
+        expect(_buffer(_type(picked, "q"))).to_equal(source)
+        expect(picked.session.active_buffer().dirty).to_equal(false)
+        file_delete(path)
+
+    it "draws once for many moves":
+        val path = "ide_scene_spec_batch.scene.sdn"
+        var state = _send(_open(path, _scene("6.0")), _event(GUI_EVT_MOUSE_BUTTON, 0, 0, true, MIDDLE_X, MIDDLE_Y, ""))
+        val drawn = state.render_count
+        for i in 1..20:
+            state = ide_native_apply_event(state, _event(GUI_EVT_MOUSE_MOVED, 0, 0, false, MIDDLE_X + 5 * i, MIDDLE_Y, ""), "").0
+        expect(state.render_count).to_equal(drawn)
+        state = ide_native_settle(state)
+        expect(state.render_count).to_equal(drawn + 1)
+        expect(ide_native_settle(state).render_count).to_equal(drawn + 1)
+        file_delete(path)
+
+    it "reads the file again and keeps the last good picture":
+        val path = "ide_scene_spec_reload.scene.sdn"
+        val state = _open(path, _scene("2.0"))
+        val before = _covered(state)
+        file_write(path, _scene("9.0"))
+        val longer = _type(state, "r")
+        expect(longer.message).to_equal("reloaded")
+        val after = _covered(longer)
+        expect(after == before).to_equal(false)
+        file_write(path, "scene: nothing\n")
+        val broken = _type(longer, "r")
+        expect(broken.message).to_start_with("not reloaded")
+        expect(_covered(broken)).to_equal(after)
+        file_delete(path)
+
+    it "shows the text on Ctrl+T and wants it saved before going back":
+        val path = "ide_scene_spec_text.scene.sdn"
+        val source = _scene("2.0")
+        val shown = _ctrl(_open(path, source), CANON_T)
+        expect(shown.message).to_start_with("text of the scene")
+        val edited = _type(shown, "#")
+        expect(_buffer(edited) == source).to_equal(false)
+        expect(_ctrl(edited, CANON_T).message).to_start_with("save the text first")
+        val saved = _ctrl(edited, CANON_S)
+        expect(file_read(path)).to_equal(_buffer(saved))
+        expect(_ctrl(saved, CANON_T).message).to_start_with("not reloaded")
+        file_delete(path)
+
+    it "leaves a broken scene in the text editor":
+        val path = "ide_scene_spec_broken.scene.sdn"
+        val state = _open(path, "scene: nothing\n")
+        expect(state.message).to_start_with("shown as text: ")
+        expect(_buffer(_type(state, "#")) == "scene: nothing\n").to_equal(false)
+        file_delete(path)
