@@ -147,7 +147,7 @@ fn save_checked(state: OfficeNativeState, path: text, then: text) -> OfficeNativ
         return write_now(s, path, then)
     s.dlg = "lossy"
     s.dlg_title = "Save as ." + file_ext(path) + "?"
-    s.dlg_note = "This type of file cannot keep: " + losses.join(", ") + "."
+    s.dlg_note = "The saved file will not keep: " + losses.join(", ") + "."
     s = field_set(s, "save_to", path)
     s.dlg_cmd = then
     s.focus = ""
@@ -336,6 +336,9 @@ pub fn dialog_cmd(state: OfficeNativeState, arg: text) -> OfficeNativeState:
             s = close_dialog(s)
             if arg == "discard":
                 s = set_dirty(s, false)
+                # The edited text may stay on screen when the next step fails.
+                if app_slot(s.active_app) == app_slot("word"):
+                    s.word_source = []
                 return run_command(s, then).0
             if doc_path(s) == "":
                 return save_dialog(s, then)
