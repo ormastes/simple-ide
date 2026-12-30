@@ -46,7 +46,6 @@ use app.office.sheets.validation.{ValidationRules, ValidationViolation, empty_va
 use app.office.odf_ooxml.{sheet_to_xlsx_bytes_formatted, sheet_to_xlsx_bytes, sheet_to_ods_bytes, document_to_docx_bytes, document_to_odt_bytes}
 use app.office.odf_export.{sheet_to_fods_formatted, sheet_to_fods, document_to_fodt}
 use app.office.word.html_render.{document_html_page}
-use std.nogc_sync_mut.sffi.io.{file_write_bytes}
 use std.nogc_sync_mut.io.file_ops.{file_atomic_write_status, file_atomic_write_bytes_durable}
 use app.office.erp_bridge.{erp_records_to_sheet, erp_invoice_from_sheet, default_invoice_template}
 use app.office.sheets.merge.{MergeResult, sheet_merge3, conflict_report}
@@ -810,16 +809,14 @@ fn macro_save_xlsx_formatted(sheet: Sheet, formats: SheetFormats, path: text) ->
 
     Example macro: `macro_save_xlsx_formatted(sh, fmts, "out.xlsx")`
     """
-    val bytes = sheet_to_xlsx_bytes_formatted(sheet, formats)
-    file_write_bytes(path, bytes)
+    file_atomic_write_bytes_durable(path, sheet_to_xlsx_bytes_formatted(sheet, formats))
 
 fn macro_save_fods_formatted(sheet: Sheet, formats: SheetFormats, path: text) -> bool:
     """Write the sheet as a styled flat-ODF .fods (automatic styles + data styles).
 
     Example macro: `macro_save_fods_formatted(sh, fmts, "out.fods")`
     """
-    val xml = sheet_to_fods_formatted(sheet, formats)
-    write_file(path, xml)
+    file_atomic_write_status(path, sheet_to_fods_formatted(sheet, formats)) == 0
 
 # =========================================================================
 # Data Validation

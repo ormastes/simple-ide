@@ -3,6 +3,7 @@
 # Open and save for the Office desktop. Every path goes through the shared
 # codecs; anything a format cannot hold is reported before it is lost.
 
+use app.office.file_types.{base_name, file_ext, save_type, app_formats, app_for_path}
 use app.office.desktop.slide_fill.{picture_size}
 use app.office.slides.slide.{SlideElementKind}
 use app.office.desktop.slide_fill.{office_dir}
@@ -37,44 +38,11 @@ use std.common.rich_text.attributed_text.{RichDocument}
 use std.io_runtime.{file_read, file_read_bytes, file_exists, mkdir_p, dir_list_or_empty, is_dir}
 use std.nogc_sync_mut.io.file_ops.{file_atomic_write_status, file_atomic_write_bytes_durable}
 
-pub fn file_ext(path: text) -> text:
-    val name = base_name(path)
-    val parts = name.split(".")
-    if parts.len() < 2: "" else: parts[parts.len() - 1].lower()
-
-pub fn save_type(path: text) -> text:
-    """The format a path asks for; `.markdown` is `.md`."""
-    val ext = file_ext(path)
-    if ext == "markdown": "md" else: ext
-
-pub fn base_name(path: text) -> text:
-    val parts = path.split("/")
-    parts[parts.len() - 1]
-
 pub fn parent_dir(path: text) -> text:
     val parts = path.split("/")
     if parts.len() <= 2:
         return "/"
     path.slice(0, path.byte_len() - parts[parts.len() - 1].byte_len() - 1)
-
-pub fn app_formats(app: text) -> [text]:
-    """Extensions an app saves; the first is its default."""
-    match app:
-        "word" => ["docx", "md", "odt", "txt", "html"]
-        "sheets" => ["xlsx", "csv", "ods", "swbk"]
-        "slides" => ["pptx"]
-        "mail" => ["mbox"]
-        "planner" => ["splan"]
-        _ => []
-
-pub fn app_for_path(path: text) -> text:
-    match file_ext(path):
-        "docx", "md", "markdown", "odt", "txt" => "word"
-        "xlsx", "csv", "ods", "swbk" => "sheets"
-        "pptx", "deck" => "slides"
-        "mbox", "eml" => "mail"
-        "splan" => "planner"
-        _ => ""
 
 # ---------------------------------------------------------------- open
 
