@@ -10,7 +10,7 @@ use std.editor.view.wiki_panel.*
 use app.editor.editor_path_text_helpers.*
 
 extern fn rt_file_exists(path: text) -> bool
-extern fn rt_file_read_text(path: text) -> text
+extern fn rt_file_read_text(path: text) -> text?
 extern fn rt_dir_walk(path: text) -> [text]
 
 fn _editor_markdown_quickfix_line(line: text) -> text:

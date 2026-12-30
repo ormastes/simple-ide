@@ -1,7 +1,7 @@
 # Markdown Dispatch Glue
 #
-# Translates MdCommandResult into EditorBuffer mutations and routes
-# vim motion combos to the md_vim_motions library.
+# Translates MdCommandResult into EditorBuffer mutations. The vim motions are
+# in std.editor.view.md_editing.
 
 use std.editor.services.md_wiki_index.*
 
@@ -29,27 +29,6 @@ fn md_buffer_content(buffer: EditorBuffer) -> text:
         content = content + buffer.line_at(i)
         i = i + 1
     content
-
-fn md_dispatch_motion(prefix: text, key: text, content: text, cursor_line: i64, cursor_col: i64) -> MdMotionResult:
-    if prefix == "]" and key == "]":
-        return md_vim_next_heading(content, cursor_line)
-    if prefix == "[" and key == "[":
-        return md_vim_prev_heading(content, cursor_line)
-    if prefix == "]" and key == "h":
-        return md_vim_next_sibling_heading(content, cursor_line)
-    if prefix == "[" and key == "h":
-        return md_vim_prev_sibling_heading(content, cursor_line)
-    if prefix == "[" and key == "p":
-        return md_vim_parent_heading(content, cursor_line)
-    if prefix == "]" and key == "l":
-        return md_vim_next_link(content, cursor_line, cursor_col)
-    if prefix == "[" and key == "l":
-        return md_vim_prev_link(content, cursor_line, cursor_col)
-    if prefix == "]" and key == "c":
-        return md_vim_next_code_block(content, cursor_line)
-    if prefix == "[" and key == "c":
-        return md_vim_prev_code_block(content, cursor_line)
-    MdMotionResult(line: cursor_line, col: cursor_col, found: false, message: "")
 
 fn md_update_preview(doc: EditorDocument, buffer: EditorBuffer):
     if doc.md_state == nil:

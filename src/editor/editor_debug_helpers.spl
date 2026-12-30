@@ -7,7 +7,7 @@ use std.editor.services.debug_session_registry.*
 use std.editor.view.wiki_panel.*
 use app.editor.editor_path_text_helpers.*
 
-extern fn rt_file_read_text(path: text) -> text
+extern fn rt_file_read_text(path: text) -> text?
 
 fn _editor_debug_launch_config_for_doc(program: text, debug_type: text) -> EditorDebugLaunchConfig:
     val configs = _editor_debug_launch_configs_for_doc(program, debug_type)

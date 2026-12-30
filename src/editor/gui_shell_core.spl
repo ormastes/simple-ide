@@ -16,6 +16,7 @@ use std.editor.services.simple_lsp_config.*
 use std.editor.extensions.host.*
 use app.editor.editor_markdown_helpers.*
 use app.editor.editor_path_text_helpers.*
+use app.editor.editor_controller_types.{EditorLocation}
 use app.editor.editor_ctrl_debug.*
 use app.editor.editor_ctrl_lsp.*
 use app.editor.commands.{editor_save_active}

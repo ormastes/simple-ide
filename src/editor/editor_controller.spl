@@ -52,54 +52,13 @@ use std.nogc_sync_mut.io.process_ops.{OwnedProcessLease}
 
 extern fn rt_env_get(key: text) -> text
 extern fn rt_file_exists(path: text) -> bool
-extern fn rt_file_read_text(path: text) -> text
+extern fn rt_file_read_text(path: text) -> text?
 extern fn rt_file_write_text(path: text, content: text) -> bool
 extern fn rt_file_read_bytes(path: text) -> [u8]?
 extern fn rt_file_write_bytes(path: text, data: [u8]) -> bool
 extern fn rt_dir_create_all(path: text) -> bool
 extern fn rt_dir_walk(path: text) -> [text]
 extern fn rt_process_run(cmd: text, args: [text]) -> (text, text, i64)
-
-struct EditorAction:
-    redraw: bool
-    quit: bool
-    status_msg: text
-
-struct NormalKeyResult:
-    message: text
-    quit: bool
-    enter_insert: bool
-    enter_command: bool
-
-struct InsertKeyResult:
-    message: text
-    exit_insert: bool
-
-struct CommandKeyResult:
-    commandline: text
-    done: bool
-    cancelled: bool
-
-struct EditorAppliedCodeAction:
-    applied: bool
-    content: text
-    line: i64
-    col: i64
-
-struct EditorPropertyPayload:
-    key: text
-    value: text
-
-struct EditorVaultPropertyPayload:
-    root: text
-    key: text
-    value: text
-    selected_paths: [text]
-
-struct EditorLocation:
-    path: text
-    line: i64
-    col: i64
 
 class EditorController:
     session: EditSession

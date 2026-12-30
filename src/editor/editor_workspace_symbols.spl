@@ -5,7 +5,7 @@
 use std.editor.view.lsp_result_panel.*
 use std.editor.core.path_text.*
 
-extern fn rt_file_read_text(path: text) -> text
+extern fn rt_file_read_text(path: text) -> text?
 extern fn rt_dir_walk(path: text) -> [text]
 
 fn _editor_workspace_symbol_index(root: text) -> [LspResultRow]:
