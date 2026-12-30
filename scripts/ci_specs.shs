@@ -65,8 +65,10 @@ progress() { # <log of the build> <minutes>
 build() { # <source> <binary> [directory of the program]
     mkdir -p build
     attempt "$@"
-    # The compiler sometimes crashes on a program that it can build. Only this
-    # exit code gets a second attempt, and both attempts are reported.
+    # rc.89 sometimes reads a freed source record after it lowers a module without
+    # code, and crashes (ormastes/simple: stage4_debug_cli_native_build_objectless_
+    # module_name_segv_2026-12-22, fixed by 034129badcf). Only exit 139 gets a second
+    # attempt, and both are reported. Remove this with the first compiler that has the fix.
     if [ "$built" -eq 139 ]; then
         build_failed "$1" "$2"
         crash="$1: compiler crashed (exit 139), second attempt. $(progress "$2.log" "?" | head -n 1)"
