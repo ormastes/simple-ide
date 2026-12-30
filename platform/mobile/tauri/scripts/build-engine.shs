@@ -22,6 +22,7 @@ mkdir -p "$STAGE/src/office"
 rm -rf "$STAGE/src/lib" "$STAGE/src/office/pocket" "$STAGE/src/office/mobile"
 cp -R "$SIMPLE_ROOT/src/lib" "$STAGE/src/lib"
 cp -R "$REPO/src/office/pocket" "$STAGE/src/office/pocket"
+cp "$REPO/src/office/file_types.spl" "$STAGE/src/office/"
 mkdir -p "$STAGE/src/office/mobile"
 cp "$REPO/src/office/mobile/file_io.spl" "$STAGE/src/office/mobile/"
 # The update policy is SPM's own (src/office/pocket/store_update.spl).
