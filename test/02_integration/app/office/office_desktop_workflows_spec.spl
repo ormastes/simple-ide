@@ -4,19 +4,22 @@
 # and reads the file back.
 use std.spec.{describe, it, expect}
 use std.common.rich_text.attributed_text.{TextSpan, InlineStyle, RevisionDef}
-use std.io_runtime.{dir_create_all, file_exists, env_set}
+use std.io_runtime.{dir_create_all, file_exists, env_set, file_write, file_read_bytes}
 use std.nogc_sync_mut.sffi.host_heap.{heap_registry_count}
 use app.office.gui_native_host.{office_native_state_new, office_native_click, office_native_mouse_down, office_native_mouse_move, office_native_mouse_up, office_native_type, office_native_set_ime_preedit, office_native_flush_ime_preedit, office_native_handle_key_with_mods}
 use app.office.desktop.state.{OfficeNativeState, slide_text_of, doc_dirty, set_dirty, field_get, with_pending}
 use app.office.desktop.render.{render}
 use app.office.desktop.view_home.{page_height, preview_html, preview_max_scroll}
-use app.office.desktop.commands.{run_command, paste_cmd}
+use app.office.desktop.commands.{run_command, paste_cmd, mail_in_view}
 use app.office.desktop.geometry.{BODY_Y, body_bottom, word_flow, hit_box, col_x, row_y, caret_box, slide_canvas}
 use app.office.desktop.files.{plan_text, parse_plan, mbox_text, parse_mbox}
 use app.office.desktop.word_model.{word_style_at}
 use app.office.desktop.state.{sheet_raw}
 use app.office.sheets.cell.{cell_display_text}
 use app.office.sheets.cell_format.{formats_get}
+use app.office.file_formats.{parse_markdown_document}
+use app.office.odf_ooxml.{document_to_docx_bytes_hf}
+use std.nogc_sync_mut.sffi.io.{file_write_bytes}
 
 val OUT: text = "build/office_workflows_spec"
 val CMD: i64 = 8
@@ -149,6 +152,30 @@ describe "Word workflow":
         expect(out.word_text).to_equal("Plan for spring\n한국어 second line")
         expect(word_style_at(out.word, 2)).to_equal(bold)
         expect(out.word.kinds[1]).to_equal(4)
+
+    it "keeps a DOCX nobody edited byte for byte and asks before an edit drops its header":
+        val from = OUT + "/header.docx"
+        _ = file_write_bytes(from, document_to_docx_bytes_hf(parse_markdown_document("Hello", "t"), "Company", ""))
+        var s = render(run_command(office_native_state_new("launcher", "software"), "openfile:" + from).0)
+        s = render(run_command(s, "savefile:" + OUT + "/copy.docx").0)
+        while s.dlg != "" and s.dlg != "lossy":
+            s = render(run_command(s, "dlg:ok").0)
+        expect(s.dlg).to_equal("")
+        expect(file_read_bytes(OUT + "/copy.docx") == file_read_bytes(from)).to_equal(true)
+        s = render(run_command(office_native_type(s, "New "), "save").0)
+        expect(s.dlg).to_equal("lossy")
+        expect(s.dlg_note).to_contain("headers and footers")
+        expect(file_read_bytes(OUT + "/copy.docx") == file_read_bytes(from)).to_equal(true)
+        s = render(run_command(s, "dlg:ok").0)
+        s = render(run_command(office_native_type(s, "again "), "save").0)
+        expect(s.dlg).to_equal("")
+        # A new document never becomes the file that was open before it.
+        s = render(run_command(office_native_state_new("launcher", "software"), "openfile:" + from).0)
+        s = render(run_command(s, "new").0)
+        s = render(run_command(s, "savefile:" + OUT + "/fresh.docx").0)
+        while s.dlg != "" and s.dlg != "lossy":
+            s = render(run_command(s, "dlg:ok").0)
+        expect(file_read_bytes(OUT + "/fresh.docx") == file_read_bytes(from)).to_equal(false)
 
     it "replaces every match and undoes it in one step":
         var s = render(run_command(start("word"), "new!").0)
@@ -340,6 +367,46 @@ describe "Mail workflow":
                 found = m.folder + "/" + m.to[0].address + "/" + m.body
         expect(found).to_equal("Outbox/sam@example.com/Hello Sam,\nthe plan is ready.")
 
+    it "keeps a draft with its file, opens it again and sends it once":
+        var s = tap(start("mail"), "cmd:compose")
+        val count = s.emails.len()
+        s = office_native_type(s, "Sam Lee <sam@example.com>")
+        s = office_native_type(press_key(s, 9, 0), "kim@example.com")
+        s = office_native_type(press_key(s, 9, 0), "Budget")
+        s = office_native_type(press_key(s, 9, 0), "First text")
+        val note = OUT + "/figures.csv"
+        _ = file_write(note, "a,b\n1,2\n")
+        s = render(run_command(s, "attach:" + note).0)
+        expect(s.status).to_equal("Attached figures.csv")
+        s = tap(s, "cmd:draft-save")
+        expect(s.mail_folder).to_equal("Drafts")
+        s = tap(tap(save_and_open(s, "drafts.mbox"), "cmd:folder:Inbox"), "cmd:folder:Drafts")
+        val held = mail_in_view(s).len()
+        s = tap(s, "cmd:draft-edit")
+        expect(field_get(s, "to")).to_equal("Sam Lee <sam@example.com>")
+        expect(field_get(s, "cc")).to_equal("kim@example.com")
+        expect(field_get(s, "attach")).to_contain("figures.csv")
+        s = office_native_type(s, "Changed. ")
+        s = tap(s, "cmd:draft-save")
+        expect(mail_in_view(s).len()).to_equal(held)
+        s = tap(tap(s, "cmd:draft-edit"), "cmd:draft-discard")
+        expect(mail_in_view(s).len()).to_equal(held)
+        s = tap(tap(s, "cmd:draft-edit"), "cmd:send")
+        expect(s.emails.len()).to_equal(count + 1)
+        val sent = s.emails[0]
+        expect(sent.folder + "/" + sent.body + "/" + sent.attachments[0].filename).to_equal("Outbox/Changed. First text/figures.csv")
+
+    it "moves a message to Trash and back to the Inbox":
+        var s = start("mail")
+        s = tap(s, "cmd:folder:Inbox")
+        val id = s.mail_selected
+        val count = mail_in_view(s).len()
+        s = render(run_command(s, "mail-del").0)
+        expect(mail_in_view(s).len()).to_equal(count - 1)
+        s = tap(tap(s, "cmd:folder:Trash"), "cmd:mail:" + id)
+        s = render(run_command(s, "mail-inbox").0)
+        expect(mail_in_view(tap(s, "cmd:folder:Inbox")).len()).to_equal(count)
+
     it "refuses a message without a valid address":
         var s = tap(start("mail"), "cmd:compose")
         val count = s.emails.len()
@@ -367,6 +434,23 @@ describe "Planner workflow":
         val out = save_and_open(s, "spring.splan")
         expect(out.project.tasks.len()).to_equal(count + 1)
         expect(plan_text(out.project)).to_equal(plan_text(s.project))
+
+    it "shows a task on its due date in the calendar and opens it from there":
+        var s = tap(start("planner"), "cmd:task-new")
+        s = office_native_type(s, "Print badges")
+        val id = s.task_selected
+        s = render(run_command(s, "view:calendar").0)
+        val month = s.plan_year * 12 + s.plan_month
+        s = tap(s, "cmd:month:next")
+        expect(s.plan_year * 12 + s.plan_month).to_equal(month + 1)
+        s = tap(s, "field:task_due")
+        val due = s.plan_year.to_text() + "-" + (if s.plan_month < 10: "0" else: "") + s.plan_month.to_text() + "-01"
+        s = render(run_command(office_native_type(s, due), "task-close").0)
+        s = tap(s, "cmd:task:" + id)
+        expect(s.task_selected).to_equal(id)
+        expect(field_get(s, "task_title") + " " + field_get(s, "task_due")).to_equal("Print badges " + due)
+        s = tap(s, "cmd:month:prev")
+        expect(has(s, "cmd:task:" + id)).to_equal(false)
 
 describe "Web preview":
     it "shows each document through the web renderer":

@@ -11,7 +11,7 @@ use app.office.desktop.word_model.{toggled, word_set_style, word_set_link, word_
 use app.office.desktop.sheet_ops.{sort_area, dedupe_area, is_total_row, Area, a1, ref_col, ref_row, area_of, area_text, used_area, shift_lines, clear_area, area_to_tsv, paste_tsv, copy_area, fill_area, format_area, align_area, cell_number}
 use app.office.file_types.{app_for_path, file_ext, save_type, base_name, app_formats}
 use app.office.desktop.files.{load_account, save_account, mail_account, parent_dir, open_path, new_document,
-    save_losses, save_path, save_settings, browse, parse_addrs, status_of, priority_of}
+    save_losses, save_path, save_settings, browse, addr_list, parse_addrs, status_of, priority_of}
 use app.office.desktop.geometry.{sheet_reveal, scroll_sheet_to}
 use app.office.sheets.spreadsheet.{Sheet}
 use app.office.sheets.cell.{cell_display_text}
@@ -147,7 +147,7 @@ fn save_checked(state: OfficeNativeState, path: text, then: text) -> OfficeNativ
         return write_now(s, path, then)
     s.dlg = "lossy"
     s.dlg_title = "Save as ." + file_ext(path) + "?"
-    s.dlg_note = "This type of file cannot keep: " + losses.join(", ") + "."
+    s.dlg_note = "The saved file will not keep: " + losses.join(", ") + "."
     s = field_set(s, "save_to", path)
     s.dlg_cmd = then
     s.focus = ""
@@ -336,6 +336,9 @@ pub fn dialog_cmd(state: OfficeNativeState, arg: text) -> OfficeNativeState:
             s = close_dialog(s)
             if arg == "discard":
                 s = set_dirty(s, false)
+                # The edited text may stay on screen when the next step fails.
+                if app_slot(s.active_app) == app_slot("word"):
+                    s.word_source = []
                 return run_command(s, then).0
             if doc_path(s) == "":
                 return save_dialog(s, then)
@@ -1171,6 +1174,7 @@ fn open_draft(state: OfficeNativeState, to: text, subject: text, body: text) -> 
     s = field_set(s, "subject", subject)
     s = field_set(s, "body", body)
     s = field_set(s, "attach", "")
+    s = field_set(s, "draft", "")
     s = field_set(s, "composing", "1")
     s = focus_field(s, if to == "": "to" else: "body")
     if to != "":
@@ -1201,9 +1205,12 @@ fn store_draft(state: OfficeNativeState, folder: text) -> OfficeNativeState:
         to: parse_addrs(field_get(s, "to")), cc: parse_addrs(field_get(s, "cc")), subject: field_get(s, "subject"), body: field_get(s, "body"),
         date: today(), read: true, starred: false, thread_id: "", folder: folder, attachments: attachments_from_lines(field_get(s, "attach"))
     )]
+    # A message opened again takes the place of its older text.
     for m in s.emails:
-        list.push(m)
+        if m.id != field_get(s, "draft"):
+            list.push(m)
     s.emails = list
+    s = field_set(s, "draft", "")
     s = field_set(s, "composing", "")
     s.focus = ""
     s = set_dirty(s, true)
@@ -1338,6 +1345,14 @@ fn mail_cmd(state: OfficeNativeState, head: text, arg: text) -> OfficeNativeStat
                     s = open_draft(s, d.to, d.subject, d.body)
                     return if head == "forward": field_set(s, "attach", attachment_lines(m.attachments)) else: s
             s.status = "Select a message first"
+        "draft-edit":
+            for m in s.emails:
+                if m.id == s.mail_selected and (m.folder == "Drafts" or m.folder == "Outbox"):
+                    s = open_draft(s, addr_list(m.to), m.subject, m.body)
+                    s = field_set(s, "cc", addr_list(m.cc))
+                    s = field_set(s, "attach", attachment_lines(m.attachments))
+                    return field_set(s, "draft", m.id)
+            s.status = "Select a message in Drafts or the Outbox first"
         "send":
             if parse_addrs(field_get(s, "to")).len() == 0 or not field_get(s, "to").contains("@"):
                 s.status = "Add an e-mail address first"

@@ -10,12 +10,13 @@ use app.office.desktop.slide_fill.{office_dir}
 use app.office.slides.deck_templates.{picture_of, slide_fill}
 use app.office.desktop.pptx_deck.{DeckFile, deck_from_file, deck_file_bytes}
 use app.office.xlsx_layout.{WorkbookLayout, xlsx_layout}
+use app.office.docx_lost.{docx_lost}
 use app.office.zip_text.{zip_extract_text}
 use app.office.sheets.cell.{cell_display_text}
 use app.office.sheets.sheet_links.{link_sheets}
 use app.office.sheets.chart.{ChartView}
 use app.office.desktop.geometry.{COL_W, ROW_H, ROWH_W, GRID_Y}
-use app.office.desktop.state.{field_get, field_set, field_is_secret, OfficeNativeState, set_dirty, set_path, caret_to, commit_cell}
+use app.office.desktop.state.{doc_dirty, field_get, field_set, field_is_secret, OfficeNativeState, set_dirty, set_path, caret_to, commit_cell}
 use app.office.desktop.word_model.{empty_word_doc, word_from_document, word_to_document}
 use app.office.file_formats.{parse_markdown_document, parse_csv_sheet, recalculate_formula_cells}
 use app.office.odf_ooxml.{
@@ -74,8 +75,9 @@ pub fn open_path(state: OfficeNativeState, path: text) -> (OfficeNativeState, te
     match app:
         "word":
             var doc = RichDocument.new(name)
+            val source: [u8] = if ext == "docx": file_read_bytes(path) else: []
             if ext == "docx":
-                doc = docx_bytes_to_document(file_read_bytes(path), name)
+                doc = docx_bytes_to_document(source, name)
             elif ext == "odt":
                 doc = odt_bytes_to_document(file_read_bytes(path), name)
             elif ext == "txt":
@@ -89,6 +91,8 @@ pub fn open_path(state: OfficeNativeState, path: text) -> (OfficeNativeState, te
                 val w = word_from_document(doc)
                 s.word_text = w.0
                 s.word = w.1
+            s.word_source = source
+            s = field_set(s, "lost_word", if ext == "docx": docx_lost(source).join("\n") else: "")
             s.word_scroll = 0
         "sheets":
             var sheets: [Sheet] = []
@@ -194,6 +198,8 @@ pub fn new_document(state: OfficeNativeState, app: text) -> OfficeNativeState:
         "word":
             s.word_text = ""
             s.word = empty_word_doc()
+            s.word_source = []
+            s = field_set(s, "lost_word", "")
             s.word_scroll = 0
         "sheets":
             s = load_sheets(s, [Sheet.new("Sheet1")], [empty_sheet_formats()])
@@ -247,11 +253,20 @@ fn has_alignment(s: OfficeNativeState) -> bool:
                 return true
     false
 
+# A document nobody edited is saved as the very file that was opened.
+fn keeps_source(s: OfficeNativeState, ext: text) -> bool:
+    ext == "docx" and s.word_source.len() > 0 and not doc_dirty(s)
+
 pub fn save_losses(s: OfficeNativeState, ext: text) -> [text]:
     """What the document uses that `ext` cannot store, in plain words."""
     var out: [text] = []
     match s.active_app:
         "word":
+            if keeps_source(s, ext):
+                return out
+            for f in field_get(s, "lost_word").split("\n"):
+                if f != "":
+                    out.push(f)
             for f in writer_dropped_features(word_to_document("", s.word_text, s.word), ext):
                 out.push(f.replace("_", " "))
         "sheets":
@@ -308,9 +323,16 @@ pub fn save_path(state: OfficeNativeState, path: text) -> (OfficeNativeState, te
     var problem = ""
     match s.active_app:
         "word":
-            match writer_save_as(word_to_document(base_name(path), s.word_text, s.word), path, ext, true):
-                Ok(_): pass_do_nothing
-                Err(e): problem = save_problem(e)
+            if keeps_source(s, ext):
+                if not file_atomic_write_bytes_durable(path, s.word_source):
+                    problem = "The file could not be written: " + path
+            else:
+                match writer_save_as(word_to_document(base_name(path), s.word_text, s.word), path, ext, true):
+                    Ok(_):
+                        # The new file holds only what Word has loaded.
+                        s.word_source = []
+                        s = field_set(s, "lost_word", "")
+                    Err(e): problem = save_problem(e)
         "sheets":
             if ext == "xlsx":
                 if not file_atomic_write_bytes_durable(path, workbook_to_xlsx_bytes(sheets_of(s), s.formats, s.col_widths, move_charts(s.charts, -ROWH_W, -GRID_Y))):
@@ -390,7 +412,7 @@ pub fn parse_plan(body: text) -> Project?:
 fn addr_text(a: EmailAddress) -> text:
     if a.name == "": a.address else: a.name + " <" + a.address + ">"
 
-fn addr_list(list: [EmailAddress]) -> text:
+pub fn addr_list(list: [EmailAddress]) -> text:
     var out: [text] = []
     for a in list:
         out.push(addr_text(a))
