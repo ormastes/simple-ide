@@ -19,6 +19,12 @@ concurrency:
 jobs:
   build-and-test:
     name: Manifest, Build & No-Crash Test (simple-ide)
+    # The runners are shared with the other repositories of the account: one
+    # short job at a time, for all branches.
+    # queue: max keeps every waiting job.
+    concurrency:
+      group: ci-short
+      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -199,6 +205,12 @@ jobs:
 
   native-specs:
     name: Specs (${{ matrix.group }})
+    # The runners are shared with the other repositories of the account: three
+    # spec jobs at a time, for all branches.
+    # queue: max keeps every waiting job.
+    concurrency:
+      group: ci-specs-${{ matrix.group == 'documents' && 1 || (matrix.group == 'gui' || matrix.group == 'desktop') && 2 || 3 }}
+      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     strategy:
@@ -233,10 +245,10 @@ jobs:
         run: |
           set -eu
           export SIMPLE_HOME="$PWD/_simple_stdlib" SIMPLE_LIB="$PWD/_simple_stdlib/src" SIMPLE_BINARY="$SIMPLE_BIN"
-          # 13 GB of memory and 20 GB of swap: more than the runner's memory, less
-          # than memory and swap together. An overrun stops the compiler with an
-          # error here, and the rest of the memory keeps the runner alive.
-          sudo -E systemd-run --scope -q -p MemoryMax=13G -p MemorySwapMax=20G -p OOMPolicy=continue \
+          # Above 13 GB the kernel moves memory to swap; the rest keeps the runner
+          # alive. The compiler stops its workers at MemoryMax and does not count
+          # swap, so MemoryMax must be the sum. An overrun ends with an error here.
+          sudo -E systemd-run --scope -q -p MemoryHigh=13G -p MemoryMax=33G -p MemorySwapMax=20G -p OOMPolicy=continue \
             --uid="$(id -u)" --gid="$(id -g)" env PATH="$PATH" HOME="$HOME" sh -c '
               rc=0; sh scripts/ci_specs.shs run "$1" || rc=$?
               group=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup)
@@ -245,8 +257,22 @@ jobs:
               [ "$killed" = 0 ] || echo "::error::$killed processes were stopped: the group needs more than 13 GB of memory and 20 GB of swap"
               exit "$rc"' sh ${{ matrix.group }}
 
+      - name: Keep the whole build log of a failed group
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log-${{ matrix.group }}
+          path: build/*.log
+          retention-days: 7
+
   tauri-mobile-rust-test:
     name: Tauri 2.0 Mobile Rust Library Tests
+    # The runners are shared with the other repositories of the account: one
+    # short job at a time, for all branches.
+    # queue: max keeps every waiting job.
+    concurrency:
+      group: ci-short
+      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:

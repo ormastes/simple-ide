@@ -72,4 +72,28 @@ for kind in slides:pptx word:docx; do
   words "$f" > "$dir/got"
   { [ -s "$dir/want" ] && cmp -s "$dir/want" "$dir/got"; } || { echo "wrong: t.${kind#*:} lost text"; bad=$((bad + 1)); }
 done
+# Mail and plan files open in their app.
+printf 'From: Sam <sam@example.com>\nTo: me@example.com\nSubject: Trip\nDate: 2026-01-02\n\nSee you.\n' > "$dir/trip.eml"
+open -a "$app" "$dir/trip.eml"; sleep 3
+is "opened trip.eml" '"active_app":"mail"' '"mail_folder":"Inbox"'
+"$client" "$port" command "{\"command\":\"app:planner\"}" >/dev/null
+"$client" "$port" command "{\"command\":\"savefile:$dir/team.splan\"}" >/dev/null
+"$client" "$port" command '{"command":"app:mail"}' >/dev/null
+open -a "$app" "$dir/team.splan"; sleep 3
+is "opened team.splan" '"active_app":"planner"' '"document":"team.splan"'
+# Finder offers the app for every type the registry opens.
+for ext in $(sed -n 's/.*ext: "\([a-z]*\)".*opens: true.*/\1/p' "$here/../../../../src/office/file_types.spl"); do
+  grep -q "<string>$ext</string>" "$app/Contents/Info.plist" || { echo "wrong: Finder does not know .$ext"; bad=$((bad + 1)); }
+done
+# Each app has its own command; it opens a window, or runs the mode asked for.
+"$client" "$port" quit "{}" >/dev/null 2>&1; sleep 2
+for name in word:t.docx slides:t.pptx mail:trip.eml planner:team.splan; do
+  port=$((port + 1))
+  "$app/Contents/Resources/bin/simple-${name%:*}" "$dir/${name#*:}" --ui-access-port "$port" >/dev/null 2>&1 & sleep 6
+  is "simple-${name%:*}" "\"active_app\":\"${name%:*}\"" "\"document\":\"${name#*:}\""
+  "$client" "$port" quit "{}" >/dev/null 2>&1; sleep 2
+done
+# The file after --out is the one written, wherever it stands.
+cp "$dir/t.docx" "$dir/kept.docx"
+"$app/Contents/Resources/bin/simple-word" --mode=cli convert --out "$dir/t.odt" "$dir/t.docx" >/dev/null && [ -s "$dir/t.odt" ] && cmp -s "$dir/t.docx" "$dir/kept.docx" || { echo "wrong: simple-word --mode=cli"; bad=$((bad + 1)); }
 if [ "$bad" = 0 ]; then echo "PASS — $n window state(s) checked"; else echo "FAIL — $bad problem(s) in $n window state(s)"; exit 1; fi

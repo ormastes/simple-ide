@@ -7,7 +7,7 @@ one file each, saved on every edit, exchanged with Word and Excel.
 """
 
 use std.spec.{describe, it, expect}
-use std.io_runtime.{dir_create, file_exists, file_read, thread_sleep, time_now_unix_micros}
+use std.io_runtime.{dir_create, file_exists, file_read, file_write, thread_sleep, time_now_unix_micros}
 use common.base_encoding.base64.{base64_encode_bytes}
 use office.pocket.formula.{Calc, show}
 use office.pocket.convert.{csv_parse, csv_text, markdown_html, markdown_docx, docx_markdown, rows_xlsx, xlsx_rows}
@@ -71,6 +71,20 @@ describe "Pocket Office library":
         expect(typed[0]).to_equal("status")
         val again = _run(dir, [["mode", "edit"]])
         expect(again[1]).to_contain("draft 초안</textarea>")
+
+    it "opens the folder of the first release: files, a name list and the open file":
+        val dir = _folder("first-release")
+        _ = file_write(dir + "/Trip.md", "# 여행\n\nPack")
+        _ = file_write(dir + "/Costs.csv", "bus,4\n=B1*2,\n")
+        _ = file_write(dir + "/Talk.slides", "# One\n---\n# Two")
+        _ = file_write(dir + "/library.txt", "Trip.md\nCosts.csv\nTalk.slides")
+        _ = file_write(dir + "/session.txt", "Trip.md")
+        expect(_run(dir, [["mode", "edit"]])[1]).to_contain("Pack</textarea>")
+        val home = _run(dir, [["home"]])[1]
+        for name in ["Trip", "Costs", "Talk"]:
+            expect(home).to_contain(name)
+        expect(_run(dir, [["open", "Costs.csv"]])[1]).to_contain(">8</td>")
+        expect(file_read(dir + "/Trip.md")).to_equal("# 여행\n\nPack")
 
     it "undoes and redoes":
         val dir = _folder("undo")
