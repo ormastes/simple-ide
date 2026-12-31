@@ -225,12 +225,14 @@ describe("line serialization"):
         ops.push(SheetOp(ref: "A1", kind: "set", text: "a|한글 b"))
         ops.push(SheetOp(ref: "B2", kind: "clear", text: ""))
         ops.push(SheetOp(ref: "3", kind: "hide", text: ""))
+        ops.push(SheetOp(ref: "C3", kind: "set", text: "가나다|한글|끝"))
         val lines = ops_to_lines(ops)
         val back = lines_to_ops(lines)
-        assert_equal(back.len(), 3)
+        assert_equal(back.len(), 4)
         val b0 = back[0]
         val b1 = back[1]
         val b2 = back[2]
+        val b3 = back[3]
         assert_equal(b0.kind, "set")
         assert_equal(b0.ref, "A1")
         assert_equal(b0.text, "a|한글 b")
@@ -238,6 +240,9 @@ describe("line serialization"):
         assert_equal(b1.ref, "B2")
         assert_equal(b2.kind, "hide")
         assert_equal(b2.ref, "3")
+        assert_equal(b3.kind, "set")
+        assert_equal(b3.ref, "C3")
+        assert_equal(b3.text, "가나다|한글|끝")
 
     it "skips lines that are not ops":
         # @req REQ-SSPEC-UNIT

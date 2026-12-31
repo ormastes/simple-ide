@@ -7,6 +7,14 @@ use std.editor.view.md_editing.{
     md_table_column_at, md_table_cell_start_columns
 }
 
+fn tui_visible_line_slice(line: text, visible_start: i64, visible_end: i64) -> text:
+    val start_idx: i64 = if visible_start < 0 then 0 else: visible_start
+    val line_len: i64 = line.len()
+    if start_idx >= line_len or visible_end <= start_idx:
+        return ""
+    val end_idx: i64 = if visible_end < line_len then visible_end else: line_len
+    line[start_idx:end_idx]
+
 fn tui_render_line_with_semantic_tokens(buffer: EditorBuffer, row: i64, line: text) -> text:
     tui_render_line_with_semantic_tokens_at_theme(buffer, row, line, 0, "dark")
 
@@ -133,4 +141,4 @@ fn _tui_semantic_token_style(token_type: i64, theme: text) -> text:
         return "\x1b[34m"
     "\x1b[33m"
 
-export tui_render_line_with_semantic_tokens, tui_render_line_with_semantic_tokens_at, tui_render_line_with_semantic_tokens_theme, tui_render_line_with_semantic_tokens_at_theme, tui_render_editor_line_at_theme, tui_render_markdown_table_focus_line, tui_render_line_with_selection, _tui_semantic_token_style
+export tui_visible_line_slice, tui_render_line_with_semantic_tokens, tui_render_line_with_semantic_tokens_at, tui_render_line_with_semantic_tokens_theme, tui_render_line_with_semantic_tokens_at_theme, tui_render_editor_line_at_theme, tui_render_markdown_table_focus_line, tui_render_line_with_selection, _tui_semantic_token_style

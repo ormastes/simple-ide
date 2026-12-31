@@ -176,24 +176,20 @@ fn lines_to_ops(lines: [text]) -> [SheetOp]:
     var ops: [SheetOp] = []
     for line in lines:
         if line.starts_with("op|"):
-            val rest = line.substring(3)
-            var field = 0
-            var kind = ""
-            var ref_s = ""
-            var body = ""
-            var i = 0
-            while i < rest.byte_len():
-                val c = rest.char_at(i)
-                if field < 2 and c == "|":
-                    field = field + 1
-                elif field == 0:
-                    kind = "{kind}{c}"
-                elif field == 1:
-                    ref_s = "{ref_s}{c}"
+            val rest = line.slice(3, line.byte_len())
+            val p1 = rest.index_of("|")
+            if p1 < 0:
+                ops.push(SheetOp(ref: "", kind: rest, text: ""))
+            else:
+                val kind = rest.slice(0, p1)
+                val after_kind = rest.slice(p1 + 1, rest.byte_len())
+                val p2 = after_kind.index_of("|")
+                if p2 < 0:
+                    ops.push(SheetOp(ref: after_kind, kind: kind, text: ""))
                 else:
-                    body = "{body}{c}"
-                i = i + 1
-            ops.push(SheetOp(ref: ref_s, kind: kind, text: body))
+                    val ref_s = after_kind.slice(0, p2)
+                    val body = after_kind.slice(p2 + 1, after_kind.byte_len())
+                    ops.push(SheetOp(ref: ref_s, kind: kind, text: body))
     ops
 
 # =========================================================================

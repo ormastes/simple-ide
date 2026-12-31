@@ -34,24 +34,21 @@ fn _editor_workspace_symbol_name(line: text) -> text:
         trimmed = trimmed.slice(4, trimmed.byte_len()).trim()
     elif trimmed.starts_with("pub("):
         val close_idx = editor_find_text(trimmed, ")")
-        if close_idx >= 0 and close_idx + 1 < trimmed.len():
+        if close_idx >= 0 and close_idx + 1 < trimmed.byte_len():
             trimmed = trimmed.slice(close_idx + 1, trimmed.byte_len()).trim()
     val kinds = ["fn", "me", "class", "struct", "enum", "trait", "val", "var"]
     for kind in kinds:
         val prefix = kind + " "
         if trimmed.starts_with(prefix):
-            return _editor_workspace_symbol_name_after(trimmed.slice(prefix.len(), trimmed.len()).trim())
+            return _editor_workspace_symbol_name_after(trimmed.slice(prefix.byte_len(), trimmed.byte_len()).trim())
     ""
 
 fn _editor_workspace_symbol_name_after(rest: text) -> text:
     var name = ""
-    var i = 0
-    while i < rest.byte_len():
-        val ch = rest.char_at(i)
+    for ch in rest.chars():
         if ch == "(" or ch == ":" or ch == " " or ch == "\t" or ch == "=":
             return name
         name = name + ch
-        i = i + 1
     name
 
 fn _editor_workspace_symbol_col(line: text, name: text) -> i64:
