@@ -5,6 +5,7 @@
 # the middle of the pane and leaves the corners to the background.
 
 use std.spec
+use app.editor.scene_viewport.{partdown_document_path}
 use std.io_runtime.{file_read, file_write, file_delete}
 use std.editor.core.session.{EditSession}
 use app.ide.gui_native_host.{IdeNativeState, ide_native_state_new, ide_native_apply_event, ide_native_settle}
@@ -61,6 +62,13 @@ fn _buffer(state: IdeNativeState) -> text:
     state.session.active_buffer().full_text()
 
 describe "3D scenes in the native IDE window":
+
+    it "distinguishes Partdown sources from projections and ordinary SDN":
+        expect(partdown_document_path("plate.partdown.sdn")).to_equal(true)
+        expect(partdown_document_path("plate.part")).to_equal(true)
+        expect(partdown_document_path("arm.asm")).to_equal(true)
+        expect(partdown_document_path("plate.scene.sdn")).to_equal(false)
+        expect(partdown_document_path("plate.sdn")).to_equal(false)
 
     it "draws the scene and names what is clicked":
         val path = "ide_scene_spec_draw.scene.sdn"

@@ -10,6 +10,10 @@
 # reason: pixels, coordinates and typed keys of the shells
 #![allow(primitive_api)]
 
+use std.common.fs.host_path.{host_path_is_absolute}
+use std.nogc_sync_mut.io_runtime.{env_get_or, platform_name, process_run_bounded}
+use std.nogc_sync_mut.io.file_ops.{file_exists, file_delete, secure_temp_dir_raw}
+use std.nogc_sync_mut.sffi.io.{dir_remove}
 use std.editor.core.session.{EditSession}
 use std.editor.extensions.host.{ExtensionHost}
 use std.editor.extensions.manifest.{ExtensionManifest, ExtensionViewport, extension_manifest_basic}
@@ -42,7 +46,11 @@ pub class SceneViewports:
     refused: [text]
 
 pub fn scene_document_path(path: text) -> bool:
-    path.ends_with(".scene.sdn")
+    if path.ends_with(".scene.sdn"): return true
+    partdown_document_path(path) and host_path_is_absolute(env_get_or("SIMPLE_PARTDOWN", ""))
+
+pub fn partdown_document_path(path: text) -> bool:
+    path.ends_with(".partdown.sdn") or path.ends_with(".part") or path.ends_with(".asm")
 
 impl SceneViewports:
     static fn new() -> SceneViewports:
@@ -108,7 +116,25 @@ impl SceneViewports:
                 message
 
 fn _scn_read(path: text, state: ViewState) -> Result<Shown3, text>:
-    show_scene(load_scene(path)?, state)
+    if not partdown_document_path(path): return show_scene(load_scene(path)?, state)
+    # The pinned SDK reads scenes by filename. Keep the derived file private
+    # and the document lease, editor and save path on the original source.
+    val program = env_get_or("SIMPLE_PARTDOWN", "")
+    if not host_path_is_absolute(program) or path.starts_with("-"):
+        return Err("need an absolute SIMPLE_PARTDOWN path and an unambiguous source path")
+    val usual = if platform_name() == "windows": env_get_or("TEMP", "C:\\Windows\\Temp") else: "/tmp"
+    val folder = secure_temp_dir_raw(env_get_or("TMPDIR", usual), "ide-partdown-")
+    if folder == "": return Err("cannot create a private scene folder")
+    val output = "{folder}/preview.scene.sdn"
+    val ran = process_run_bounded(program, ["partdown", "build", path, "--out", output], 30000, 65536)
+    var result: Result<Shown3, text> = Err("Partdown build failed ({ran.2}): " + (ran.0 + ran.1).trim())
+    if ran.2 == 0:
+        match load_scene(output):
+            case Ok(scene): result = show_scene(scene, state)
+            case Err(why): result = Err(why)
+    if file_exists(output): file_delete(output)
+    dir_remove(folder, false)
+    result
 
 fn _scn_lease(host: ExtensionHost, path: text) -> Result<ViewportLease, ViewportRefusal>:
     if host.find_extension(SCENE_EXTENSION).manifest.name == "":
