@@ -1,0 +1,50 @@
+# The terminal of the dashboard stops when the browser closes the connection.
+use std.spec.{describe, it, expect}
+use std.nogc_sync_mut.io.time_ops.{sleep_ms}
+use std.nogc_sync_mut.io.tcp.{TcpListener, TcpStream}
+use app.llm_dashboard.gui.terminal_relay.{relay_terminal_frames, TerminalTarget}
+
+fn _relay(sent: [u8]) -> bool:
+    """A browser sends these bytes and closes. True when the relay comes back."""
+    var listener = TcpListener.bind("127.0.0.1:0").unwrap()
+    var browser = TcpStream.connect(listener.local_addr().unwrap()).unwrap()
+    var stream = listener.accept().unwrap()
+    if sent.len() > 0:
+        browser.write_all(sent).unwrap()
+    browser.close()
+    relay_terminal_frames(stream, TerminalTarget(session: "no-such-session", window_index: 0, pane_index: 0), "")
+    stream.close()
+    listener.close()
+    true
+
+fn _answer_after_the_request_limit() -> i64:
+    """The time for the request is over before the first frame is read. How many bytes the browser gets."""
+    var listener = TcpListener.bind("127.0.0.1:0").unwrap()
+    var browser = TcpStream.connect(listener.local_addr().unwrap()).unwrap()
+    var stream = listener.accept().unwrap()
+    stream.set_read_deadline(1)
+    sleep_ms(20)
+    # A text frame "{}", then a close frame.
+    browser.write_all([0x81, 0x82, 0, 0, 0, 0, 0x7B, 0x7D, 0x88, 0x80, 0, 0, 0, 0]).unwrap()
+    # The pane shows "" and the browser was shown "old", so the first frame is answered with the pane.
+    relay_terminal_frames(stream, TerminalTarget(session: "no-such-session", window_index: 0, pane_index: 0), "old")
+    stream.close()
+    val got = browser.read(4096).unwrap().len()
+    browser.close()
+    listener.close()
+    got
+
+describe "the terminal of the dashboard":
+    it "stops when the browser closes the connection":
+        expect(_relay([])).to_equal(true)
+
+    it "stops after the frames that came before":
+        # A masked text frame "{}" with the key 0.
+        expect(_relay([0x81, 0x82, 0, 0, 0, 0, 0x7B, 0x7D])).to_equal(true)
+
+    it "stops at a close frame":
+        expect(_relay([0x88, 0x80, 0, 0, 0, 0])).to_equal(true)
+
+    it "does not take a late frame for the end":
+        # The answer with the pane is longer than the four bytes of a close frame.
+        expect(_answer_after_the_request_limit() > 20).to_equal(true)
