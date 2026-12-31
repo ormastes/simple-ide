@@ -26,6 +26,8 @@ use app.editor.gui_shell.{
     gui_shell_ime_cursor_area
 }
 use app.editor.ide_gui_frame.{_ide_fit_text}
+use app.editor.commands.{editor_parse_commandline}
+use app.editor.editor_json_helpers.{_editor_escape_json, _editor_json_string_field}
 use nogc_sync_mut.ui.studio_text_buffer.{stb_cp_len}
 use nogc_sync_mut.ui.gui_renderer.{
     GuiWindowEvent,
@@ -427,3 +429,10 @@ describe "IDE native host: Carbon review regressions (undo/redo, IME flush, Tab,
         st = ide_native_apply_event(st, _evt_mouse(500.0, 590.0, true), "").0
         expect(st.focused_target).to_equal("none")
         expect(st.ime_allowed).to_equal(false)
+
+    it "keeps the end of Korean text in commands and in JSON":
+        expect(editor_parse_commandline("w 한글 문서.md").payload).to_equal("한글 문서.md")
+        val line = "제목 \"가나\" \\ 끝"
+        expect(_editor_escape_json(line)).to_equal("제목 \\\"가나\\\" \\\\ 끝")
+        val json = "{\"title\":\"한글\",\"newText\":\"" + _editor_escape_json(line) + "\"}"
+        expect(_editor_json_string_field(json, "\"newText\"")).to_equal(line)
