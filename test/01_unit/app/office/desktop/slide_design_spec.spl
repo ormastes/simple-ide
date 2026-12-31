@@ -2,6 +2,7 @@
 # undoable, and kept in PPTX files.
 use std.io_runtime.{env_set}
 use std.spec
+use std.common.math.math.{math_pow}
 use std.nogc_sync_mut.archive.zip.{zip_write_stored}
 use app.office.zip_text.{zip_extract_text, zip_text_file}
 use app.office.gui_native_host.{office_native_state_new}
@@ -21,7 +22,7 @@ fn light(color: text) -> f64:
     var total = 0.0
     for part in [(16u32, 0.2126), (8u32, 0.7152), (0u32, 0.0722)]:
         val v = ((c >> part.0) & 255u32).to_i64().to_f64() / 255.0
-        total = total + part.1 * (if v <= 0.03928: v / 12.92 else: ((v + 0.055) / 1.055).pow(2.4))
+        total = total + part.1 * (if v <= 0.03928: v / 12.92 else: math_pow((v + 0.055) / 1.055, 2.4))
     total
 
 # Lowest WCAG contrast of `color` over every stop of the fill, times 100.

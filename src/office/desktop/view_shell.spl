@@ -138,6 +138,7 @@ pub fn command_enabled(s: OfficeNativeState, cmd: text) -> bool:
         "delete": s.active_app != "slides" or s.slide_el >= 0
         "task-del", "task-left", "task-right", "pri:Low", "pri:Medium", "pri:High", "pri:Urgent": s.task_selected != ""
         "reply", "forward", "star", "unread", "mail-del", "mail-inbox": s.mail_selected != ""
+        "draft-edit": (s.mail_folder == "Drafts" or s.mail_folder == "Outbox") and s.mail_selected != "" and field_get(s, "composing") != "1"
         "sheet-del": s.sheets.len() > 1
         "filter-clear": s.sheet_session.sheet.hidden_rows.len() > 0
         "link": s.text_sel_anchor_cp != s.text_cursor_cp

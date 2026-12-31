@@ -33,10 +33,12 @@ The app holds one program. The window, Finder and the terminal command all start
 ```bash
 ln -s "/Applications/Simple Office.app/Contents/Resources/bin/simple-calc" /usr/local/bin/simple-calc
 simple-calc --mode=tui budget.xlsx        # also gui, cli, web, render
+# simple-word, simple-slides, simple-mail and simple-planner are next to it.
+# They open the window; simple-word and simple-slides also take --mode=cli.
 ```
 
-In Finder, **Open With** offers the app for xlsx, ods, csv, docx, odt, md and
-pptx; it does not take over as the default. A file opened while the app runs
+In Finder, **Open With** offers the app for every type in the table under
+Files, and for eml; it does not take over as the default. A file opened while the app runs
 replaces the document of that kind, after asking about unsaved work.
 
 Check a build with `check-mac-app.shs`, `check-calc-terminal.shs` and
@@ -51,7 +53,7 @@ built it only; giving it to others needs a Developer ID and notarization.
 
 | App | Opens and saves | Not kept in the file |
 |---|---|---|
-| Word | docx (default) and md keep everything; also odt, txt; saves html | see the save prompt; it lists what a format drops |
+| Word | docx (default) and md keep everything Word can edit; also odt, txt; saves html | see the save prompt; it lists what a format drops. A docx from another program is saved unchanged until it is edited; then the prompt lists what Word did not load, such as headers, fonts and page setup |
 | Sheets | xlsx, ods, csv, swbk | xlsx keeps charts, alignment and column widths; the save prompt lists what ods, csv and swbk drop |
 | Slides | pptx; still opens the older deck files | fonts, charts and animations from other programs, and pictures that are not PNG or JPEG; the app says so when it opens such a file |
 | Mail | mbox | |
@@ -156,6 +158,12 @@ at or after the text of the item above it.
 A document with tracked changes shows new text green and underlined, and deleted
 text red and struck out. The Insert menu accepts or rejects the change at the
 cursor, or all of them. Word does not record new edits as tracked changes.
+
+## Drafts
+
+Save draft keeps the message in Drafts. Edit, on a message in Drafts or the
+Outbox, opens it again with its addresses and files; saving or sending replaces
+the older text, and Discard leaves it as it was.
 
 ## Mail attachments
 

@@ -7,6 +7,7 @@ use app.office.file_types.{file_ext, save_type, base_name}
 use app.office.file_formats.{parse_markdown_document, parse_csv_sheet}
 use app.office.odf_ooxml.{docx_bytes_to_document, odt_bytes_to_document, ods_content_to_sheet, xlsx_bytes_to_sheets}
 use app.office.xlsx_layout.{xlsx_layout}
+use app.office.docx_lost.{docx_lost}
 use app.office.zip_text.{zip_extract_text}
 use app.office.pptx_export.{pptx_bytes_to_deck}
 use app.office.slides.deck_format.{parse_deck}
@@ -63,7 +64,7 @@ fn _word(surface: text, from: text, to: text) -> i32:
         return _reject("unreadable: {from}")
     val kind = _type_or(to, "md")
     val label = if kind == "docx" or kind == "odt": ", " + kind else: ""
-    _finish(surface, from, to, label, writer_save_as(doc, to, kind, true), [])
+    _finish(surface, from, to, label, writer_save_as(doc, to, kind, true), if ext == "docx": docx_lost(file_read_bytes(from)) else: [])
 
 fn _sheets(surface: text, from: text, to: text, styles: text) -> i32:
     val name = base_name(from)

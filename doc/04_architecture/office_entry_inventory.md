@@ -8,7 +8,7 @@ format consolidation. Update a row in the change that moves its entry.
 | Entry (`src/`) | Artifact | Channel | Modes today | Goes to |
 |---|---|---|---|---|
 | `office/mod.spl` | `simple-office` | release SPK (source), native release job | every suite command below | compatibility adapter |
-| `office_cli/main.spl` | `office`; the one program in `Simple Office.app`, also started by its `simple-calc` command | cached executable that `bin/office` of the SDK looks for | `calc` itself, everything else through the suite | compatibility adapter |
+| `office_cli/main.spl` | `office`; the one program in `Simple Office.app`, also started by its `simple-calc`, `simple-word`, `simple-slides`, `simple-mail` and `simple-planner` commands | cached executable that `bin/office` of the SDK looks for | `calc` itself, everything else through the suite | compatibility adapter |
 | `office/desktop/main.spl` | none; the Mac app now packs `office_cli/main.spl` | `simple run` during development | one window, six apps, launcher and counter | GUI adapter of each product |
 | `office/pocket/main.spl` | `com.simple.office` (AAB, APK, IPA) | store manifest `packages/simple-office/mobile.sdn` | library inside the Tauri shell; its stdin loop is a test driver | the one mobile entry |
 | `office/mobile/main.spl` | none | listed in `packages/simple-office/package.sdn` | older prototype | dev only |

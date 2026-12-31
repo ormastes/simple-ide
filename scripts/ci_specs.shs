@@ -64,41 +64,26 @@ progress() { # <log of the build> <minutes>
 
 build() { # <source> <binary> [directory of the program]
     mkdir -p build
-    attempt "$@"
-    # rc.89 sometimes reads a freed source record after it lowers a module without
-    # code, and crashes (ormastes/simple: stage4_debug_cli_native_build_objectless_
-    # module_name_segv_2026-12-22, fixed by 034129badcf). Only exit 139 gets a second
-    # attempt, and both are reported. Remove this with the first compiler that has the fix.
-    if [ "$built" -eq 139 ]; then
-        build_failed "$1" "$2"
-        crash="$1: compiler crashed (exit 139), second attempt. $(progress "$2.log" "?" | head -n 1)"
-        echo "::warning::$crash"
-        mv "$2.log" "$2.crash.log"
-        attempt "$@"
-        echo "$1: the second attempt ended with exit $built"
-        printf '%s\n\n' "- $crash" "  The second attempt ended with exit $built." >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
-    fi
-    [ "$built" -eq 0 ] && [ -x "$2" ] || { build_failed "$1" "$2"; return 1; }
-}
-
-build_failed() { # <source> <binary>
-    echo "::error::$1 does not build (exit $built)"; progress "$2.log" "?"
-    grep -E 'rror' "$2.log" | grep -v bootstrap-error-count | tail -n 40
-    echo "Last lines of the build log:"; tail -n 25 "$2.log" | cut -c 1-400
-}
-
-attempt() { # the arguments of build; sets built to the exit code
     rm -f "$2"; : > "$2.log"
     (minutes=0; while sleep 180 >/dev/null 2>&1; do minutes=$((minutes + 3)); progress "$2.log" "$minutes"; done) &
     watch=$!; built=0
     # When memory runs out, the kernel stops the compiler and not the runner.
     # With a directory, native-build compiles in small parts. The programs that
     # load the graphics modules need this: `compile` takes more than 29 GB.
+    # The Mail window needs TLS, which only this runtime bundle has.
     (echo 1000 > /proc/self/oom_score_adj
-     [ -z "${3:-}" ] || exec env -u SIMPLE_BINARY -u SIMPLE_BIN timeout 18000 "$SIMPLE_BIN" native-build --jobs 2 \
+     [ -z "${3:-}" ] || exec env -u SIMPLE_BINARY -u SIMPLE_BIN timeout 18000 "$SIMPLE_BIN" native-build --jobs 2 --runtime-bundle core-c-bootstrap \
          --source "$3" --source src/lib --source src/app --entry "$1" -o "$2"
      exec timeout 18000 "$SIMPLE_BIN" compile "$1" --format=native -o "$2") >"$2.log" 2>&1 || built=$?
     kill "$watch"
+    [ "$built" -eq 0 ] && [ -x "$2" ] || { build_failed "$1" "$2"; return 1; }
+}
+
+build_failed() { # <source> <binary>
+    echo "::error::$1 does not build (exit $built)"; progress "$2.log" "?"
+    # Lines on progress and warnings name files such as error_v1.spl. The whole log is kept with the run.
+    grep -E 'rror|panic|undefined|CRASH' "$2.log" | grep -vE 'bootstrap-error-count|^phase[0-9]|^\[(build|typecheck|tldr-fallback|unit-tldr)\]' | tail -n 40 | cut -c 1-1000
+    echo "Last lines of the build log:"; tail -n 25 "$2.log" | cut -c 1-400
 }
 
 case ${1:-} in
