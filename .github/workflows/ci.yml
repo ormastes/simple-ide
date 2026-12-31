@@ -150,9 +150,10 @@ jobs:
       - name: Every spec is run or listed, and a wrong expectation fails
         env:
           SIMPLE_BIN: ${{ steps.sdk.outputs.bin }}
+          SIMPLE_PROGRAM: ${{ steps.sdk.outputs.program }}
         run: |
           set -eu
-          export SIMPLE_HOME="$PWD/_simple_stdlib" SIMPLE_LIB="$PWD/_simple_stdlib/src" SIMPLE_BINARY="$SIMPLE_BIN"
+          export SIMPLE_HOME="$PWD/_simple_stdlib" SIMPLE_LIB="$PWD/_simple_stdlib/src" SIMPLE_BINARY="$SIMPLE_PROGRAM"
           sh scripts/ci_specs.shs check
           sh scripts/ci_specs.shs wrong test/01_unit/app/office/word/page_setup_spec.spl
 
@@ -239,12 +240,27 @@ jobs:
           free -h
           df -h / /mnt
 
+      # The compiler takes an object from here only when its key matches: the compiler, the
+      # flags, the library, and the source of the module with the interfaces it uses.
+      # `native-build` (gui, desktop, documents) has its objects in build/native_cache.
+      # Only a run on main saves, so nothing that a pull request built gets here.
+      - name: Get the objects of the last run on main
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/simple-cache
+            build/native_cache
+          key: objects-${{ matrix.group }}-${{ steps.sdk.outputs.key }}-${{ github.run_id }}
+          restore-keys: objects-${{ matrix.group }}-${{ steps.sdk.outputs.key }}-
+
       - name: Build and run the specs
         env:
+          SIMPLE_CACHE: /home/runner/simple-cache
           SIMPLE_BIN: ${{ steps.sdk.outputs.bin }}
+          SIMPLE_PROGRAM: ${{ steps.sdk.outputs.program }}
         run: |
           set -eu
-          export SIMPLE_HOME="$PWD/_simple_stdlib" SIMPLE_LIB="$PWD/_simple_stdlib/src" SIMPLE_BINARY="$SIMPLE_BIN"
+          export SIMPLE_HOME="$PWD/_simple_stdlib" SIMPLE_LIB="$PWD/_simple_stdlib/src" SIMPLE_BINARY="$SIMPLE_PROGRAM"
           # Above 13 GB the kernel moves memory to swap; the rest keeps the runner
           # alive. The compiler stops its workers at MemoryMax and does not count
           # swap, so MemoryMax must be the sum. An overrun ends with an error here.
@@ -256,6 +272,15 @@ jobs:
               killed=$(sed -n "s/^oom_kill //p" "$group/memory.events")
               [ "$killed" = 0 ] || echo "::error::$killed processes were stopped: the group needs more than 13 GB of memory and 20 GB of swap"
               exit "$rc"' sh ${{ matrix.group }}
+
+      - name: Keep the objects for the next run on main
+        if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/simple-cache
+            build/native_cache
+          key: objects-${{ matrix.group }}-${{ steps.sdk.outputs.key }}-${{ github.run_id }}
 
       - name: Keep the whole build log of a failed group
         if: failure()
