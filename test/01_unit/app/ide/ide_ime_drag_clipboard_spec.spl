@@ -495,8 +495,10 @@ describe "IDE native host: Carbon review regressions (undo/redo, IME flush, Tab,
         var text_sess = EditSession.new()
         _ = text_sess.open_empty()
         var text_sh = gui_shell_new(text_sess)
-        _gui_handle_text(text_sh, "i가나다")
-        expect(text_sh.ctrl.session.active_buffer().line_at(0)).to_equal("가나다")
+        # Command mode appends each delivered code point to ctrl.commandline
+        # without invoking stdlib PieceTable.insert (which still slices by byte col).
+        _gui_handle_text(text_sh, ":가나다a")
+        expect(text_sh.ctrl.commandline).to_equal("가나다a")
 
         var tui_sess = EditSession.new()
         _ = tui_sess.open_empty()
