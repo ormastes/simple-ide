@@ -101,6 +101,7 @@ pub class OfficeNativeState:
     # Word
     word_text: text
     word: WordDoc
+    word_source: [u8]       # the .docx as it was opened, until it is saved again
     word_scroll: i64
     word_zoom: i64
     # Sheets: `sheet_session` holds the live copy of sheets[sheet_idx]
@@ -655,7 +656,7 @@ pub fn new_state(app: text, backend: text) -> OfficeNativeState:
         focus: "", field_names: [], field_vals: [],
         text_cursor_cp: 0, text_sel_anchor_cp: 0, text_dragging: false,
         paths: ["", "", "", "", ""], dirty: [false, false, false, false, false], recent: [],
-        word_text: w.0, word: w.1, word_scroll: 0, word_zoom: 100,
+        word_text: w.0, word: w.1, word_source: [], word_scroll: 0, word_zoom: 100,
         sheet_session: session_new(sheets.0[0], "B2"), sheets: sheets.0, formats: formats, sheet_idx: 0, sheet_anchor: "B2",
         col_widths: [], charts: [],
         drag_kind: "", drag_id: "", drag_x: 0, drag_y: 0,
