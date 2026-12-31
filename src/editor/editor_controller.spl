@@ -52,54 +52,13 @@ use std.nogc_sync_mut.io.process_ops.{OwnedProcessLease}
 
 extern fn rt_env_get(key: text) -> text
 extern fn rt_file_exists(path: text) -> bool
-extern fn rt_file_read_text(path: text) -> text
+extern fn rt_file_read_text(path: text) -> text?
 extern fn rt_file_write_text(path: text, content: text) -> bool
 extern fn rt_file_read_bytes(path: text) -> [u8]?
 extern fn rt_file_write_bytes(path: text, data: [u8]) -> bool
 extern fn rt_dir_create_all(path: text) -> bool
 extern fn rt_dir_walk(path: text) -> [text]
 extern fn rt_process_run(cmd: text, args: [text]) -> (text, text, i64)
-
-struct EditorAction:
-    redraw: bool
-    quit: bool
-    status_msg: text
-
-struct NormalKeyResult:
-    message: text
-    quit: bool
-    enter_insert: bool
-    enter_command: bool
-
-struct InsertKeyResult:
-    message: text
-    exit_insert: bool
-
-struct CommandKeyResult:
-    commandline: text
-    done: bool
-    cancelled: bool
-
-struct EditorAppliedCodeAction:
-    applied: bool
-    content: text
-    line: i64
-    col: i64
-
-struct EditorPropertyPayload:
-    key: text
-    value: text
-
-struct EditorVaultPropertyPayload:
-    root: text
-    key: text
-    value: text
-    selected_paths: [text]
-
-struct EditorLocation:
-    path: text
-    line: i64
-    col: i64
 
 class EditorController:
     session: EditSession
@@ -1760,7 +1719,7 @@ impl EditorController:
                 val sep = _editor_find_text(trimmed, ":")
                 if sep > 0 and trimmed.slice(0, sep).trim() == schema_key:
                     found = true
-                    value = trimmed.slice(sep + 1, trimmed.len()).trim()
+                    value = trimmed.slice(sep + 1, trimmed.byte_len()).trim()
                     line_index = i
                     break
                 i = i + 1
@@ -3128,13 +3087,13 @@ impl EditorController:
             return
         buffer.clear_folds()
         var cursor = 0
-        while cursor < result_json.len():
-            val slice = result_json.slice(cursor, result_json.len())
+        while cursor < result_json.byte_len():
+            val slice = result_json.slice(cursor, result_json.byte_len())
             val relative = _editor_find_text(slice, "\"startLine\"")
             if relative < 0:
                 me.session.update_active_buffer(buffer)
                 return
-            val range_json = result_json.slice(cursor + relative, result_json.len())
+            val range_json = result_json.slice(cursor + relative, result_json.byte_len())
             val start_line = _editor_json_number_field(range_json, "\"startLine\"")
             val end_line = _editor_json_number_field(range_json, "\"endLine\"")
             buffer.fold_range(start_line, end_line)
@@ -3150,13 +3109,13 @@ impl EditorController:
             return
         buffer.clear_inlay_hints()
         var cursor = 0
-        while cursor < result_json.len():
-            val slice = result_json.slice(cursor, result_json.len())
+        while cursor < result_json.byte_len():
+            val slice = result_json.slice(cursor, result_json.byte_len())
             val relative = _editor_find_text(slice, "\"position\"")
             if relative < 0:
                 me.session.update_active_buffer(buffer)
                 return
-            val hint_json = result_json.slice(cursor + relative, result_json.len())
+            val hint_json = result_json.slice(cursor + relative, result_json.byte_len())
             val line = _editor_json_number_field(hint_json, "\"line\"")
             val col = _editor_json_number_field(hint_json, "\"character\"")
             val label = _editor_json_string_field(hint_json, "\"label\"")

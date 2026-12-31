@@ -5,7 +5,7 @@
 use std.editor.view.lsp_result_panel.*
 use std.editor.core.path_text.*
 
-extern fn rt_file_read_text(path: text) -> text
+extern fn rt_file_read_text(path: text) -> text?
 extern fn rt_dir_walk(path: text) -> [text]
 
 fn _editor_workspace_symbol_index(root: text) -> [LspResultRow]:
@@ -29,13 +29,13 @@ fn _editor_workspace_symbol_index(root: text) -> [LspResultRow]:
 fn _editor_workspace_symbol_name(line: text) -> text:
     var trimmed = line.trim()
     if trimmed.starts_with("pub "):
-        trimmed = trimmed.slice(4, trimmed.len()).trim()
+        trimmed = trimmed.slice(4, trimmed.byte_len()).trim()
     elif trimmed.starts_with("pri "):
-        trimmed = trimmed.slice(4, trimmed.len()).trim()
+        trimmed = trimmed.slice(4, trimmed.byte_len()).trim()
     elif trimmed.starts_with("pub("):
         val close_idx = editor_find_text(trimmed, ")")
         if close_idx >= 0 and close_idx + 1 < trimmed.len():
-            trimmed = trimmed.slice(close_idx + 1, trimmed.len()).trim()
+            trimmed = trimmed.slice(close_idx + 1, trimmed.byte_len()).trim()
     val kinds = ["fn", "me", "class", "struct", "enum", "trait", "val", "var"]
     for kind in kinds:
         val prefix = kind + " "

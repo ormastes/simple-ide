@@ -1650,22 +1650,7 @@ fn gui_render_wiki_graph_html(panel: WikiPanel) -> text:
     html + "</div>"
 
 fn _gui_shell_escape_html(s: text) -> text:
-    var result = ""
-    var i = 0
-    while i < s.len():
-        val ch = s.char_at(i)
-        if ch == "<":
-            result = result + "&lt;"
-        elif ch == ">":
-            result = result + "&gt;"
-        elif ch == "&":
-            result = result + "&amp;"
-        elif ch == "\"":
-            result = result + "&quot;"
-        else:
-            result = result + ch
-        i = i + 1
-    result
+    s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
 
 fn _gui_text_list_contains(values: [text], needle: text) -> bool:
     for value in values:

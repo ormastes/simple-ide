@@ -12,7 +12,7 @@ format consolidation. Update a row in the change that moves its entry.
 | `office/desktop/main.spl` | none; the Mac app now packs `office_cli/main.spl` | `simple run` during development | one window, six apps, launcher and counter | GUI adapter of each product |
 | `office/pocket/main.spl` | `com.simple.office` (AAB, APK, IPA) | store manifest `packages/simple-office/mobile.sdn` | library inside the Tauri shell; its stdin loop is a test driver | the one mobile entry |
 | `office/mobile/main.spl` | none | listed in `packages/simple-office/package.sdn` | older prototype | dev only |
-| `office/md_wysiwyg_gui.spl`, `office/md_wysiwyg_ppm.spl` | none | none | Markdown preview, image probe | Word modes or tests |
+| `test/03_system/app/office/md_wysiwyg_gui.spl`, `md_wysiwyg_ppm.spl` | none | none | Markdown preview, image probe | tests (moved in Wave 2) |
 
 The SDK keeps a frozen copy under `src/app/office` and `src/app/office_cli`;
 change the code here, not there. The two entries `office` and `simple-office`
@@ -32,7 +32,7 @@ A native build needs `src/runtime` in the SDK checkout and `std.linalg.dense`;
 | Files | `open`, `convert`, `render`, `toc`, `merge`, `mail-merge`, `sort-sheet`, `find`, `find-sheet`, `stats`, `chart`, `pivot` | release |
 | Edits | `edit-sheet`, `md-edit`, `sheet-edit`, `slide-edit` | release |
 | ERP | `erp-to-sheet`, `erp-invoice` | release |
-| Samples | `notes-demo`, `db-demo`, `report-demo`, `publisher-demo`, `sheet-gui*`, `chart-gui`, `pivot-gui`, `slides-gui*` | test. They still ship in the suite |
+| Samples | `notes-demo`, `db-demo`, `report-demo`, `publisher-demo`, `sheet-gui*`, `chart-gui`, `pivot-gui`, `slides-gui*` | test. Not in the suite: `test/03_system/app/office/office_demos.spl` |
 
 ## Format routes
 
