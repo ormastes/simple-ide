@@ -242,11 +242,14 @@ jobs:
 
       # The compiler takes an object from here only when its key matches: the compiler, the
       # flags, the library, and the source of the module with the interfaces it uses.
+      # `native-build` (gui, desktop, documents) has its objects in build/native_cache.
       # Only a run on main saves, so nothing that a pull request built gets here.
       - name: Get the objects of the last run on main
         uses: actions/cache/restore@v4
         with:
-          path: ~/simple-cache
+          path: |
+            ~/simple-cache
+            build/native_cache
           key: objects-${{ matrix.group }}-${{ steps.sdk.outputs.key }}-${{ github.run_id }}
           restore-keys: objects-${{ matrix.group }}-${{ steps.sdk.outputs.key }}-
 
@@ -274,7 +277,9 @@ jobs:
         if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         uses: actions/cache/save@v4
         with:
-          path: ~/simple-cache
+          path: |
+            ~/simple-cache
+            build/native_cache
           key: objects-${{ matrix.group }}-${{ steps.sdk.outputs.key }}-${{ github.run_id }}
 
       - name: Keep the whole build log of a failed group
