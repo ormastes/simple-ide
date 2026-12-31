@@ -12,7 +12,12 @@ on:
         type: string
         default: ''
       simple_rc_tag:
-        description: 'Optional ormastes/simple RC tag (e.g. rc-1.0.0-rc.76); defaults to latest matching RC'
+        description: 'Optional ormastes/simple RC tag (e.g. rc-1.0.0-rc.76); defaults to scripts/ci/pins.shs, as in the tests'
+        required: false
+        type: string
+        default: ''
+      simple_rc_sha256:
+        description: 'Needed with a tag that pins.shs does not name: the SHA-256 of its .spk for each platform, with spaces between'
         required: false
         type: string
         default: ''
@@ -45,11 +50,14 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Read the pinned compiler and library
+        run: sh scripts/ci/pins.shs
+
       - name: Checkout Simple stdlib and shared app deps (sparse)
         uses: actions/checkout@v4
         with:
           repository: ormastes/simple
-          ref: release/1.0.0
+          ref: ${{ env.SIMPLE_LIBRARY }}
           path: _simple_stdlib
           fetch-depth: 1
           sparse-checkout: |
@@ -62,6 +70,9 @@ jobs:
             src/app/io
             src/app/llm_caret
           persist-credentials: false
+
+      - name: Correct one file of the pinned library
+        run: sh scripts/ci/library_fix.shs _simple_stdlib
 
       - name: Resolve version and verify package manifests
         id: meta
@@ -136,7 +147,8 @@ jobs:
         id: sdk
         env:
           GH_TOKEN: ${{ github.token }}
-          INPUT_RC_TAG: ${{ inputs.simple_rc_tag }}
+          SHA256_BY_HAND: ${{ inputs.simple_rc_sha256 }}
+          INPUT_RC_TAG: ${{ inputs.simple_rc_tag || env.SIMPLE_COMPILER_LINUX }}
         run: |
           set -eu
           sdk_dir="$RUNNER_TEMP/simple-sdk"
@@ -152,26 +164,18 @@ jobs:
               headers["Authorization"] = f"Bearer {tok}"
 
           rc_override = os.environ.get("INPUT_RC_TAG", "").strip()
-          if rc_override:
-              url = f"https://api.github.com/repos/ormastes/simple/releases/tags/{rc_override}"
-              req = urllib.request.Request(url, headers=headers)
-              with urllib.request.urlopen(req, timeout=20) as resp:
-                  releases = [json.load(resp)]
-          else:
-              req = urllib.request.Request(
-                  "https://api.github.com/repos/ormastes/simple/releases?per_page=40",
-                  headers=headers,
-              )
-              with urllib.request.urlopen(req, timeout=20) as resp:
-                  releases = json.load(resp)
+          if not rc_override:
+              raise SystemExit("ERROR: no compiler is pinned")
+          url = f"https://api.github.com/repos/ormastes/simple/releases/tags/{rc_override}"
+          req = urllib.request.Request(url, headers=headers)
+          with urllib.request.urlopen(req, timeout=20) as resp:
+              releases = [json.load(resp)]
 
           best_p34 = None
           best_any = None
           pat = re.compile(r"^simple-bootstrap-(?!.*-phase[1-4]-).*-linux-x86_64\.spk$")
           for rel in releases:
               tag = rel.get("tag_name", "")
-              if not rc_override and not tag.startswith("rc-1.0.0-rc."):
-                  continue
               assets = {a["name"]: a["browser_download_url"] for a in rel.get("assets", [])}
               spk = next((n for n in assets if pat.match(n)), None)
               if not spk or f"{spk}.sha256" not in assets:
@@ -212,6 +216,7 @@ jobs:
           curl -fsSL "$RC_URL" -o "$cache_dir/$RC_SPK"
           curl -fsSL "$RC_SHA_URL" -o "$cache_dir/${RC_SPK}.sha256"
           (cd "$cache_dir" && sha256sum -c "${RC_SPK}.sha256")
+          sh scripts/ci/check_compiler.shs "$cache_dir/$RC_SPK" "$RC_TAG"
           tar -xzf "$cache_dir/$RC_SPK" -C "$sdk_dir" --strip-components=1
           simple_bin=$(find "$sdk_dir" -maxdepth 3 -type f -name 'simple' | head -n 1)
           [ -n "$simple_bin" ] && [ -x "$simple_bin" ] || { echo "ERROR: simple binary not found" >&2; exit 1; }
@@ -555,11 +560,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Read the pinned compiler and library
+        shell: bash
+        run: sh scripts/ci/pins.shs
+
       - name: Checkout Simple stdlib and shared app deps (sparse)
         uses: actions/checkout@v4
         with:
           repository: ormastes/simple
-          ref: release/1.0.0
+          ref: ${{ env.SIMPLE_LIBRARY }}
           path: _simple_stdlib
           fetch-depth: 1
           sparse-checkout: |
@@ -573,6 +582,10 @@ jobs:
             src/app/llm_caret
           persist-credentials: false
 
+      - name: Correct one file of the pinned library
+        shell: bash
+        run: sh scripts/ci/library_fix.shs _simple_stdlib
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
@@ -583,7 +596,8 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          INPUT_RC_TAG: ${{ inputs.simple_rc_tag }}
+          SHA256_BY_HAND: ${{ inputs.simple_rc_sha256 }}
+          INPUT_RC_TAG: ${{ inputs.simple_rc_tag || (matrix.os_family == 'linux' && env.SIMPLE_COMPILER_LINUX) || (matrix.os_family == 'windows' && env.SIMPLE_COMPILER_WINDOWS) || env.SIMPLE_COMPILER_MACOS }}
           PLATFORM: ${{ matrix.platform }}
           ASSET_REGEX: ${{ matrix.asset_regex }}
         run: |
@@ -602,18 +616,12 @@ jobs:
               headers["Authorization"] = f"Bearer {tok}"
 
           rc_override = os.environ.get("INPUT_RC_TAG", "").strip()
-          if rc_override:
-              url = f"https://api.github.com/repos/ormastes/simple/releases/tags/{rc_override}"
-              req = urllib.request.Request(url, headers=headers)
-              with urllib.request.urlopen(req, timeout=20) as resp:
-                  releases = [json.load(resp)]
-          else:
-              req = urllib.request.Request(
-                  "https://api.github.com/repos/ormastes/simple/releases?per_page=40",
-                  headers=headers,
-              )
-              with urllib.request.urlopen(req, timeout=20) as resp:
-                  releases = json.load(resp)
+          if not rc_override:
+              raise SystemExit("ERROR: no compiler is pinned")
+          url = f"https://api.github.com/repos/ormastes/simple/releases/tags/{rc_override}"
+          req = urllib.request.Request(url, headers=headers)
+          with urllib.request.urlopen(req, timeout=20) as resp:
+              releases = [json.load(resp)]
 
           pat = re.compile(os.environ["ASSET_REGEX"])
           plat = os.environ["PLATFORM"]
@@ -621,8 +629,6 @@ jobs:
           best_any = None
           for rel in releases:
               tag = rel.get("tag_name", "")
-              if not rc_override and not tag.startswith("rc-1.0.0-rc."):
-                  continue
               assets = {a["name"]: a["browser_download_url"] for a in rel.get("assets", [])}
               spk = next((n for n in sorted(assets) if pat.match(n)), None)
               if not spk or f"{spk}.sha256" not in assets:
@@ -675,6 +681,7 @@ jobs:
           else
             (cd "$cache_dir" && shasum -a 256 -c "${RC_SPK}.sha256")
           fi
+          sh scripts/ci/check_compiler.shs "$cache_dir/$RC_SPK" "$RC_TAG"
           tar -xzf "$cache_dir/$RC_SPK" -C "$sdk_dir" --strip-components=1
           simple_bin=$(find "$sdk_dir" -maxdepth 3 -type f \( -name 'simple' -o -name 'simple.exe' \) | head -n 1)
           [ -n "$simple_bin" ] || { echo "ERROR: simple binary not found" >&2; exit 1; }

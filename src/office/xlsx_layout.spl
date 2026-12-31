@@ -177,7 +177,7 @@ fn read_chart(xml: text, sheet_idx: i64, x: i64, y: i64) -> ChartView?:
     ))
 
 # Adds the name of every feature whose mark is in `xml`; `marks` holds pairs.
-fn add_lost(lost: [text], xml: text, marks: [text]) -> [text]:
+pub fn add_lost(lost: [text], xml: text, marks: [text]) -> [text]:
     var out = lost
     for i in 0..marks.len() / 2:
         if xml.contains(marks[i * 2]) and not out.contains(marks[i * 2 + 1]):

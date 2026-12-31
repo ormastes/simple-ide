@@ -88,7 +88,18 @@ C=$(CDPATH= cd -- "$(dirname -- "$self")/../.." && pwd)
 . "$C/Resources/bin/env.shs"
 exec "$C/MacOS/office" calc "$@"
 EOF
-chmod +x "$C/MacOS/simple-office" "$C/MacOS/office" "$C/Resources/bin/simple-calc"
+# The other apps open their window unless a mode says otherwise.
+for app in word slides mail planner; do
+    sed '$d' "$C/Resources/bin/simple-calc" >"$C/Resources/bin/simple-$app"
+    cat >>"$C/Resources/bin/simple-$app" <<EOF
+case " \$* " in
+    *" --mode"*) exec "\$C/MacOS/office" $app "\$@" ;;
+    *" --help "*|*" -h "*) exec "\$C/MacOS/office" --help ;;
+    *) exec "\$C/MacOS/office" $app "\$@" --mode=gui ;;
+esac
+EOF
+done
+chmod +x "$C/MacOS/simple-office" "$C/MacOS/office" "$C/Resources/bin/simple-"*
 VERSION=$(sed -n 's/^ *version: *"\{0,1\}\([0-9.]*\).*/\1/p' "$REPO/package.sdn" | head -n 1)
 cat >"$C/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -105,11 +116,15 @@ cat >"$C/Info.plist" <<EOF
 <key>NSHighResolutionCapable</key><true/>
 <key>CFBundleDocumentTypes</key><array>
 <dict><key>CFBundleTypeName</key><string>Spreadsheet</string><key>CFBundleTypeRole</key><string>Editor</string>
-<key>LSHandlerRank</key><string>Alternate</string><key>CFBundleTypeExtensions</key><array><string>xlsx</string><string>ods</string><string>csv</string></array></dict>
+<key>LSHandlerRank</key><string>Alternate</string><key>CFBundleTypeExtensions</key><array><string>xlsx</string><string>ods</string><string>csv</string><string>swbk</string></array></dict>
 <dict><key>CFBundleTypeName</key><string>Document</string><key>CFBundleTypeRole</key><string>Editor</string>
-<key>LSHandlerRank</key><string>Alternate</string><key>CFBundleTypeExtensions</key><array><string>docx</string><string>odt</string><string>md</string></array></dict>
+<key>LSHandlerRank</key><string>Alternate</string><key>CFBundleTypeExtensions</key><array><string>docx</string><string>odt</string><string>md</string><string>markdown</string><string>txt</string></array></dict>
 <dict><key>CFBundleTypeName</key><string>Presentation</string><key>CFBundleTypeRole</key><string>Editor</string>
-<key>LSHandlerRank</key><string>Alternate</string><key>CFBundleTypeExtensions</key><array><string>pptx</string></array></dict>
+<key>LSHandlerRank</key><string>Alternate</string><key>CFBundleTypeExtensions</key><array><string>pptx</string><string>deck</string></array></dict>
+<dict><key>CFBundleTypeName</key><string>Mailbox</string><key>CFBundleTypeRole</key><string>Editor</string>
+<key>LSHandlerRank</key><string>Alternate</string><key>CFBundleTypeExtensions</key><array><string>mbox</string><string>eml</string></array></dict>
+<dict><key>CFBundleTypeName</key><string>Plan</string><key>CFBundleTypeRole</key><string>Editor</string>
+<key>LSHandlerRank</key><string>Alternate</string><key>CFBundleTypeExtensions</key><array><string>splan</string></array></dict>
 </array>
 </dict></plist>
 EOF

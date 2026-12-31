@@ -193,8 +193,10 @@ fn draw_message(ui: Ui, m: Email, x: i64, y: i64, w: i64, bottom: i64):
     ui.disc(x + 18, y + 62, 18, pal.accent)
     ui.centered(x, y + 44, 36, 36, person(m).slice(0, 1).upper(), argb(255, 255, 255, 255), 16)
     ui.strong(x + 48, y + 42, 20, ui.fit(person(m), w - 180, 14), pal.ink, 14)
-    ui.label(x + 48, y + 62, 18, ui.fit("To " + to_names(m), w - 60, 12), pal.dim, 12)
+    ui.label(x + 48, y + 62, 18, ui.fit("To " + to_names(m), w - 140, 12), pal.dim, 12)
     ui.right(x, y + 42, w, 20, m.date, pal.dim, 12)
+    if m.folder == "Drafts" or m.folder == "Outbox":
+        ui.button("cmd:draft-edit", "Edit", x + w - 72, y + 62, 72, 28, false)
     ui.rect(x, y + 96, w, 1, pal.line)
     var by = y + 112
     val stb = StudioTextBuffer.create(m.body)

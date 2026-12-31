@@ -1,0 +1,28 @@
+"""What a DOCX file would lose when Word here saves it after an edit."""
+use std.spec.*
+use std.nogc_sync_mut.archive.zip.{zip_write_stored}
+use app.office.docx_lost.{docx_lost}
+use app.office.file_formats.{parse_markdown_document}
+use app.office.odf_ooxml.{document_to_docx_bytes}
+use app.office.zip_text.{zip_text_file}
+
+fn package(body: text, rels: text, styles: text) -> [u8]:
+    zip_write_stored([
+        zip_text_file("word/document.xml", "<w:document><w:body>" + body + "</w:body></w:document>"),
+        zip_text_file("word/_rels/document.xml.rels", rels),
+        zip_text_file("word/styles.xml", styles)
+    ])
+
+describe "DOCX features Word does not load":
+    it "finds none in a file it wrote itself":
+        val md = "# Title\n\nText with **bold**, `code` and [a link](https://example.com).\n\n- one\n- two\n\n| a | b |\n| - | - |\n| 1 | 2 |\n"
+        expect(docx_lost(document_to_docx_bytes(parse_markdown_document(md, "t"))).join(", ")).to_equal("")
+
+    it "names what it finds once, in plain words":
+        val body = "<w:p><w:pPr><w:jc w:val=\"center\"/></w:pPr><w:r><w:rPr><w:color w:val=\"FF0000\"/><w:highlight w:val=\"yellow\"/></w:rPr><w:t>x</w:t></w:r></w:p>"
+        expect(docx_lost(package(body, "", "")).join(", ")).to_equal("text colors, alignment")
+
+    it "sees headers, other styles, paper and sections":
+        val rels = "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/header\" Target=\"header1.xml\"/>"
+        val a4 = "<w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/></w:sectPr>"
+        expect(docx_lost(package("<w:p><w:pPr>" + a4 + "</w:pPr></w:p>" + a4, rels, "<w:styles/>")).join(", ")).to_equal("headers and footers, the look of its styles, page size and margins, sections")

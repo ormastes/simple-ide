@@ -1942,7 +1942,7 @@ fn _docx_style(kind: text, id: text, name: text, base: text, ppr: text, rpr: tex
     val def = if id == "Normal": " w:default=\"1\"" else: ""
     "<w:style w:type=\"" + kind + "\"" + def + " w:styleId=\"" + id + "\"><w:name w:val=\"" + name + "\"/>" + based + "<w:qFormat/>" + p + r + "</w:style>"
 
-fn _docx_styles_xml() -> text:
+pub fn docx_styles_xml() -> text:
     """word/styles.xml: the named styles `_docx_para` and `_docx_run` refer
     to. Import maps w:pStyle back to a BlockKind (`_docx_para_kind`)."""
     val mono = "<w:rFonts w:ascii=\"Courier New\" w:hAnsi=\"Courier New\" w:cs=\"Courier New\"/>"
@@ -2043,7 +2043,7 @@ fn _document_to_docx_bytes_core(doc: RichDocument, header_text: text, footer_tex
     if needs_wp:
         ns_attrs = "{ns_attrs} xmlns:wp=\"{_DOCX_NS_WP}\""
     val document = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?><w:document{ns_attrs}><w:body>{paras}{sect_pr}</w:body></w:document>"
-    val styles = _docx_styles_xml()
+    val styles = docx_styles_xml()
     var overrides = "<Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/><Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/>"
     if has_hf:
         overrides = "{overrides}<Override PartName=\"/word/header1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml\"/><Override PartName=\"/word/footer1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml\"/>"
