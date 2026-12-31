@@ -9,7 +9,7 @@ use app.editor.editor_controller_types.*
 use app.editor.editor_json_helpers.*
 use app.editor.editor_path_text_helpers.*
 
-extern fn rt_file_read_text(path: text) -> text
+extern fn rt_file_read_text(path: text) -> text?
 extern fn rt_file_write_text(path: text, content: text) -> bool
 
 fn _editor_apply_code_action_content(buffer: EditorBuffer, path: text, edit_json: text) -> EditorAppliedCodeAction:
