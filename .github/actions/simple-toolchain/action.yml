@@ -9,6 +9,12 @@ outputs:
   bin:
     description: Path of the released compiler
     value: ${{ steps.sdk.outputs.bin }}
+  program:
+    description: Path of the program that `bin` starts. SIMPLE_BINARY must name it
+    value: ${{ steps.sdk.outputs.program }}
+  key:
+    description: Digest of the compiler and the shared library, for the key of a cache
+    value: ${{ steps.sdk.outputs.key }}
 runs:
   using: composite
   steps:
@@ -87,4 +93,12 @@ runs:
         simple_bin=$(find "$sdk_dir" -maxdepth 3 -type f -name 'simple' | head -n 1)
         [ -n "$simple_bin" ] && [ -x "$simple_bin" ] || { echo "ERROR: simple binary not found" >&2; exit 1; }
         "$simple_bin" --version
-        echo "bin=$simple_bin" >> "$GITHUB_OUTPUT"
+        # bin/simple is a script that starts simple-runtime. The compiler keeps objects for
+        # the next build only when SIMPLE_BINARY names the program that really runs.
+        program=$(dirname "$simple_bin")/simple-runtime
+        [ -x "$program" ] || { echo "ERROR: $program not found" >&2; exit 1; }
+        {
+          echo "bin=$simple_bin"
+          echo "program=$program"
+          echo "key=$({ sha256sum < "$program"; echo "${{ inputs.library }}"; } | sha256sum | cut -c 1-16)"
+        } >> "$GITHUB_OUTPUT"
