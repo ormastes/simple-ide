@@ -8,22 +8,37 @@ on:
   schedule:
     - cron: '30 3 * * 1'
   workflow_dispatch:
+    inputs:
+      group:
+        description: Specs to run
+        type: choice
+        default: all
+        options: [all, sheets, office, parts, gui, desktop, ide, documents]
 
 permissions:
   contents: read
+  # Only to say what the last full run on main checked.
+  actions: read
 
+# A pull request gets a short check: the compile checks and the small specs that it
+# reaches. The full set runs on main and by hand, and takes hours.
+# A new push cancels the older run of a pull request. A full run on main is not
+# cancelled, or none would ever end: only the newest one waits, older waiting ones go.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# The runners are shared with the other repositories of the account: four jobs at a
+# time, for all branches. ci-short and ci-specs-3 are for pull requests, ci-specs-1 and
+# ci-specs-2 for the full runs, so that a pull request does not wait for a full run.
+# queue: max keeps every waiting job.
 
 jobs:
   build-and-test:
     name: Manifest, Build & No-Crash Test (simple-ide)
-    # The runners are shared with the other repositories of the account: one
-    # short job at a time, for all branches.
-    # queue: max keeps every waiting job.
+    if: github.event_name != 'workflow_dispatch' || inputs.group == 'all'
     concurrency:
-      group: ci-short
+      group: ${{ github.event_name == 'pull_request' && 'ci-short' || 'ci-specs-2' }}
       queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -32,6 +47,11 @@ jobs:
         uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 2
+
+      - name: List the changed files
+        if: github.event_name == 'pull_request'
+        run: git diff --name-only --no-renames HEAD^1 HEAD | tee "$RUNNER_TEMP/changed"
 
       - name: Verify package manifest and metadata consistency
         run: |
@@ -72,40 +92,11 @@ jobs:
           CRASH_RE='SIGSEGV|SIGABRT|SIGILL|SIGBUS|Segmentation fault|panic:|stack overflow|Assertion failed|core dumped|fatal runtime error|Aborted \(core dumped\)'
           trap 'rm -rf .ci-probe /tmp/ci_native_probe_bin' EXIT
 
-          echo "=== Build/Compile check: src/ide/math_sanity.spl ==="
-          build_rc=0
-          timeout 240 "$SIMPLE_BIN" compile "src/ide/math_sanity.spl" --format=smf -o "$RUNNER_TEMP/check.smf" >"$RUNNER_TEMP/build.log" 2>&1 || build_rc=$?
-          if [ "$build_rc" -ne 0 ] || grep -Eiq "$CRASH_RE" "$RUNNER_TEMP/build.log"; then
-            echo "::error::Build check failed (rc=$build_rc)"
-            tail -n 30 "$RUNNER_TEMP/build.log"
-            exit 1
+          if [ -f "$RUNNER_TEMP/changed" ]; then
+            CI_COMPILE_SECONDS=300 sh scripts/ci_compile.shs "$RUNNER_TEMP/changed"
+          else
+            sh scripts/ci_compile.shs
           fi
-          echo "Build check PASS (src/ide/math_sanity.spl)"
-
-          if [ -n "src/office/math_editor.spl" ]; then
-            echo "=== Extra leaf compile check: src/office/math_editor.spl ==="
-            ex_rc=0
-            timeout 180 "$SIMPLE_BIN" compile "src/office/math_editor.spl" --format=smf -o "$RUNNER_TEMP/extra.smf" >"$RUNNER_TEMP/extra.log" 2>&1 || ex_rc=$?
-            if [ "$ex_rc" -ne 0 ] || grep -Eiq "$CRASH_RE" "$RUNNER_TEMP/extra.log"; then
-              echo "::error::Extra build check failed (rc=$ex_rc)"
-              tail -n 30 "$RUNNER_TEMP/extra.log"
-              exit 1
-            fi
-            echo "Extra check PASS (src/office/math_editor.spl)"
-          fi
-
-          for _mob in src/office/mobile/bare_editor.spl src/office/mobile/feature_manifest.spl src/office/mobile/dynsmf_manifest.spl src/office/mobile/feature_loader.spl src/office/mobile/layout.spl src/office/mobile/tauri_host.spl src/office/mobile/app.spl src/office/mobile/file_io.spl src/office/mobile/smf_capsule_runtime.spl src/office/mobile/feature_bridge.spl src/office/mobile/main.spl src/mobile_gui/app_registry.spl src/mobile_gui/adaptive_shell.spl src/mobile_gui/suite_app.spl src/mobile_gui/main.spl; do
-            echo "=== Mobile Office compile check: $_mob ==="
-            mob_rc=0
-            mob_out="$RUNNER_TEMP/$(basename "$_mob" .spl).smf"
-            timeout 180 "$SIMPLE_BIN" compile "$_mob" --format=smf -o "$mob_out" >"$RUNNER_TEMP/mob.log" 2>&1 || mob_rc=$?
-            if [ "$mob_rc" -ne 0 ] || grep -Eiq "$CRASH_RE" "$RUNNER_TEMP/mob.log"; then
-              echo "::error::Mobile compile check failed for $_mob (rc=$mob_rc)"
-              tail -n 30 "$RUNNER_TEMP/mob.log"
-              exit 1
-            fi
-            echo "Mobile check PASS ($_mob)"
-          done
 
           echo "=== Native build & execute probe (.ci-probe/native_exec_test.spl) ==="
           mkdir -p .ci-probe
@@ -154,7 +145,12 @@ jobs:
           set -eu
           export SIMPLE_HOME="$PWD/_simple_stdlib" SIMPLE_LIB="$PWD/_simple_stdlib/src" SIMPLE_BINARY="$SIMPLE_BIN"
           sh scripts/ci_specs.shs check
-          sh scripts/ci_specs.shs wrong test/01_unit/app/office/word/page_setup_spec.spl
+          # This takes three minutes, so a pull request needs it only for a change of the CI itself.
+          if [ -f "$RUNNER_TEMP/changed" ] && ! grep -qE '^(\.github|scripts)/' "$RUNNER_TEMP/changed"; then
+            echo "- NOT run here: the test that a wrong expectation fails. No file of the CI changed; the full run on main has it." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            sh scripts/ci_specs.shs wrong test/01_unit/app/office/word/page_setup_spec.spl
+          fi
 
       - name: Mobile static firewall and SDK guard
         run: |
@@ -203,20 +199,74 @@ jobs:
 
           sh platform/mobile/tauri/scripts/check-mobile-sdk.shs
 
+  pr-specs:
+    name: Small specs that the change reaches
+    if: github.event_name == 'pull_request'
+    concurrency:
+      group: ci-specs-3
+      queue: max
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: List the changed files
+        run: git diff --name-only --no-renames HEAD^1 HEAD | tee "$RUNNER_TEMP/changed"
+
+      - name: Place shared modules and download the released compiler
+        id: sdk
+        uses: ./.github/actions/simple-toolchain
+
+      - name: Run the small specs, name the others
+        env:
+          SIMPLE_BIN: ${{ steps.sdk.outputs.bin }}
+          CI_BUILD_SECONDS: 480
+        run: |
+          set -eu
+          export SIMPLE_HOME="$PWD/_simple_stdlib" SIMPLE_LIB="$PWD/_simple_stdlib/src" SIMPLE_BINARY="$SIMPLE_BIN"
+          sh scripts/ci_specs.shs pr "$RUNNER_TEMP/changed"
+
+      - name: What the last full run on main checked
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh scripts/ci_main_state.shs last
+
+  full-run:
+    name: What this full run covers
+    if: github.event_name == 'push' || github.event_name == 'schedule'
+    concurrency:
+      group: ci-specs-2
+      queue: max
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Name the commits
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh scripts/ci_main_state.shs covers "$GITHUB_SHA"
+
   native-specs:
     name: Specs (${{ matrix.group }})
-    # The runners are shared with the other repositories of the account: three
-    # spec jobs at a time, for all branches.
-    # queue: max keeps every waiting job.
+    if: github.event_name != 'pull_request'
     concurrency:
-      group: ci-specs-${{ matrix.group == 'documents' && 1 || (matrix.group == 'gui' || matrix.group == 'desktop') && 2 || 3 }}
+      group: ci-specs-${{ (matrix.group == 'documents' || matrix.group == 'gui') && 1 || 2 }}
       queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     strategy:
       fail-fast: false
       matrix:
-        group: [sheets, office, parts, gui, desktop, ide, documents]
+        group: ${{ fromJSON(inputs.group && inputs.group != 'all' && format('["{0}"]', inputs.group) || '["sheets", "office", "parts", "gui", "desktop", "ide", "documents"]') }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -267,11 +317,9 @@ jobs:
 
   tauri-mobile-rust-test:
     name: Tauri 2.0 Mobile Rust Library Tests
-    # The runners are shared with the other repositories of the account: one
-    # short job at a time, for all branches.
-    # queue: max keeps every waiting job.
+    if: github.event_name != 'workflow_dispatch' || inputs.group == 'all'
     concurrency:
-      group: ci-short
+      group: ${{ github.event_name == 'pull_request' && 'ci-short' || 'ci-specs-2' }}
       queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -280,11 +328,23 @@ jobs:
         uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 2
+
+      - name: Is it needed
+        id: needed
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ] && ! git diff --name-only --no-renames HEAD^1 HEAD | grep -E '^(platform/mobile/|\.github/)'; then
+            echo "- NOT run here: the Tauri library tests. No file of platform/mobile or .github changed; the full run on main has them." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "run=1" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Install Tauri WebKit/GTK dependencies
+        if: steps.needed.outputs.run
         run: |
           sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev patchelf pkg-config
 
       - name: Run Rust lib unit tests
+        if: steps.needed.outputs.run
         run: |
           cargo test --manifest-path platform/mobile/tauri/src-tauri/Cargo.toml --lib

@@ -1,0 +1,57 @@
+#!/bin/sh
+# Compiles single files to find errors early: the files below, and the changed ones.
+#
+# usage: sh scripts/ci_compile.shs [<file with the changed paths>]
+# SIMPLE_BIN names the compiler. A file of the list must compile. A changed file must
+# not fail; one that was not finished in time is named, and is not a pass.
+set -eu
+always="src/ide/math_sanity.spl src/office/math_editor.spl
+src/office/mobile/bare_editor.spl src/office/mobile/feature_manifest.spl src/office/mobile/dynsmf_manifest.spl
+src/office/mobile/feature_loader.spl src/office/mobile/layout.spl src/office/mobile/tauri_host.spl
+src/office/mobile/app.spl src/office/mobile/file_io.spl src/office/mobile/smf_capsule_runtime.spl
+src/office/mobile/feature_bridge.spl src/office/mobile/main.spl
+src/mobile_gui/app_registry.spl src/mobile_gui/adaptive_shell.spl src/mobile_gui/suite_app.spl src/mobile_gui/main.spl"
+at_once=${CI_COMPILE_AT_ONCE:-3}
+crash='SIGSEGV|SIGABRT|SIGILL|SIGBUS|Segmentation fault|panic:|stack overflow|Assertion failed|core dumped|fatal runtime error'
+
+if [ "${1:-}" = --one ]; then # <directory> <always|changed> <seconds since 1970 to stop at> <file>
+    out=$2/$(echo "$5" | tr / _); limit=$(($4 - $(date +%s))); rc=0
+    [ "$limit" -le 240 ] || limit=240
+    [ "$limit" -gt 0 ] || { echo "left $3 $5" > "$out.result"; exit 0; }
+    timeout "$limit" "$SIMPLE_BIN" compile "$5" --format=smf -o "$out.smf" > "$out.log" 2>&1 || rc=$?
+    word=ok
+    if [ "$rc" -eq 124 ]; then word=left; elif [ "$rc" -ne 0 ] || grep -Eiq "$crash" "$out.log"; then word=bad; fi
+    [ "$word" = ok ] || cp "$out.log" "$out.kept"
+    rm -f "$out.smf" "$out.log"
+    echo "$word $3 $5" > "$out.result"
+    echo "$(date -u +%T) compile $word (exit $rc): $5"
+    exit 0
+fi
+
+tmp=${TMPDIR:-/tmp}/ci_compile.$$
+mkdir -p "$tmp"
+trap 'rm -rf "$tmp"' EXIT
+{
+    for file in $always; do echo "$file"; done > "$tmp/always"
+    sed 's/^/always /' "$tmp/always"
+    [ -z "${1:-}" ] || grep -E '^src/.*\.spl$' "$1" | grep -vxFf "$tmp/always" | while read -r file; do
+        [ ! -f "$file" ] || echo "changed $file"
+    done
+} > "$tmp/todo"
+missing=$(while read -r _ file; do [ -f "$file" ] || echo "$file"; done < "$tmp/todo")
+[ -z "$missing" ] || { echo "ERROR: missing check targets: $missing" >&2; exit 1; }
+stop=$(($(date +%s) + ${CI_COMPILE_SECONDS:-1200}))
+while read -r kind file; do printf '%s\n%s\n%s\n' "$kind" "$stop" "$file"; done < "$tmp/todo" |
+    xargs -n 3 -P "$at_once" sh "$0" --one "$tmp"
+cat "$tmp"/*.result > "$tmp/results"
+[ "$(wc -l < "$tmp/results")" -eq "$(wc -l < "$tmp/todo")" ] || { echo "ERROR: a compile check gave no result" >&2; exit 2; }
+for kept in "$tmp"/*.kept; do
+    [ ! -f "$kept" ] || { echo "=== $(basename "$kept" .kept)"; tail -n 30 "$kept" | cut -c 1-400; }
+done
+{
+    echo "### Compile checks: $(grep -c '^ok' "$tmp/results" || :) of $(wc -l < "$tmp/todo") files passed"
+    sed -n 's/^bad [a-z]* /- failed: /p' "$tmp/results"
+    sed -n 's/^left [a-z]* /- NOT checked, no time left: /p' "$tmp/results"
+} | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+# A file of the fixed list that ran out of time fails, as it always did.
+! grep -E '^(bad|left always) ' "$tmp/results" | sed 's/^/::error::compile check: /' | grep .

@@ -1,0 +1,35 @@
+#!/bin/sh
+# Says what the full runs on main have checked. Reads only, and never fails a run:
+# what cannot be read is said.
+#
+# usage: sh scripts/ci_main_state.shs last             the last full run that ended (for a pull request)
+#        sh scripts/ci_main_state.shs covers <commit>  the commits that this full run covers
+# Needs GH_TOKEN and GITHUB_REPOSITORY.
+set -eu
+repo=repos/$GITHUB_REPOSITORY
+# A run that was replaced while it waited, or was stopped, has checked nothing: it does not count.
+last=$(gh api "$repo/actions/workflows/ci.yml/runs?branch=main&status=completed&per_page=100" --jq '
+    [.workflow_runs[] | select((.event == "push" or .event == "schedule") and (.conclusion == "success" or .conclusion == "failure" or .conclusion == "timed_out"))][0]
+    | select(. != null) | [.head_sha, .conclusion, .updated_at, .html_url] | @tsv' 2>/dev/null) || last=unreadable
+new_commits() { # <from> <to>
+    gh api "$repo/compare/$1...$2" --jq '"\(.total_commits) commits", (.commits[] | select(.parents | length > 1) | "- \(.sha[0:10]) \(.commit.message | split("\n")[0])")' 2>/dev/null ||
+        echo "the commits could not be read"
+}
+{
+    case $last in
+        unreadable) echo "**Last full run on main: could not be read.**" ;;
+        "") echo "**Last full run on main: none has ended.**" ;;
+        *)
+            sha=$(echo "$last" | cut -f 1)
+            [ "$(echo "$last" | cut -f 2)" = success ] && state=passed || state="NOT passed ($(echo "$last" | cut -f 2))"
+            echo "**Last full run on main: $state**, $(echo "$last" | cut -f 3), commit $(echo "$sha" | cut -c 1-10), $(echo "$last" | cut -f 4)"
+            ;;
+    esac
+    case $1 in
+        last) case $last in unreadable | "") ;; *) echo; echo "On main since that run, not yet covered by a full one: $(new_commits "$sha" main)" ;; esac ;;
+        covers)
+            echo; echo "This full run checks commit $(echo "$2" | cut -c 1-10)."
+            case $last in unreadable | "") ;; *) echo "It is the first to cover, since the run above: $(new_commits "$sha" "$2")" ;; esac ;;
+        *) echo "usage: ci_main_state.shs last | covers <commit>" >&2; exit 2 ;;
+    esac
+} | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"

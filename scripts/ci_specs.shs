@@ -5,6 +5,8 @@
 # usage: sh scripts/ci_specs.shs check                 every spec is run or listed, no listed one is gone
 #        sh scripts/ci_specs.shs wrong <spec>          a wrong expectation must fail and name its line
 #        sh scripts/ci_specs.shs run <group>           build and run one group
+#        sh scripts/ci_specs.shs pr <changed>          run the small specs that the changed files (one path
+#                                                      in each line) reach, and name all others they reach
 # SIMPLE_BIN names the compiler. src/lib and src/app must hold the shared modules.
 set -eu
 list=test/specs_not_run.txt
@@ -72,9 +74,9 @@ build() { # <source> <binary> [directory of the program]
     # load the graphics modules need this: `compile` takes more than 29 GB.
     # The Mail window needs TLS, which only this runtime bundle has.
     (echo 1000 > /proc/self/oom_score_adj
-     [ -z "${3:-}" ] || exec env -u SIMPLE_BINARY -u SIMPLE_BIN timeout 18000 "$SIMPLE_BIN" native-build --jobs 2 --runtime-bundle core-c-bootstrap \
+     [ -z "${3:-}" ] || exec env -u SIMPLE_BINARY -u SIMPLE_BIN timeout "${CI_BUILD_SECONDS:-18000}" "$SIMPLE_BIN" native-build --jobs 2 --runtime-bundle core-c-bootstrap \
          --source "$3" --source src/lib --source src/app --entry "$1" -o "$2"
-     exec timeout 18000 "$SIMPLE_BIN" compile "$1" --format=native -o "$2") >"$2.log" 2>&1 || built=$?
+     exec timeout "${CI_BUILD_SECONDS:-18000}" "$SIMPLE_BIN" compile "$1" --format=native -o "$2") >"$2.log" 2>&1 || built=$?
     kill "$watch"
     [ "$built" -eq 0 ] && [ -x "$2" ] || { build_failed "$1" "$2"; return 1; }
 }
@@ -86,42 +88,8 @@ build_failed() { # <source> <binary>
     echo "Last lines of the build log:"; tail -n 25 "$2.log" | cut -c 1-400
 }
 
-case ${1:-} in
-check)
-    # A spec that does not convert must be listed, whichever group would run it.
-    sh scripts/native_specs.shs --check $(cat "$tmp/run")
-    # The workflow must start every group, or its specs would not run.
-    for group in $groups; do
-        grep -qE "^ *group: \\[(.*, )?$group(, .*)?\\]\$" .github/workflows/ci.yml || {
-            echo "ERROR: .github/workflows/ci.yml does not run the group $group" >&2; exit 1; }
-    done
-    echo "Specs: $(wc -l < "$tmp/all") in the repository, $(wc -l < "$tmp/run") run, $(wc -l < "$tmp/listed") listed in $list"
-    {
-        echo "### Specs that CI does not run: $(wc -l < "$tmp/listed") of $(wc -l < "$tmp/all")"
-        echo; echo "| Specs | Reason |"; echo "|---|---|"
-        sed 's/^[^|]* | //' "$tmp/lines" | LC_ALL=C sort | uniq -c | sort -rn | sed 's/^ *\([0-9]*\) \(.*\)/| \1 | \2 |/'
-        echo; echo "| Spec | Reason |"; echo "|---|---|"
-        sed 's/\(.*_spec\.spl\) | \(.*\)/| \1 | \2 |/' "$tmp/lines"
-    } | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
-    ;;
-wrong)
-    mkdir -p build/wrong
-    sed '0,/to_equal(/s//to_equal(1 + /' "$2" > build/wrong/wrong_spec.spl
-    line=$(grep -n 'to_equal(1 + ' build/wrong/wrong_spec.spl | cut -d: -f1)
-    [ -n "$line" ] || { echo "ERROR: $2 has no to_equal to make wrong" >&2; exit 2; }
-    sh scripts/native_specs.shs wrong_spec build/wrong/wrong_spec.spl
-    build src/native_specs/wrong_spec/main.spl build/wrong_spec
-    if timeout 300 ./build/wrong_spec > build/wrong_spec.out; then
-        echo "::error::a wrong expectation passed"; exit 1
-    fi
-    grep -Fx "FAILED build/wrong/wrong_spec.spl:$line" build/wrong_spec.out
-    grep -E '^NATIVE SPECS: .* failed=1$' build/wrong_spec.out
-    ;;
-run)
-    part=$2
-    case " $groups " in *" $part "*) ;; *) echo "ERROR: no group $part, only $groups" >&2; exit 2 ;; esac
-    specs=$(while read -r spec; do [ "$(group_of "$spec")" != "$part" ] || echo "$spec"; done < "$tmp/run")
-    [ -n "$specs" ] || { echo "ERROR: group $part is empty" >&2; exit 2; }
+# Builds and runs $specs as one program. $part names it.
+run_specs() {
     name=specs_$part
     sh scripts/native_specs.shs "$name" $specs > "$tmp/made"
     cat "$tmp/made"
@@ -158,6 +126,79 @@ run)
     # An early exit 0 is not a pass: the last line must count every example.
     grep -qE "^NATIVE SPECS: expected=$examples examples=$examples checks=[1-9][0-9]* failed=0\$" "build/$name.out" || {
         echo "::error::group $part ended without running its $examples examples"; exit 1; }
+}
+
+case ${1:-} in
+check)
+    # A spec that does not convert must be listed, whichever group would run it.
+    sh scripts/native_specs.shs --check $(cat "$tmp/run")
+    # The workflow must start every group, or its specs would not run.
+    for group in $groups; do
+        grep -qE "^ *group: .*\\[(.*, )?\"$group\"(, .*)?\\]" .github/workflows/ci.yml || {
+            echo "ERROR: .github/workflows/ci.yml does not run the group $group" >&2; exit 1; }
+    done
+    echo "Specs: $(wc -l < "$tmp/all") in the repository, $(wc -l < "$tmp/run") run, $(wc -l < "$tmp/listed") listed in $list"
+    {
+        echo "### Specs that CI does not run: $(wc -l < "$tmp/listed") of $(wc -l < "$tmp/all")"
+        echo; echo "| Specs | Reason |"; echo "|---|---|"
+        sed 's/^[^|]* | //' "$tmp/lines" | LC_ALL=C sort | uniq -c | sort -rn | sed 's/^ *\([0-9]*\) \(.*\)/| \1 | \2 |/'
+        echo; echo "| Spec | Reason |"; echo "|---|---|"
+        sed 's/\(.*_spec\.spl\) | \(.*\)/| \1 | \2 |/' "$tmp/lines"
+    } | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
     ;;
-*) echo "usage: ci_specs.shs check | wrong <spec> | run <group>" >&2; exit 2 ;;
+wrong)
+    mkdir -p build/wrong
+    sed '0,/to_equal(/s//to_equal(1 + /' "$2" > build/wrong/wrong_spec.spl
+    line=$(grep -n 'to_equal(1 + ' build/wrong/wrong_spec.spl | cut -d: -f1)
+    [ -n "$line" ] || { echo "ERROR: $2 has no to_equal to make wrong" >&2; exit 2; }
+    sh scripts/native_specs.shs wrong_spec build/wrong/wrong_spec.spl
+    build src/native_specs/wrong_spec/main.spl build/wrong_spec
+    if timeout 300 ./build/wrong_spec > build/wrong_spec.out; then
+        echo "::error::a wrong expectation passed"; exit 1
+    fi
+    grep -Fx "FAILED build/wrong/wrong_spec.spl:$line" build/wrong_spec.out
+    grep -E '^NATIVE SPECS: .* failed=1$' build/wrong_spec.out
+    ;;
+run)
+    part=$2
+    case " $groups " in *" $part "*) ;; *) echo "ERROR: no group $part, only $groups" >&2; exit 2 ;; esac
+    specs=$(while read -r spec; do [ "$(group_of "$spec")" != "$part" ] || echo "$spec"; done < "$tmp/run")
+    [ -n "$specs" ] || { echo "ERROR: group $part is empty" >&2; exit 2; }
+    run_specs
+    ;;
+pr)
+    [ -f "$2" ] || { echo "ERROR: no list of changed files" >&2; exit 2; }
+    find src -name '*.spl' ! -path 'src/native_specs/*' > "$tmp/modules"
+    # What ends within the time on a hosted runner, counted in modules.
+    budget=150
+    awk -v budget="$budget" -f scripts/ci_affected.awk "$2" "$tmp/modules" "$tmp/run" > "$tmp/reached"
+    specs=$(awk -F '\t' '$1 == "run" { print $3 }' "$tmp/reached")
+    reached=$(wc -l < "$tmp/reached"); runs=$(grep -c '^run' "$tmp/reached" || :)
+    report() { # <specs that ran> <their state> <first line> [what the others did]
+        echo "## $3"
+        echo
+        [ "$reached" -gt 0 ] || echo "No spec that CI runs imports a changed file."
+        if [ "$1" -lt "$reached" ]; then
+            echo "**$((reached - $1)) specs ${4:-did NOT run here}.** The full run on main runs them after the merge. By hand, one group at a time:"
+            awk -F '\t' -v ran="$1" '$1 == "left" || ran == 0 { print $3 }' "$tmp/reached" | while read -r spec; do group_of "$spec"; done | sort -u |
+                sed "s|.*|- \`gh workflow run ci.yml --ref ${GITHUB_HEAD_REF:-<branch>} -f group=&\`|"
+        fi
+        [ "$reached" -eq 0 ] || {
+            echo; echo "| | Modules | Spec | Reached because |"; echo "|---|---|---|---|"
+            awk -F '\t' -v why="$2" -v budget="$budget" '{ print "| " ($1 == "run" ? why : "NOT run, over " budget " modules") " | " $2 " | " $3 " | " $4 " |" }' "$tmp/reached"
+        }
+        # Specs that CI never runs, but that this change touches.
+        grep -xFf "$changed" "$tmp/listed" | sed "s|.*|- changed, but listed in $list and run nowhere: &|" || :
+    }
+    changed=$2
+    if [ "$runs" -gt 0 ]; then
+        part=pr
+        # A selected spec that does not end in time is not a pass.
+        trap 'report 0 "FAILED or cut off" "FAILED: the program of the $runs selected specs, of $reached that this change reaches" "did NOT pass here" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"; rm -rf "$tmp"' EXIT
+        run_specs
+        trap 'rm -rf "$tmp"' EXIT
+    fi
+    report "$runs" "run, passed" "$runs specs run, of $reached that this change reaches" | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+    ;;
+*) echo "usage: ci_specs.shs check | wrong <spec> | run <group> | pr <changed>" >&2; exit 2 ;;
 esac
