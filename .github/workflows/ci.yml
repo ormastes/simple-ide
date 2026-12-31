@@ -19,6 +19,12 @@ concurrency:
 jobs:
   build-and-test:
     name: Manifest, Build & No-Crash Test (simple-ide)
+    # The runners are shared with the other repositories of the account: one
+    # short job at a time, for all branches.
+    # queue: max keeps every waiting job.
+    concurrency:
+      group: ci-short
+      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -199,6 +205,12 @@ jobs:
 
   native-specs:
     name: Specs (${{ matrix.group }})
+    # The runners are shared with the other repositories of the account: three
+    # spec jobs at a time, for all branches.
+    # queue: max keeps every waiting job.
+    concurrency:
+      group: ci-specs-${{ matrix.group == 'documents' && 1 || (matrix.group == 'gui' || matrix.group == 'desktop') && 2 || 3 }}
+      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 350
     strategy:
@@ -247,6 +259,12 @@ jobs:
 
   tauri-mobile-rust-test:
     name: Tauri 2.0 Mobile Rust Library Tests
+    # The runners are shared with the other repositories of the account: one
+    # short job at a time, for all branches.
+    # queue: max keeps every waiting job.
+    concurrency:
+      group: ci-short
+      queue: max
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
