@@ -12,6 +12,17 @@ use app.editor.editor_path_text_helpers.*
 extern fn rt_file_read_text(path: text) -> text?
 extern fn rt_file_write_text(path: text, content: text) -> bool
 
+# The letters from start up to end. LSP columns count letters, slice() counts bytes.
+# ponytail: a letter beyond U+FFFF (emoji) counts as two in LSP, as one here.
+fn _editor_letters(line: text, start: i64, end: i64) -> text:
+    var out = ""
+    var i = 0
+    for ch in line.chars():
+        if i >= start and i < end:
+            out = out + ch
+        i = i + 1
+    out
+
 fn _editor_apply_code_action_content(buffer: EditorBuffer, path: text, edit_json: text) -> EditorAppliedCodeAction:
     if edit_json == "":
         return EditorAppliedCodeAction(applied: false, content: "", line: 0, col: 0)
@@ -58,7 +69,7 @@ fn _editor_apply_workspace_edit_content(buffer: EditorBuffer, path: text, edit_j
         if i > 0:
             content = content + "\n"
         if i == start_line:
-            content = content + first.slice(0, start_col) + new_text + last.slice(end_col, last.byte_len())
+            content = content + _editor_letters(first, 0, start_col) + new_text + _editor_letters(last, end_col, last.len())
         elif i > start_line and i <= end_line:
             content = content
         else:

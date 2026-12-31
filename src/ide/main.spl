@@ -67,7 +67,7 @@ fn _ide_strip_frame_args(args: [text]) -> IdeFrameCliFlags:
             capture_png = args[i + 1]
             i = i + 1
         elif a.starts_with("--capture-png="):
-            capture_png = a[14:a.len()]
+            capture_png = a[14:a.byte_len()]
         elif a == "--backend" and i + 1 < args.len():
             backend = args[i + 1]
             i = i + 1

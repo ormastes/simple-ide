@@ -42,7 +42,6 @@ test/01_unit/app/office/sheets/number_format_spec.spl | not yet run natively
 test/01_unit/app/office/sheets/sheet_links_spec.spl | not yet run natively
 test/01_unit/app/office/sheets/sheet_save_atomic_spec.spl | not yet run natively
 test/01_unit/app/office/sheets/sheets_app_hidden_row_nav_spec.spl | not yet run natively
-test/01_unit/app/office/sheets/sync_spec.spl | not yet run natively
 test/01_unit/app/office/sheets_function_registry_spec.spl | not yet run natively
 test/01_unit/app/office/slide_gui_view_spec.spl | not yet run natively
 test/01_unit/app/office/slide_outline_spec.spl | not yet run natively

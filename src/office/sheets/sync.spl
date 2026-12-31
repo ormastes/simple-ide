@@ -182,7 +182,7 @@ fn lines_to_ops(lines: [text]) -> [SheetOp]:
             var ref_s = ""
             var body = ""
             var i = 0
-            while i < rest.len():
+            while i < rest.byte_len():
                 val c = rest.char_at(i)
                 if field < 2 and c == "|":
                     field = field + 1

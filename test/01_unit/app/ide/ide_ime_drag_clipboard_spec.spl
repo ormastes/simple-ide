@@ -28,6 +28,8 @@ use app.editor.gui_shell.{
 use app.editor.ide_gui_frame.{_ide_fit_text}
 use app.editor.commands.{editor_parse_commandline}
 use app.editor.editor_json_helpers.{_editor_escape_json, _editor_json_string_field}
+use app.editor.editor_lsp_helpers.{_editor_apply_code_action_content}
+use app.editor.tui_line_render.{tui_render_line_with_selection}
 use nogc_sync_mut.ui.studio_text_buffer.{stb_cp_len}
 use nogc_sync_mut.ui.gui_renderer.{
     GuiWindowEvent,
@@ -436,3 +438,18 @@ describe "IDE native host: Carbon review regressions (undo/redo, IME flush, Tab,
         expect(_editor_escape_json(line)).to_equal("제목 \\\"가나\\\" \\\\ 끝")
         val json = "{\"title\":\"한글\",\"newText\":\"" + _editor_escape_json(line) + "\"}"
         expect(_editor_json_string_field(json, "\"newText\"")).to_equal(line)
+
+    it "counts letters, not bytes, for a quick fix and a selection in the terminal":
+        var sess = EditSession.new()
+        _ = sess.open_empty()
+        var buf = sess.active_buffer()
+        buf.replace_content("가나다")
+        sess.update_active_buffer(buf)
+        val fix = "{\"changes\":{\"file:///a.txt\":[{\"range\":{\"start\":{\"line\":0,\"character\":1},\"end\":{\"line\":0,\"character\":2}},\"newText\":\"라\"}]}}"
+        expect(_editor_apply_code_action_content(sess.active_buffer(), "/a.txt", fix).content).to_equal("가라다")
+
+        var sh = gui_shell_new(sess)
+        sh = gui_shell_handle_event(sh, "editor-mouse-down", "0,1")
+        sh = gui_shell_handle_event(sh, "editor-mouse-move", "0,2")
+        val shown = tui_render_line_with_selection(sh.ctrl.session.active_buffer(), 0, "가나다", 0)
+        expect(shown).to_equal("가\x1b[7m나\x1b[0m다")
