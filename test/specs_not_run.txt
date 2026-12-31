@@ -69,5 +69,3 @@ test/01_unit/app/office/zzz_combo_probe_spec.spl | not yet run natively
 test/02_integration/app/ide_a2ui_builtin_views_spec.spl | not yet run natively
 test/02_integration/app/ide_a2ui_shell_loop_spec.spl | not yet run natively
 test/03_system/app/ide/feature/ide_office_plugin_suite_spec.spl | not yet run natively
-test/01_unit/app/office/sheets/formula_amor_rounding_spec.spl | compiler: `(x + 0.5).to_i64()` truncates x before the addition in native code, in std common/math/financial.spl:797 (329.508 rounds to 329); move both examples back to formula_odd_amor_spec.spl with the first release candidate that has the fix
-test/01_unit/app/editor/paint_strokes_spec.spl | compiler: rc.89 turns an i32 whose value comes from a branch into 0 with `.to_i64()` in native code, so strokes paint nothing (std nogc_sync_mut/drawing/rasterizer.spl, stamp_round and stamp_square); the source of the next candidate, da5dcbbd8e8, gives the right LLVM code for both, and contains 2db85905710, which covers the float part only; not run natively yet; move the examples back to paint_viewport_spec.spl with the first one that has the fix

@@ -209,9 +209,10 @@ describe "markdown WYSIWYG graphical render":
         # (web_render_line_height_overlap_at_bottom). Narrow width forces the
         # first block's text to wrap; the second block must sit fully below it.
         val html = "<div id=\"a\" style=\"font-size: 32px;\">one two three four five six seven eight nine ten</div><p id=\"b\" style=\"font-size: 16px;\">next</p>"
-        val ya = simple_web_layout_debug_layout_by_id(html, 200, 400, "a", "y").to_i32()
-        val ha = simple_web_layout_debug_layout_by_id(html, 200, 400, "a", "h").to_i32()
-        val yb = simple_web_layout_debug_layout_by_id(html, 200, 400, "b", "y").to_i32()
+        # rc.87 and rc.89 cast the address of a text in `to_i32()`; `to_i64()` parses it.
+        val ya = simple_web_layout_debug_layout_by_id(html, 200, 400, "a", "y").to_i64().to_i32()
+        val ha = simple_web_layout_debug_layout_by_id(html, 200, 400, "a", "h").to_i64().to_i32()
+        val yb = simple_web_layout_debug_layout_by_id(html, 200, 400, "b", "y").to_i64().to_i32()
         val one_line = 9 * (32 / 8)  # line_h(32) = 9 * glyph_scale(32)
         # the first block actually wrapped (taller than a single line)...
         expect(ha).to_be_greater_than(one_line)
