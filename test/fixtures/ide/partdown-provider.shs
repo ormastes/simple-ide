@@ -1,0 +1,21 @@
+#!/bin/sh
+# Test double for the Engineering executable. A file with spaces must reach
+# the provider as one argument, and every invocation must have a new output.
+set -eu
+[ "$#" = 5 ] && [ "$1" = partdown ] && [ "$2" = build ] && [ "$4" = --out ] || exit 2
+[ ! -e "$5" ] || exit 3
+printf '%s' "${5%/*}" > "$3.folder"
+case "$(cat "$3")" in
+    short) width=2.0 ;;
+    long) width=9.0 ;;
+    *)
+        printf 'unfinished' > "$5.staged"
+        printf 'invalid sketch\n' >&2
+        exit 1 ;;
+esac
+cat > "$5" <<SDN
+scene:
+  name: "source"
+  background: "203040"
+  nodes: [{ name: "cube", shape: "box", center: [0.0, 0.0, 0.0], size: [$width, 2.0, 2.0], color: "CC3020" }]
+SDN

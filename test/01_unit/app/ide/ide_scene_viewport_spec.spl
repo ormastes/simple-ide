@@ -5,7 +5,9 @@
 # the middle of the pane and leaves the corners to the background.
 
 use std.spec
-use app.editor.scene_viewport.{partdown_document_path}
+use app.editor.scene_viewport.{partdown_document_path, scene_document_path}
+use std.nogc_sync_mut.io_runtime.{env_get_opt, env_set, cwd, dir_exists, platform_name}
+use std.nogc_sync_mut.io.env_ops.{env_unset}
 use std.io_runtime.{file_read, file_write, file_delete}
 use std.editor.core.session.{EditSession}
 use app.ide.gui_native_host.{IdeNativeState, ide_native_state_new, ide_native_apply_event, ide_native_settle}
@@ -69,6 +71,70 @@ describe "3D scenes in the native IDE window":
         expect(partdown_document_path("arm.asm")).to_equal(true)
         expect(partdown_document_path("plate.scene.sdn")).to_equal(false)
         expect(partdown_document_path("plate.sdn")).to_equal(false)
+
+    it "requires an absolute provider and keeps scene files independent of it":
+        val saved = env_get_opt("SIMPLE_PARTDOWN")
+        env_set("SIMPLE_PARTDOWN", "relative/provider")
+        val relative = scene_document_path("plate.part")
+        val standalone = scene_document_path("plate.scene.sdn")
+        env_set("SIMPLE_PARTDOWN", cwd() + "/test/fixtures/ide/partdown-provider.shs")
+        val configured = scene_document_path("plate.partdown.sdn")
+        val other = scene_document_path("plate.sdn")
+        if val prior = saved:
+            env_set("SIMPLE_PARTDOWN", prior)
+        else:
+            env_unset("SIMPLE_PARTDOWN")
+        expect(relative).to_equal(false)
+        expect(standalone).to_equal(true)
+        expect(configured).to_equal(true)
+        expect(other).to_equal(false)
+
+    it "rebuilds saved sources and cleans a failed provider's staged output":
+        if platform_name() == "windows":
+            # Exercise the unavailable-provider path without a POSIX shell.
+            val missing = cwd() + "/missing-provider.exe"
+            val old = env_get_opt("SIMPLE_PARTDOWN")
+            env_set("SIMPLE_PARTDOWN", missing)
+            val opened = _open("unavailable.part", "short")
+            if val previous = old:
+                env_set("SIMPLE_PARTDOWN", previous)
+            else:
+                env_unset("SIMPLE_PARTDOWN")
+            file_delete("unavailable.part")
+            expect(opened.message).to_start_with("shown as text:")
+            expect(_buffer(opened)).to_equal("short")
+        else:
+            val path = "ide scene source.part"
+            val saved = env_get_opt("SIMPLE_PARTDOWN")
+            env_set("SIMPLE_PARTDOWN", cwd() + "/test/fixtures/ide/partdown-provider.shs")
+            val state = _open(path, "short")
+            val before = _covered(state)
+            val first = file_read(path + ".folder")
+            file_write(path, "long")
+            val longer = _type(state, "r")
+            val after = _covered(longer)
+            file_write(path, "invalid")
+            val failed = _type(longer, "r")
+            val last = file_read(path + ".folder")
+            val source = file_read(path)
+            if val prior = saved:
+                env_set("SIMPLE_PARTDOWN", prior)
+            else:
+                env_unset("SIMPLE_PARTDOWN")
+            file_delete(path + ".folder")
+            file_delete(path)
+            expect(state.message).to_start_with("drag turns")
+            expect(longer.message).to_equal("reloaded")
+            expect(after == before).to_equal(false)
+            expect(failed.message).to_start_with("not reloaded")
+            expect(failed.message).to_contain("invalid sketch")
+            expect(_covered(failed)).to_equal(after)
+            expect(source).to_equal("invalid")
+            expect(first == "").to_equal(false)
+            expect(last == "").to_equal(false)
+            expect(first == last).to_equal(false)
+            expect(dir_exists(first)).to_equal(false)
+            expect(dir_exists(last)).to_equal(false)
 
     it "draws the scene and names what is clicked":
         val path = "ide_scene_spec_draw.scene.sdn"
