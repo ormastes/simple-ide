@@ -7,6 +7,14 @@ use std.editor.view.md_editing.{
     md_table_column_at, md_table_cell_start_columns
 }
 
+fn tui_visible_line_slice(line: text, visible_start: i64, visible_end: i64) -> text:
+    val start_idx: i64 = if visible_start < 0 then 0 else: visible_start
+    val line_len: i64 = line.len()
+    if start_idx >= line_len or visible_end <= start_idx:
+        return ""
+    val end_idx: i64 = if visible_end < line_len then visible_end else: line_len
+    line[start_idx:end_idx]
+
 fn tui_render_line_with_semantic_tokens(buffer: EditorBuffer, row: i64, line: text) -> text:
     tui_render_line_with_semantic_tokens_at_theme(buffer, row, line, 0, "dark")
 
@@ -28,7 +36,7 @@ fn tui_render_line_with_semantic_tokens_at_theme(buffer: EditorBuffer, row: i64,
     var col = 0
     var active_type = -1
     var open_style = false
-    while col < line.len():
+    for ch in line.chars():
         val token_type = buffer.semantic_token_type_at(row, source_col_offset + col)
         if token_type != active_type:
             if open_style:
@@ -38,7 +46,7 @@ fn tui_render_line_with_semantic_tokens_at_theme(buffer: EditorBuffer, row: i64,
                 out = out + _tui_semantic_token_style(token_type, theme)
                 open_style = true
             active_type = token_type
-        out = out + line.char_at(col)
+        out = out + ch
         col = col + 1
     if open_style:
         out = out + "\x1b[0m"
@@ -58,15 +66,16 @@ fn tui_render_markdown_table_focus_line(buffer: EditorBuffer, row: i64, line: te
     if active_col < 0 or active_col >= starts.len():
         return line
     val cell_start = starts[active_col]
+    val table_chars = table_line.chars()
     var cell_end = cell_start
-    while cell_end < table_line.len() and table_line.char_at(cell_end) != "|":
+    while cell_end < table_chars.len() and table_chars[cell_end] != "|":
         cell_end = cell_end + 1
-    while cell_end > cell_start and table_line.char_at(cell_end - 1) == " ":
+    while cell_end > cell_start and table_chars[cell_end - 1] == " ":
         cell_end = cell_end - 1
     var out = ""
     var highlighted = false
     var i = 0
-    while i < line.len():
+    for ch in line.chars():
         val source_col = source_col_offset + i
         val in_cell = source_col >= cell_start and source_col < cell_end
         if in_cell and not highlighted:
@@ -75,7 +84,7 @@ fn tui_render_markdown_table_focus_line(buffer: EditorBuffer, row: i64, line: te
         elif highlighted and not in_cell:
             out = out + "\x1b[0m"
             highlighted = false
-        out = out + line.char_at(i)
+        out = out + ch
         i = i + 1
     if highlighted:
         out = out + "\x1b[0m"
@@ -85,7 +94,7 @@ fn tui_render_line_with_selection(buffer: EditorBuffer, row: i64, line: text, so
     var out = ""
     var col = 0
     var selected = false
-    while col < line.len():
+    for ch in line.chars():
         val source_col = source_col_offset + col
         val is_selected = buffer.position_selected(row, source_col)
         if is_selected != selected:
@@ -94,7 +103,7 @@ fn tui_render_line_with_selection(buffer: EditorBuffer, row: i64, line: text, so
             if is_selected:
                 out = out + "\x1b[7m"
             selected = is_selected
-        out = out + line.char_at(col)
+        out = out + ch
         col = col + 1
     if selected:
         out = out + "\x1b[0m"
@@ -132,4 +141,4 @@ fn _tui_semantic_token_style(token_type: i64, theme: text) -> text:
         return "\x1b[34m"
     "\x1b[33m"
 
-export tui_render_line_with_semantic_tokens, tui_render_line_with_semantic_tokens_at, tui_render_line_with_semantic_tokens_theme, tui_render_line_with_semantic_tokens_at_theme, tui_render_editor_line_at_theme, tui_render_markdown_table_focus_line, tui_render_line_with_selection, _tui_semantic_token_style
+export tui_visible_line_slice, tui_render_line_with_semantic_tokens, tui_render_line_with_semantic_tokens_at, tui_render_line_with_semantic_tokens_theme, tui_render_line_with_semantic_tokens_at_theme, tui_render_editor_line_at_theme, tui_render_markdown_table_focus_line, tui_render_line_with_selection, _tui_semantic_token_style

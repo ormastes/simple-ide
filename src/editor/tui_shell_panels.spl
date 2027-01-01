@@ -18,6 +18,7 @@ use std.editor.core.session.{EditSession}
 use std.editor.core.path_text.{editor_path_basename}
 use std.editor.a2ui.{IdeA2uiHost}
 use app.editor.ide_a2ui_shell_render.{ide_a2ui_render_panel_tui_lines}
+use app.editor.tui_line_render.{tui_visible_line_slice}
 
 
 fn _tui_render_command_line(ctrl: EditorController, zones: LayoutZones):
@@ -210,11 +211,10 @@ fn _tui_render_pane_content(buffer: EditorBuffer, x: i64, y: i64, w: i64, h: i64
                 val gutter = diagnostics_gutter_icon(diagnostics, path, file_row)
                 terminal_write(padding + num_str + gutter + " ")
                 val line = buffer.line_with_fold_marker(file_row)
-                val vis_start = buffer.viewport.left_col
+                val vis_start = if buffer.viewport.left_col < 0 then 0 else: buffer.viewport.left_col
                 val vis_end = vis_start + w - line_num_width - 2
-                if vis_start < line.len():
-                    val end_idx = if vis_end < line.len() then vis_end else: line.len()
-                    val visible_line = line.slice(vis_start, end_idx)
+                val visible_line = tui_visible_line_slice(line, vis_start, vis_end)
+                if visible_line != "":
                     terminal_write(tui_render_editor_line_at_theme(buffer, file_row, visible_line, vis_start, theme, path))
             else:
                 terminal_write("~")

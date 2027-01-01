@@ -389,7 +389,7 @@ fn _office_parse_capture_png(args: [text]) -> text:
         if a == "--capture-png" and i + 1 < args.len():
             return args[i + 1]
         if a.starts_with("--capture-png="):
-            return a[14:a.len()]
+            return a.slice(14, a.byte_len())
         i = i + 1
     ""
 

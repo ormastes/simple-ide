@@ -23,11 +23,25 @@ use app.editor.gui_shell.{
     gui_shell_handle_event,
     gui_shell_render_frame,
     gui_shell_selected_text,
-    gui_shell_ime_cursor_area
+    gui_shell_ime_cursor_area,
+    _gui_payload_part,
+    _gui_parse_table_cell_payload,
+    _gui_handle_text
 }
 use app.editor.ide_gui_frame.{_ide_fit_text}
 use app.editor.commands.{editor_parse_commandline}
 use app.editor.editor_json_helpers.{_editor_escape_json, _editor_json_string_field}
+use app.editor.editor_lsp_helpers.{
+    _editor_apply_code_action_content,
+    _editor_code_actions_from_response,
+    _editor_workspace_edit_paths
+}
+use app.editor.editor_workspace_symbols.{_editor_workspace_symbol_name}
+use app.editor.tui_line_render.{
+    tui_visible_line_slice,
+    tui_render_editor_line_at_theme,
+    tui_render_line_with_selection
+}
 use nogc_sync_mut.ui.studio_text_buffer.{stb_cp_len}
 use nogc_sync_mut.ui.gui_renderer.{
     GuiWindowEvent,
@@ -436,3 +450,76 @@ describe "IDE native host: Carbon review regressions (undo/redo, IME flush, Tab,
         expect(_editor_escape_json(line)).to_equal("제목 \\\"가나\\\" \\\\ 끝")
         val json = "{\"title\":\"한글\",\"newText\":\"" + _editor_escape_json(line) + "\"}"
         expect(_editor_json_string_field(json, "\"newText\"")).to_equal(line)
+
+    it "counts letters, not bytes, for a quick fix and a selection in the terminal":
+        var sess = EditSession.new()
+        _ = sess.open_empty()
+        var buf = sess.active_buffer()
+        buf.replace_content("가나다")
+        sess.update_active_buffer(buf)
+        val fix = "{\"changes\":{\"file:///a.txt\":[{\"range\":{\"start\":{\"line\":0,\"character\":1},\"end\":{\"line\":0,\"character\":2}},\"newText\":\"라\"}]}}"
+        expect(_editor_apply_code_action_content(sess.active_buffer(), "/a.txt", fix).content).to_equal("가라다")
+
+        var sh = gui_shell_new(sess)
+        sh = gui_shell_handle_event(sh, "editor-mouse-down", "0,1")
+        sh = gui_shell_handle_event(sh, "editor-mouse-move", "0,2")
+        val shown = tui_render_line_with_selection(sh.ctrl.session.active_buffer(), 0, "가나다", 0)
+        expect(shown).to_equal("가\x1b[7m나\x1b[0m다")
+
+    it "parses Korean workspace symbols, GUI pipe payloads, table cell edits, _gui_handle_text, and TUI visible slices":
+        expect(_editor_workspace_symbol_name("fn 가나다():")).to_equal("가나다")
+        expect(_editor_workspace_symbol_name("pub fn 한글_함수(인자: text) -> i64:")).to_equal("한글_함수")
+        expect(_editor_workspace_symbol_name("pub(패키지) val 변수명 = 42")).to_equal("변수명")
+        expect(_editor_workspace_symbol_name("var 상태값: text = \"초기\"")).to_equal("상태값")
+        expect(_editor_workspace_symbol_name("struct 문서_노드:")).to_equal("문서_노드")
+
+        expect(_gui_payload_part("한글|데이터", 0)).to_equal("한글")
+        expect(_gui_payload_part("한글|데이터", 1)).to_equal("데이터")
+        expect(_gui_payload_part("2026-12-31|노트/일기|템플릿|오늘의 기록|.md", 1)).to_equal("노트/일기")
+        expect(_gui_payload_part("2026-12-31|노트/일기|템플릿|오늘의 기록|.md", 3)).to_equal("오늘의 기록")
+        expect(_gui_payload_part("한글|데이터", 2)).to_equal("")
+        expect(_gui_payload_part("한글|데이터", -1)).to_equal("")
+
+        val cell_ok = _gui_parse_table_cell_payload("1|2|가나다")
+        expect(cell_ok.ok).to_equal(true)
+        expect(cell_ok.line).to_equal(1)
+        expect(cell_ok.col).to_equal(2)
+        expect(cell_ok.value).to_equal("가나다")
+
+        val cell_kr_prefix = _gui_parse_table_cell_payload("한글|3|가|나|다")
+        expect(cell_kr_prefix.ok).to_equal(true)
+        expect(cell_kr_prefix.col).to_equal(3)
+        expect(cell_kr_prefix.value).to_equal("가|나|다")
+        expect(_gui_parse_table_cell_payload("한글|3").ok).to_equal(false)
+
+        var text_sess = EditSession.new()
+        _ = text_sess.open_empty()
+        var text_sh = gui_shell_new(text_sess)
+        # Command mode appends each delivered code point to ctrl.commandline
+        # without invoking stdlib PieceTable.insert (which still slices by byte col).
+        _gui_handle_text(text_sh, ":가나다a")
+        expect(text_sh.ctrl.commandline).to_equal("가나다a")
+
+        var tui_sess = EditSession.new()
+        _ = tui_sess.open_empty()
+        var tui_buf = tui_sess.active_buffer()
+        tui_buf.replace_content("가나다라마")
+        tui_sess.update_active_buffer(tui_buf)
+        var tui_sh = gui_shell_new(tui_sess)
+        tui_sh = gui_shell_handle_event(tui_sh, "editor-mouse-down", "0,2")
+        tui_sh = gui_shell_handle_event(tui_sh, "editor-mouse-move", "0,3")
+        val vis_line = tui_visible_line_slice("가나다라마", 1, 4)
+        expect(vis_line).to_equal("나다라")
+        val vis_rendered = tui_render_editor_line_at_theme(tui_sh.ctrl.session.active_buffer(), 0, vis_line, 1, "dark", "/a.spl")
+        expect(vis_rendered).to_equal("나\x1b[7m다\x1b[0m라")
+
+        val actions_json = "[{\"title\":\"한글 수정\",\"kind\":\"quickfix\"},{\"title\":\"두번째\",\"kind\":\"source\"}]"
+        val actions = _editor_code_actions_from_response(actions_json)
+        expect(actions.len()).to_equal(2)
+        expect(actions[0].title).to_equal("한글 수정")
+        expect(actions[1].title).to_equal("두번째")
+
+        val paths = _editor_workspace_edit_paths("{\"changes\":{\"file:///tmp/한글.spl\":[],\"file:///tmp/둘째.spl\":[]}}")
+        expect(paths.len()).to_equal(2)
+        expect(paths[0]).to_equal("/tmp/한글.spl")
+        expect(paths[1]).to_equal("/tmp/둘째.spl")

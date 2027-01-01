@@ -32,6 +32,7 @@ use app.editor.tui_shell_panels.*
 use app.editor.ide_a2ui_shell_render.{ide_a2ui_resolve_view_id}
 use app.editor.profile_plan.{profile_apply, profile_sync_context, shell_view_ids}
 use app.editor.tui_line_render.{
+    tui_visible_line_slice,
     tui_render_line_with_semantic_tokens,
     tui_render_line_with_semantic_tokens_at,
     tui_render_line_with_semantic_tokens_theme,
@@ -41,7 +42,7 @@ use app.editor.tui_line_render.{
     tui_render_line_with_selection,
     _tui_semantic_token_style
 }
-export tui_render_line_with_semantic_tokens, tui_render_line_with_semantic_tokens_at, tui_render_line_with_semantic_tokens_theme, tui_render_line_with_semantic_tokens_at_theme, tui_render_editor_line_at_theme, tui_render_markdown_table_focus_line, tui_render_line_with_selection, _tui_semantic_token_style
+export tui_visible_line_slice, tui_render_line_with_semantic_tokens, tui_render_line_with_semantic_tokens_at, tui_render_line_with_semantic_tokens_theme, tui_render_line_with_semantic_tokens_at_theme, tui_render_editor_line_at_theme, tui_render_markdown_table_focus_line, tui_render_line_with_selection, _tui_semantic_token_style
 
 
 # `stdin_read_char` is public runtime API (runtime.h:368) but carries no `rt_`/`spl_`
@@ -253,11 +254,10 @@ fn _tui_render_single_pane(buffer: EditorBuffer, x: i64, y: i64, w: i64, h: i64,
                 val gutter = diagnostics_gutter_icon(diagnostics, path, file_row)
                 terminal_write(padding + num_str + gutter + " ")
                 val line: text = buffer.line_with_fold_marker(file_row)
-                val visible_start: i64 = buffer.viewport.left_col
+                val visible_start: i64 = if buffer.viewport.left_col < 0 then 0 else: buffer.viewport.left_col
                 val visible_end: i64 = visible_start + w - line_num_width - 2
-                if visible_start < line.len():
-                    val end_idx: i64 = if visible_end < line.len() then visible_end else: line.len()
-                    val visible_line: text = line.slice(visible_start, end_idx)
+                val visible_line: text = tui_visible_line_slice(line, visible_start, visible_end)
+                if visible_line != "":
                     terminal_write(tui_render_editor_line_at_theme(buffer, file_row, visible_line, visible_start, theme, path))
             else:
                 terminal_write("~")
