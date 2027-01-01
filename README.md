@@ -23,6 +23,15 @@ Requires a Simple toolchain (`simple`) to compile and run the sources.
 - **VS Code extension** - under `platform/vscode`
 - Scaffolds: file explorer, console, source control, PDF viewer, Simple viewer, 2D/3D game support
 
+### Mail files
+
+Mail opens an `.eml` file as one message. A body line beginning with
+`From ` or `>From ` stays as written. For `.mbox` files, Mail reads and
+writes mboxrd quoting. Each message starts with a `From ` envelope line.
+On save, Mail prefixes a body line matching `^>*From ` with one extra
+`>`. On import, it removes exactly that one prefix. Both formats accept
+LF and CRLF line endings. Mail writes mailboxes with LF line endings.
+
 ## Quick start
 
 ```bash

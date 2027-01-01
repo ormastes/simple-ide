@@ -134,7 +134,7 @@ pub fn open_path(state: OfficeNativeState, path: text) -> (OfficeNativeState, te
             s.slide_index = 0
             s.slide_el = -1
         "mail":
-            val got = parse_mbox(file_read(path))
+            val got = parse_mail_file(file_read(path), ext == "mbox")
             if got.len() == 0:
                 return (state, "No messages were found in " + name)
             s.emails = got
@@ -435,6 +435,15 @@ pub fn parse_addrs(s: text) -> [EmailAddress]:
 fn header_safe(s: text) -> text:
     s.replace("\r", " ").replace("\n", " ")
 
+fn mbox_from_line(line: text) -> bool:
+    # mboxrd quotes "From " even when it already has one or more leading >.
+    if not line.starts_with(">"):
+        return line.starts_with("From ")
+    var i: i64 = 1
+    while i < line.byte_len() and line.byte_at(i) == 62:
+        i = i + 1
+    line.slice(i, line.byte_len()).starts_with("From ")
+
 pub fn mbox_text(emails: [Email]) -> text:
     var out: [text] = []
     for m in emails:
@@ -454,7 +463,7 @@ pub fn mbox_text(emails: [Email]) -> text:
         out.push("Content-Type: text/plain; charset=utf-8")
         out.push("")
         for line in m.body.split("\n"):
-            out.push(if line.starts_with("From ") or line.starts_with(">From "): ">" + line else: line)
+            out.push(if mbox_from_line(line): ">" + line else: line)
         out.push("")
     out.join("\n")
 
@@ -472,17 +481,23 @@ fn header_of(head: [text], name: text) -> text:
     out
 
 pub fn parse_mbox(body: text) -> [Email]:
-    """Messages of an mbox file, or the single message of an .eml file."""
+    """Read an mboxrd mailbox or a standalone message without an envelope."""
+    parse_mail_file(body, true)
+
+fn parse_mail_file(body: text, allow_envelope: bool) -> [Email]:
     var out: [Email] = []
     var head: [text] = []
     var lines: [text] = []
     var in_head = true
     var any = false
+    var mailbox = false
     val all = body.replace("\r\n", "\n").split("\n")
     var i: i64 = 0
     while i <= all.len():
         val line = if i < all.len(): all[i] else: ""
-        if i == all.len() or line.starts_with("From "):
+        if allow_envelope and not any and out.len() == 0 and line.starts_with("From "):
+            mailbox = true
+        if i == all.len() or (mailbox and line.starts_with("From ")):
             if any:
                 out.push(mail_from(head, lines, out.len() + 1))
             head = []
@@ -496,7 +511,8 @@ pub fn parse_mbox(body: text) -> [Email]:
                 head.push(line)
                 any = true
         else:
-            lines.push(if line.starts_with(">From ") or line.starts_with(">>From "): line.slice(1, line.byte_len()) else: line)
+            val quoted = mailbox and line.starts_with(">") and mbox_from_line(line)
+            lines.push(if quoted: line.slice(1, line.byte_len()) else: line)
         i = i + 1
     out
 
