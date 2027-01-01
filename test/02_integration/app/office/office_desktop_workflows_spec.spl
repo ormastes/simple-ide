@@ -241,7 +241,6 @@ describe "Sheets workflow":
         expect(save_losses(s, "ods").contains("multiple sheets")).to_equal(false)
         val back = save_and_open(s, "shifted.ods")
         expect(back.sheets.len()).to_equal(2)
-        expect(cell(tap(back, "cmd:tab:1"), "A1")).to_equal("second")
         expect(formats_get(back.formats[1], "A1").fg).to_equal("#778899")
         expect(cell(back, "C4")).to_equal("42")
         expect(cell(back, "A1")).to_equal("")
@@ -250,6 +249,7 @@ describe "Sheets workflow":
         expect(spec.bold).to_equal(true)
         expect(spec.fg).to_equal("#123456")
         expect(spec.bg).to_equal("#FFEEDD")
+        expect(cell(tap(back, "cmd:tab:1"), "A1")).to_equal("second")
 
     it "expands bounded ODS value repeats and rejects excessive runs":
         val prefix = "<table:table table:name=\"Test\"><table:table-rows><table:table-row table:number-rows-repeated=\"2\">"
