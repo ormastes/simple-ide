@@ -164,10 +164,10 @@ fn _odf_cell_style(spec: FormatSpec, style_name: text, data_style_name: text) ->
     var out = "<style:style style:family=\"table-cell\" style:name=\"{style_name}\"{data_ref}>"
     if spec.bold or spec.fg != "":
         val weight = if spec.bold: " fo:font-weight=\"bold\"" else: ""
-        val color = if spec.fg != "": " fo:color=\"{spec.fg}\"" else: ""
+        val color = if spec.fg != "": " fo:color=\"{_xml_escape(spec.fg)}\"" else: ""
         out = "{out}<style:text-properties{weight}{color}/>"
     if spec.bg != "":
-        out = "{out}<style:table-cell-properties fo:background-color=\"{spec.bg}\"/>"
+        out = "{out}<style:table-cell-properties fo:background-color=\"{_xml_escape(spec.bg)}\"/>"
     "{out}</style:style>"
 
 fn _cell_to_odf_styled(sheet: Sheet, ref_str: text, style_name: text) -> text:
@@ -193,12 +193,12 @@ fn _cell_to_odf_styled(sheet: Sheet, ref_str: text, style_name: text) -> text:
         _:
             return "<table:table-cell{style_attr} office:value-type=\"string\"><text:p>{display}</text:p></table:table-cell>"
 
-fn sheet_to_fods_formatted(sheet: Sheet, formats: SheetFormats) -> text:
+pub fn sheet_to_fods_formatted(sheet: Sheet, formats: SheetFormats) -> text:
     """Serialize a Sheet as a flat ODF spreadsheet (.fods) carrying the cell
     formatting from `formats`: one table-cell automatic style per distinct
     FormatSpec (bold / fo:color / fo:background-color) plus ODF data styles
     for the supported number formats, referenced via table:style-name.
-    With an empty SheetFormats the cell content matches sheet_to_fods."""
+    Keep the original cell positions when the used range starts after A1."""
     # Distinct non-default specs, in first-seen order. Style ceN pairs with
     # data style nfN (nfN emitted only when the num_fmt is supported).
     var style_keys: [text] = []
@@ -234,9 +234,15 @@ fn sheet_to_fods_formatted(sheet: Sheet, formats: SheetFormats) -> text:
     val end_ref = parse_cell_ref(parts[1])
     var rows = ""
     if start.is_some() and end_ref.is_some():
+        # ODF locates cells by position, so encode any leading gap once.
+        if start.row > 0:
+            rows = "<table:table-row table:number-rows-repeated=\"{start.row}\"><table:table-cell/></table:table-row>"
+        var prefix = ""
+        if start.col > 0:
+            prefix = "<table:table-cell table:number-columns-repeated=\"{start.col}\"/>"
         var r = start.row
         while r <= end_ref.row:
-            var row_xml = ""
+            var row_xml = prefix
             var c = start.col
             while c <= end_ref.col:
                 val ref_str = cell_ref_to_string(CellRef(col: c, row: r))
