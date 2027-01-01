@@ -100,6 +100,11 @@ describe "Deck templates":
             expect(one.background).to_equal("#263238")
 
 describe "Backgrounds on the canvas":
+    it "reads either case of hex and preserves the fallback on invalid digits":
+        expect(hex_color("#aB02Ff", 0u32)).to_equal(0xFFAB02FFu32)
+        expect(hex_color("#aB02G0", 7u32)).to_equal(7u32)
+        expect(hex_color("#1234é", 9u32)).to_equal(9u32)
+
     it "cover the slide to every edge at any window size and scale":
         var uncovered: [text] = []
         for size in [(1001, 701, 1000), (1366, 768, 1250), (1283, 811, 2000), (960, 1100, 1500)]:

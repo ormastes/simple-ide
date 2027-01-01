@@ -109,6 +109,10 @@ describe "format_cell_display: number formats":
         formats = formats_set(formats, "A2", FormatSpec(num_fmt: "#,##0.00", bold: false, bg: "", fg: ""))
         val display = format_cell_display(sheet, formats, "A2")
         expect(display).to_equal("1,234,567.89")
+        sheet.set_value("A2", "999")
+        expect(format_cell_display(sheet, formats, "A2")).to_equal("999.00")
+        sheet.set_value("A2", "-1000")
+        expect(format_cell_display(sheet, formats, "A2")).to_equal("-1,000.00")
 
     it "formats a percentage with one decimal":
         # @req REQ-SSPEC-APP
