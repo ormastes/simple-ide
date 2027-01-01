@@ -18,7 +18,7 @@ use app.office.word.table_blocks.{is_row, is_rule, table_end, row_cells, row_blo
 use app.office.xlsx_layout.{chart_parts, chart_overrides, cols_xml}
 use app.office.sheets.chart.{ChartView}
 use common.rich_text.attributed_text.{span_styles, span_restyled, RichDocument, DocBlock, BlockKind, TextSpan, InlineStyle, CommentDef, RevisionDef, revision_def_for, spans_to_plain_text}
-use app.office.odf_export.{document_to_fodt, sheet_to_fods, sheet_to_fods_formatted, odf_content_xml}
+use app.office.odf_export.{document_to_fodt, sheet_to_fods, workbook_to_fods_formatted, odf_content_xml}
 use app.office.odt_text.{odt_content_to_document}
 use app.office.file_formats.{parse_inline_spans, recalculate_formula_cells}
 use app.office.sheets.spreadsheet.{Sheet}
@@ -718,16 +718,19 @@ fn _ods_cell_value(cell_xml: text) -> text:
     ""
 
 fn ods_content_to_sheet(content_xml: text, name: text) -> Sheet:
-    var loaded = ods_content_with_formats(content_xml, name)
-    loaded.sheet.name = name
-    loaded.sheet
+    val first = _ods_table(content_xml, name, [], [])
+    if first.len() == 0:
+        return Sheet.new(name)
+    first[0].sheet
 
 fn _ods_repeat(tag: text, attr: text, limit: i32) -> i32:
     val raw = _xml_attr(tag, attr)
-    if raw == "" or raw.byte_len() > 7:
+    if raw == "":
         return 1
+    if raw.byte_len() > 7:
+        return 0
     val n = raw.to_i64()
-    if n > 0 and n <= limit: n.to_i32() else: 1
+    if n > 0 and n <= limit: n.to_i32() else: 0
 
 fn _ods_number_style(xml: text, name: text) -> text:
     if name == "":
@@ -749,9 +752,8 @@ fn _ods_number_style(xml: text, name: text) -> text:
             return if kind == "percentage": code + "%" else: code
     ""
 
-pub fn ods_content_with_formats(content_xml: text, name: text) -> SheetWithFormats:
-    """Parse ODF spreadsheet content.xml (first table) into a Sheet."""
-    var formats = empty_sheet_formats()
+pub fn ods_content_to_sheets(content_xml: text) -> [SheetWithFormats]:
+    """Read one workbook in tab order. Reject malformed or excessive repeats."""
     var styles: [FormatSpec] = []
     var names: [text] = []
     val auto_styles = _xml_section(content_xml, "<office:automatic-styles", "</office:automatic-styles>")
@@ -762,14 +764,36 @@ pub fn ods_content_with_formats(content_xml: text, name: text) -> SheetWithForma
             val number = _ods_number_style(auto_styles, _xml_attr(tag, "style:data-style-name"))
             names.push(_xml_attr(tag, "style:name"))
             styles.push(FormatSpec(num_fmt: number, bold: _xml_attr(props, "fo:font-weight") == "bold", bg: _xml_attr(props, "fo:background-color"), fg: _xml_attr(props, "fo:color")))
-    val first = _find_from(content_xml, "<table:table ", 0)
+    var out: [SheetWithFormats] = []
+    var offset = 0
+    while offset < content_xml.byte_len():
+        val start = _find_from(content_xml, "<table:table ", offset)
+        if start < 0:
+            break
+        val tag_end = _find_from(content_xml, ">", start)
+        if tag_end < 0:
+            return []
+        val title = _xml_unescape(_xml_attr(content_xml.slice(start, tag_end), "table:name"))
+        val name = if title == "": "Sheet" + (out.len() + 1).to_text() else: title
+        if content_xml.slice(tag_end - 1, tag_end) == "/":
+            out.push(SheetWithFormats(sheet: Sheet.new(name), formats: empty_sheet_formats()))
+            offset = tag_end + 1
+            continue
+        val close = _find_from(content_xml, "</table:table>", tag_end)
+        if close < 0:
+            return []
+        val parsed = _ods_table(content_xml.slice(tag_end + 1, close), name, names, styles)
+        if parsed.len() == 0:
+            return []
+        out.push(parsed[0])
+        offset = close + 14
+    out
+
+fn _ods_table(content_xml: text, name: text, names: [text], styles: [FormatSpec]) -> [SheetWithFormats]:
     var sheet = Sheet.new(name)
-    if first >= 0:
-        val end_tag = _find_from(content_xml, ">", first)
-        if end_tag > first:
-            val title = _xml_attr(content_xml.slice(first, end_tag), "table:name")
-            if title != "":
-                sheet = Sheet.new(_xml_unescape(title))
+    var refs: [text] = []
+    var specs: [FormatSpec] = []
+    var expanded: i64 = 0
     val end_table = _find_from(content_xml, "</table:table>", 0)
     var row = 0
     var i = 0
@@ -779,15 +803,21 @@ pub fn ods_content_with_formats(content_xml: text, name: text) -> SheetWithForma
             break
         val row_tag_end = _find_from(content_xml, ">", r)
         if row_tag_end < 0:
-            break
+            return []
+        val row_marker = content_xml.slice(r + 16, r + 17)
+        if row_marker == "-" or row_marker == "s":
+            i = row_tag_end + 1
+            continue
         val repeat_rows = _ods_repeat(content_xml.slice(r, row_tag_end), "table:number-rows-repeated", 1048576)
+        if repeat_rows == 0 or row + repeat_rows > 1048576:
+            return []
         if content_xml.slice(row_tag_end - 1, row_tag_end) == "/":
             row = row + repeat_rows
             i = row_tag_end + 1
             continue
         val r_end = _find_from(content_xml, "</table:table-row>", r)
         if r_end < 0:
-            break
+            return []
         val row_xml = content_xml.slice(r, r_end)
         var col = 0
         var j = 0
@@ -797,35 +827,49 @@ pub fn ods_content_with_formats(content_xml: text, name: text) -> SheetWithForma
                 break
             val tag_end = _find_from(row_xml, ">", c)
             if tag_end < 0:
-                break
+                return []
             val self_closing = row_xml.slice(tag_end - 1, tag_end) == "/"
             var cell_xml = row_xml.slice(c, tag_end)
             var next_j = tag_end + 1
             if not self_closing:
                 val c_end = _find_from(row_xml, "</table:table-cell>", c)
                 if c_end < 0:
-                    break
+                    return []
                 cell_xml = row_xml.slice(c, c_end)
                 next_j = c_end + 19
             val value = _ods_cell_value(cell_xml)
             val cell_tag = row_xml.slice(c, tag_end)
             val style_name = _xml_attr(cell_tag, "table:style-name")
+            val repeat_cols = _ods_repeat(cell_tag, "table:number-columns-repeated", 16384)
+            if repeat_cols == 0 or col + repeat_cols > 16384:
+                return []
             if value != "" or style_name != "":
-                val address = "{col_to_letter(col)}{row + 1}"
-                if value != "":
-                    sheet.set_value(address, value)
-                if style_name != "":
-                    var k = 0
-                    while k < names.len():
-                        if names[k] == style_name:
-                            formats = formats_set(formats, address, styles[k])
-                            break
-                        k = k + 1
-            col = col + _ods_repeat(cell_tag, "table:number-columns-repeated", 16384)
+                # Empty gaps cost no cells. Bound work amplified by compact runs.
+                if repeat_cols > 1 or repeat_rows > 1:
+                    expanded = expanded + repeat_rows.to_i64() * repeat_cols.to_i64()
+                    if expanded > 65536 or cell_tag.contains("table:formula="):
+                        return []
+                var k = 0
+                while k < names.len() and names[k] != style_name:
+                    k = k + 1
+                var rr = row
+                while rr < row + repeat_rows:
+                    var cc = col
+                    while cc < col + repeat_cols:
+                        val address = "{col_to_letter(cc)}{rr + 1}"
+                        if value != "":
+                            sheet.set_value(address, value)
+                        if k < names.len():
+                            refs.push(address)
+                            specs.push(styles[k])
+                        cc = cc + 1
+                    rr = rr + 1
+            col = col + repeat_cols
             j = next_j
         row = row + repeat_rows
         i = r_end + 18
-    SheetWithFormats(sheet: recalculate_formula_cells(sheet), formats: formats)
+    val formats = SheetFormats(keys: refs, specs: specs)
+    [SheetWithFormats(sheet: recalculate_formula_cells(sheet), formats: formats)]
 
 @allow(primitive_api)  # reason: shared with the desktop views, which pass cell text and indexes
 pub fn ods_bytes_to_sheet(zip_bytes: [u8], name: text) -> Sheet:
@@ -1656,9 +1700,9 @@ fn sheet_to_ods_bytes(sheet: Sheet) -> [u8]:
     """Build a genuine zipped .ods from a Sheet, reusing the flat-ODF body."""
     _ods_package(sheet_to_fods(sheet))
 
-pub fn sheet_to_ods_bytes_formatted(sheet: Sheet, formats: SheetFormats) -> [u8]:
+pub fn workbook_to_ods_bytes(sheets: [Sheet], formats: [SheetFormats]) -> [u8]:
     """Package the formatted flat spreadsheet with its automatic cell and number styles."""
-    _ods_package(sheet_to_fods_formatted(sheet, formats))
+    _ods_package(workbook_to_fods_formatted(sheets, formats))
 
 fn _ods_package(flat: text) -> [u8]:
     val content = odf_content_xml(flat)

@@ -12,7 +12,7 @@ use app.office.desktop.pptx_deck.{DeckFile, deck_from_file, deck_file_bytes}
 use app.office.xlsx_layout.{WorkbookLayout, xlsx_layout}
 use app.office.docx_lost.{docx_lost}
 use app.office.zip_text.{zip_extract_text}
-use app.office.sheets.cell.{cell_display_text, parse_cell_ref}
+use app.office.sheets.cell.{cell_display_text}
 use app.office.sheets.sheet_links.{link_sheets}
 use app.office.sheets.chart.{ChartView}
 use app.office.desktop.geometry.{COL_W, ROW_H, ROWH_W, GRID_Y}
@@ -20,7 +20,7 @@ use app.office.desktop.state.{doc_dirty, field_get, field_set, field_is_secret, 
 use app.office.desktop.word_model.{empty_word_doc, word_from_document, word_to_document}
 use app.office.file_formats.{parse_markdown_document, parse_csv_sheet, recalculate_formula_cells}
 use app.office.odf_ooxml.{
-    docx_bytes_to_document, odt_bytes_to_document, ods_content_with_formats, sheet_to_ods_bytes_formatted, xlsx_bytes_to_sheets, workbook_to_xlsx_bytes
+    docx_bytes_to_document, odt_bytes_to_document, ods_content_to_sheets, workbook_to_ods_bytes, xlsx_bytes_to_sheets, workbook_to_xlsx_bytes
 }
 use app.office.office_api.{WriterSaveError, writer_save_as, writer_dropped_features, calc_save_as, calc_dropped_features, slides_dropped_features}
 use app.office.pptx_export.{pptx_bytes_to_deck}
@@ -105,13 +105,9 @@ pub fn open_path(state: OfficeNativeState, path: text) -> (OfficeNativeState, te
                     formats.push(one.formats)
             elif ext == "ods":
                 val xml = zip_extract_text(file_read_bytes(path), "content.xml")
-                if not xml.contains("<table:table ") or not xml.contains("</table:table>"):
-                    return (state, "The workbook could not be read: " + name)
-                val one = ods_content_with_formats(xml, "Sheet1")
-                sheets.push(one.sheet)
-                formats.push(one.formats)
-                if xml.split("<table:table ").len() > 2:
-                    layout.lost = ["the other sheets, which were not opened"]
+                for one in ods_content_to_sheets(xml):
+                    sheets.push(one.sheet)
+                    formats.push(one.formats)
             elif ext == "swbk":
                 match workbook_load(file_read(path)):
                     Ok(book): sheets = book.sheets
@@ -250,6 +246,13 @@ fn has_formats(s: OfficeNativeState) -> bool:
                 return true
     false
 
+fn has_custom_ods_formats(s: OfficeNativeState) -> bool:
+    for sheet_formats in s.formats:
+        for spec in sheet_formats.specs:
+            if not ["", "0", "0.00", "#,##0", "#,##0.00", "0%", "0.0%", "0.00%", "yyyy-mm-dd"].contains(spec.num_fmt):
+                return true
+    false
+
 fn has_alignment(s: OfficeNativeState) -> bool:
     for sheet in sheets_of(s):
         for key in sheet.cells.keys():
@@ -281,23 +284,11 @@ pub fn save_losses(s: OfficeNativeState, ext: text) -> [text]:
                     out.push(f)
             if ext != "xlsx":
                 for f in calc_dropped_features(workbook_of(s), ext, "Sheet1"):
-                    if f != "sheet_name" and f != "cell_styles":
+                    if f != "sheet_name" and f != "cell_styles" and not (ext == "ods" and f == "multiple_sheets"):
                         out.push(f.replace("_", " "))
                 if ext == "ods":
-                    val active = s.formats[s.sheet_idx]
-                    for code in active.specs:
-                        if not ["", "0", "0.00", "#,##0", "#,##0.00", "0%", "0.0%", "0.00%", "yyyy-mm-dd"].contains(code.num_fmt):
-                            out.push("custom number formats")
-                            break
-                    val bounds = s.sheet_session.sheet.used_range().split(":")
-                    val lo = parse_cell_ref(bounds[0])
-                    val hi = parse_cell_ref(bounds[1])
-                    for address in active.keys:
-                        val pos = parse_cell_ref(address)
-                        if lo.is_some() and hi.is_some() and pos.is_some():
-                            if pos.row < lo.row or pos.row > hi.row or pos.col < lo.col or pos.col > hi.col:
-                                out.push("formatting on blank cells outside the used range")
-                                break
+                    if has_custom_ods_formats(s):
+                        out.push("custom number formats")
                 elif has_formats(s):
                     out.push("number formats and colors")
                 if has_alignment(s):
@@ -358,7 +349,7 @@ pub fn save_path(state: OfficeNativeState, path: text) -> (OfficeNativeState, te
                 if not file_atomic_write_bytes_durable(path, workbook_to_xlsx_bytes(sheets_of(s), s.formats, s.col_widths, move_charts(s.charts, -ROWH_W, -GRID_Y))):
                     problem = "The file could not be written: " + path
             elif ext == "ods":
-                val data = sheet_to_ods_bytes_formatted(s.sheet_session.sheet, s.formats[s.sheet_idx])
+                val data = workbook_to_ods_bytes(sheets_of(s), s.formats)
                 if not file_atomic_write_bytes_durable(path, data):
                     problem = "The file could not be written: " + path
             else:

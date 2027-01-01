@@ -18,7 +18,7 @@ use app.office.desktop.state.{sheet_raw}
 use app.office.sheets.cell.{cell_display_text}
 use app.office.sheets.cell_format.{FormatSpec, formats_set, formats_get}
 use app.office.file_formats.{parse_markdown_document}
-use app.office.odf_ooxml.{document_to_docx_bytes_hf}
+use app.office.odf_ooxml.{document_to_docx_bytes_hf, ods_content_to_sheets}
 use std.nogc_sync_mut.sffi.io.{file_write_bytes}
 
 val OUT: text = "build/office_workflows_spec"
@@ -234,7 +234,15 @@ describe "Sheets workflow":
         val style = FormatSpec(num_fmt: "0.0%", bold: true, fg: "#123456", bg: "#FFEEDD")
         s.formats[0] = formats_set(s.formats[0], "C4", style)
         expect(save_losses(s, "ods").contains("number formats and colors")).to_equal(false)
+        s = render(run_command(s, "sheet-new").0)
+        s = enter_cell(s, 0, 0, "second")
+        val other = FormatSpec(num_fmt: "", bold: false, fg: "#778899", bg: "")
+        s.formats[1] = formats_set(s.formats[1], "A1", other)
+        expect(save_losses(s, "ods").contains("multiple sheets")).to_equal(false)
         val back = save_and_open(s, "shifted.ods")
+        expect(back.sheets.len()).to_equal(2)
+        expect(cell(tap(back, "cmd:tab:1"), "A1")).to_equal("second")
+        expect(formats_get(back.formats[1], "A1").fg).to_equal("#778899")
         expect(cell(back, "C4")).to_equal("42")
         expect(cell(back, "A1")).to_equal("")
         val spec = formats_get(back.formats[0], "C4")
@@ -242,6 +250,16 @@ describe "Sheets workflow":
         expect(spec.bold).to_equal(true)
         expect(spec.fg).to_equal("#123456")
         expect(spec.bg).to_equal("#FFEEDD")
+
+    it "expands bounded ODS value repeats and rejects excessive runs":
+        val prefix = "<table:table table:name=\"Test\"><table:table-rows><table:table-row table:number-rows-repeated=\"2\">"
+        val suffix = "</table:table-row></table:table-rows></table:table>"
+        val cells = "<table:table-cell office:value=\"42\" table:number-columns-repeated=\"3\"/><table:table-cell office:value=\"99\"/>"
+        val loaded = ods_content_to_sheets(prefix + cells + suffix)
+        expect(loaded.len()).to_equal(1)
+        expect(cell_display_text(loaded[0].sheet.get_cell("C2"))).to_equal("42")
+        expect(cell_display_text(loaded[0].sheet.get_cell("D1"))).to_equal("99")
+        expect(ods_content_to_sheets(prefix + cells.replace("3", "99999") + suffix).len()).to_equal(0)
 
     it "clears only the selected cells":
         var s = start("sheets")
