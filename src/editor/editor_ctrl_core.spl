@@ -2,6 +2,7 @@
 #
 # Key dispatch, palette, settings, file tree, and command execution.
 
+use std.common.encoding.utf8.{text_truncate_bytes}
 use app.editor.editor_controller_types.*
 use app.editor.editor_controller.*
 use std.editor.buffer.buffer.*
@@ -787,7 +788,7 @@ fn ctrl_dispatch_palette_key(ctrl: mut EditorController, key: text) -> EditorAct
     if key == "\x7f" or key == "\b":
         val q = palette_query(ctrl.palette_state)
         if q.len() > 0:
-            ctrl.palette_state = palette_update_query(ctrl.palette_state, q.slice(0, q.len() - 1))
+            ctrl.palette_state = palette_update_query(ctrl.palette_state, text_truncate_bytes(q, q.byte_len() - 1))
         return EditorAction(redraw: true, quit: false, status_msg: "")
     if key.len() == 1:
         val code = key.char_code_at(0)

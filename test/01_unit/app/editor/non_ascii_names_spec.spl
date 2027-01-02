@@ -1,0 +1,11 @@
+# `len()` counts characters and `slice` counts bytes: the name of a note lost its end.
+
+use std.spec
+use app.editor.editor_attachment_template.{_editor_note_embed_target}
+
+describe "Names with non-ASCII text":
+
+    it "keeps the whole name of an embedded note":
+        expect(_editor_note_embed_target("노트/메모.md")).to_equal("메모")
+        expect(_editor_note_embed_target("é日.markdown")).to_equal("é日")
+        expect(_editor_note_embed_target("notes/plan.md")).to_equal("plan")

@@ -175,6 +175,29 @@ describe "paint documents in the HTML shell":
         expect(state.ctrl.running).to_equal(false)
         file_delete(path)
 
+    it "keeps pasted and committed non-ASCII text whole on the command line":
+        val path = _file("command_text")
+        var state = gui_shell_handle_event(_html(path), "text", ":")
+        state = gui_shell_handle_event(state, "text", "paint 가나")
+        expect(state.ctrl.commandline).to_equal("paint 가나")
+        state = gui_shell_handle_event(state, "ime-commit", "é日\n!")
+        expect(state.ctrl.commandline).to_equal("paint 가나é日!")
+        state = gui_shell_handle_event(state, "key", "Backspace")
+        state = gui_shell_handle_event(state, "key", "Backspace")
+        expect(state.ctrl.commandline).to_equal("paint 가나é")
+        state = gui_shell_handle_event(state, "text", "日")
+        expect(state.ctrl.commandline).to_equal("paint 가나é日")
+        file_delete(path)
+
+    it "exports a picture under its whole non-ASCII name":
+        val path = _file("그림")
+        val picture = "paint_shell_spec_그림.png"
+        val state = _command(_html(path), "paint export")
+        expect(state.ctrl.status_msg).to_contain(picture)
+        expect(file_exists(picture)).to_equal(true)
+        file_delete(path)
+        file_delete(picture)
+
 fn _html(path: text) -> GuiShellState:
     var session = EditSession.new()
     session.open_file(path)

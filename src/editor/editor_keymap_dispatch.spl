@@ -3,6 +3,7 @@
 # Vim-style key dispatch for normal, insert, and command modes.
 
 use std.editor.buffer.buffer.*
+use std.common.encoding.utf8.{text_truncate_bytes}
 use app.editor.editor_controller_types.*
 use app.editor.commands.*
 
@@ -78,7 +79,7 @@ fn ctrl_handle_command_key(key: text, commandline: text) -> CommandKeyResult:
         return CommandKeyResult(commandline: commandline, done: true, cancelled: false)
     if key == "\x7f" or key == "\b":
         if commandline.len() > 0:
-            return CommandKeyResult(commandline: commandline.slice(0, commandline.len() - 1), done: false, cancelled: false)
+            return CommandKeyResult(commandline: text_truncate_bytes(commandline, commandline.byte_len() - 1), done: false, cancelled: false)
         return CommandKeyResult(commandline: "", done: false, cancelled: true)
     if key.len() == 1:
         val code = key.char_code_at(0)

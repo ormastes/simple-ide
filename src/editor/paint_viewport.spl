@@ -207,7 +207,7 @@ impl PaintViewports:
         match self.active(session):
             case None: "no picture is open"
             case Some(view):
-                val target = view.path.slice(0, view.path.len() - ".spaint".len()) + ".png"
+                val target = view.path.slice(0, view.path.byte_len() - ".spaint".len()) + ".png"
                 if target != view.exported and file_exists(target):
                     return "export failed: " + target + " exists already"
                 val message = _pnt_export(view, target)
