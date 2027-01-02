@@ -71,6 +71,8 @@ jobs:
             src/app/llm_caret
           persist-credentials: false
 
+      - uses: ./.github/actions/office-dependency
+
       - name: Correct one file of the pinned library
         run: sh scripts/ci/library_fix.shs _simple_stdlib
 
@@ -120,7 +122,7 @@ jobs:
           if not re.fullmatch(r"[A-Za-z0-9._-]+", tag):
               raise SystemExit(f"ERROR: invalid release tag '{tag}'")
 
-          for member in ['simple-ide', 'simple-office']:
+          for member in ['simple-ide']:
               mpath = pathlib.Path("packages") / member / "package.sdn"
               if not mpath.is_file() or not mpath.read_text(encoding="utf-8").strip():
                   raise SystemExit(f"ERROR: missing or empty member manifest {mpath}")
@@ -260,13 +262,13 @@ jobs:
             mkdir -p src/app
             CREATED_APP_DIR=1
           fi
-          for _pkg in console dap dashboard editor file_explorer game ide llm_dashboard office office_cli pdf_viewer scm simple_viewer test_runner; do
+          for _pkg in console dap dashboard editor file_explorer game ide llm_dashboard pdf_viewer scm simple_viewer test_runner; do
             if [ -d "src/$_pkg" ] && [ ! -e "src/app/$_pkg" ]; then
               cp -a "src/$_pkg" "src/app/$_pkg"
               CREATED_STDLIB_LINKS="$CREATED_STDLIB_LINKS src/app/$_pkg"
             fi
           done
-          for _dpkg in ui ui.render ui.test_api plugin common io llm_caret; do
+          for _dpkg in office ui ui.render ui.test_api plugin common io llm_caret; do
             if [ -d "$PWD/_simple_stdlib/src/app/$_dpkg" ] && [ ! -e "src/app/$_dpkg" ]; then
               cp -a "$PWD/_simple_stdlib/src/app/$_dpkg" "src/app/$_dpkg"
               CREATED_STDLIB_LINKS="$CREATED_STDLIB_LINKS src/app/$_dpkg"
@@ -302,16 +304,6 @@ jobs:
           fi
           echo "Build check PASS (src/ide/math_sanity.spl)"
 
-          if [ -n "src/office/math_editor.spl" ]; then
-            ex_rc=0
-            timeout 180 "$SIMPLE_BIN" compile "src/office/math_editor.spl" --format=smf -o "$RUNNER_TEMP/extra.smf" >"$RUNNER_TEMP/extra.log" 2>&1 || ex_rc=$?
-            if [ "$ex_rc" -ne 0 ] || grep -Eiq "$CRASH_RE" "$RUNNER_TEMP/extra.log"; then
-              echo "::error::Extra build check failed (rc=$ex_rc)"
-              tail -n 30 "$RUNNER_TEMP/extra.log"
-              exit 1
-            fi
-            echo "Extra check PASS (src/office/math_editor.spl)"
-          fi
 
           mkdir -p .ci-probe
           cat <<'EOF' > .ci-probe/native_exec_test.spl
@@ -436,14 +428,14 @@ jobs:
                   f"packaged_file_count: {len(copied)}",
                   "members:",
               ]
-              members = ['simple-ide', 'simple-office']
+              members = ['simple-ide']
               if members:
                   for m in members:
                       lines.append(f"  - {m}")
               else:
                   lines.append("  []")
               lines.append("entrypoints:")
-              eps = [('simple-ide', 'src/ide/main.spl'), ('simple-office', 'src/office/mod.spl')]
+              eps = [('simple-ide', 'src/ide/main.spl')]
               if eps:
                   for _, ep in eps:
                       lines.append(f"  - {ep}")
@@ -506,7 +498,7 @@ jobs:
           [ -s "$ext_root/README.md" ]
           [ -s "$ext_root/release-manifest.sdn" ]
           ls "$ext_root"/LICENSE* >/dev/null
-          for member in simple-ide simple-office; do
+          for member in simple-ide; do
             [ -s "$ext_root/packages/$member/package.sdn" ]
           done
           sym_count=$(find "$verify_dir/extract" -type l | wc -l | tr -d ' ')
@@ -581,6 +573,8 @@ jobs:
             src/app/io
             src/app/llm_caret
           persist-credentials: false
+
+      - uses: ./.github/actions/office-dependency
 
       - name: Correct one file of the pinned library
         shell: bash
@@ -732,10 +726,10 @@ jobs:
           src_app = pathlib.Path("src/app")
           local_app_pkgs = [
               "console", "dap", "dashboard", "editor", "file_explorer",
-              "game", "ide", "llm_dashboard", "office", "office_cli",
+              "game", "ide", "llm_dashboard",
               "pdf_viewer", "scm", "simple_viewer", "test_runner",
           ]
-          donor_app_pkgs = ["ui", "ui.render", "ui.test_api", "plugin", "common", "io", "llm_caret"]
+          donor_app_pkgs = ["office", "ui", "ui.render", "ui.test_api", "plugin", "common", "io", "llm_caret"]
           try:
               if stdlib_dir.is_dir():
                   if not src_lib.exists():
@@ -790,7 +784,7 @@ jobs:
 
               tmp_work = pathlib.Path(tempfile.mkdtemp(prefix=".c3b-native-", dir=".")).resolve()
               try:
-                  for check_target in [t for t in ["src/ide/math_sanity.spl", "src/office/math_editor.spl"] if t]:
+                  for check_target in [t for t in ["src/ide/math_sanity.spl"] if t]:
                       rc, log = run_cmd(
                           [simple_bin, "compile", check_target, "--format=smf", "-o", str(tmp_work / "check.smf")],
                           240,
@@ -840,7 +834,7 @@ jobs:
                   skipped = []
                   bin_stage = tmp_work / "bin"
                   bin_stage.mkdir(parents=True, exist_ok=True)
-                  for name, ep in [('simple-ide', 'src/ide/main.spl'), ('simple-office', 'src/office/mod.spl')]:
+                  for name, ep in [('simple-ide', 'src/ide/main.spl')]:
                       if not pathlib.Path(ep).is_file():
                           skipped.append((name, ep, "missing"))
                           continue

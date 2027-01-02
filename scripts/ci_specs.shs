@@ -32,22 +32,13 @@ LC_ALL=C comm -23 "$tmp/all" "$tmp/listed" > "$tmp/run"
 # One program for each group. The compiler holds a whole program in memory:
 # about 13 MB for each module, and 6.5 GB more while it compiles
 # src/office/sheets/formula.spl. Specs that load the same modules go together.
-groups="sheets office parts gui desktop ide documents"
+groups="sheets ide documents tools"
 group_of() { # <spec>
     case $1 in
         */ide_paint_* | */ide_scene_viewport_spec.spl | */ide_ime_drag_clipboard_spec.spl | */simple_ide_gui_*) echo documents ;;
         */ide_sheets_harden_spec.spl) echo sheets ;;
-        */mobile_gui/*) echo ide ;;
-        */office/desktop/* | */formula_essentials_spec.spl | */mail/transport_spec.spl | \
-        */office_ime_drag_clipboard_spec.spl | */office_desktop_workflows_spec.spl | \
-        */office_native_sheets_render_spec.spl) echo desktop ;;
-        test/*/app/ide/* | test/*/app/ide_* | test/*/app/editor/*) echo ide ;;
-        */*_gui_* | */counter_route_spec.spl | \
-        */cursor_hidden_row_invariant_spec.spl | */erp_bridge_spec.spl | */office/interactive_spec.spl | \
-        */md_wysiwyg_render_spec.spl | */office_suite_spec.spl | */sheet_backspace_utf8_spec.spl) echo gui ;;
-        */office/sheets/*) echo sheets ;;
-        */office/*/*) echo parts ;;
-        *) echo office ;;
+        */mobile_gui/* | test/*/app/ide/* | test/*/app/ide_* | test/*/app/editor/*) echo ide ;;
+        *) echo tools ;;
     esac
 }
 
@@ -106,8 +97,24 @@ check)
     ;;
 wrong)
     mkdir -p build/wrong
-    sed '0,/to_equal(/s//to_equal(1 + /' "$2" > build/wrong/wrong_spec.spl
-    line=$(grep -n 'to_equal(1 + ' build/wrong/wrong_spec.spl | cut -d: -f1)
+    : > "$tmp/wrong_line"
+    awk -v lfile="$tmp/wrong_line" '
+        !done && !/^[[:space:]]*#/ && index($0, "to_equal(") {
+            if (index($0, "to_equal(true)")) {
+                sub(/to_equal\(true\)/, "to_equal(false)")
+            } else if (index($0, "to_equal(false)")) {
+                sub(/to_equal\(false\)/, "to_equal(true)")
+            } else if (index($0, "to_equal(\"")) {
+                sub(/to_equal\("/, "to_equal(\"__WRONG__\" + \"")
+            } else {
+                sub(/to_equal\(/, "to_equal(1 + ")
+            }
+            done = 1
+            print NR > lfile
+        }
+        { print }
+    ' "$2" > build/wrong/wrong_spec.spl
+    line=$(cat "$tmp/wrong_line")
     [ -n "$line" ] || { echo "ERROR: $2 has no to_equal to make wrong" >&2; exit 2; }
     sh scripts/native_specs.shs wrong_spec build/wrong/wrong_spec.spl
     build src/native_specs/wrong_spec/main.spl build/wrong_spec

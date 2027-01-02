@@ -1,0 +1,298 @@
+#![allow(primitive_api)] # Office viewport exposes zoom percentages, dirty booleans, and TUI bounds
+# Office custom-document viewports of an edit session.
+#
+# Follows the same `ExtensionHost` + `ViewportLease` + `EditSession` lifecycle as
+# `src/editor/paint_viewport.spl`, delegating format classification and preview
+# rendering through `app.ide.office_bridge` (which consumes `app.office.*`).
+# Plain code/markdown/text files stay in the native IDE text editor; structured
+# Office documents (`.docx`, `.xlsx`, `.pptx`, `.odt`, `.ods`, `.odp`, `.pdf`,
+# `.hwpx`, `.hwp`, `.rtf`, `.swbk`, `.csv`, `.deck`, `.splan`, `.mbox`, `.eml`,
+# `.snb`, `.spub`, `.sdb`) open in an admitted `OfficeView` viewport lease.
+
+use std.editor.core.session.{EditSession}
+use std.editor.extensions.host.{ExtensionHost}
+use std.editor.extensions.manifest.{ExtensionManifest, ExtensionViewport, extension_manifest_basic}
+use std.editor.extensions.viewport_admission.{viewport_open_document}
+use std.editor.extensions.viewport_lease.{ViewportLease, ViewportRefusal, ViewportRevision, viewport_refusal_text}
+use app.office.file_types.{save_type}
+use app.ide.office_bridge.{
+    OfficeIdeDocumentSummary,
+    office_ide_app_for_path,
+    office_ide_open_summary,
+    office_ide_render_preview_html
+}
+
+val OFFICE_VIEWPORT_EXTENSION = "ide-office-viewport"
+val OFFICE_VIEWPORT_KIND = "document.office"
+val OFFICE_MIN_ZOOM: i64 = 50
+val OFFICE_MAX_ZOOM: i64 = 200
+
+pub enum OfficeViewportAction:
+    Reload
+    ToggleMode
+    ZoomBy(delta_percent: i64)
+    SetDirty(dirty: bool)
+    SetStatusNote(note: text)
+
+pub class OfficeView:
+    path: text
+    app_id: text
+    lease: ViewportLease
+    summary: OfficeIdeDocumentSummary
+    dirty: bool
+    view_mode: text
+    zoom_percent: i64
+    html_cache: text
+    status_note: text
+
+pub class OfficeViewports:
+    views: [OfficeView]
+    refused: [text]
+
+fn _office_vp_escape_html(s: text) -> text:
+    s.replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace("\"", "&quot;")
+        .replace("'", "&#39;")
+
+fn _office_vp_fit_line(line: text, max_width: i64) -> text:
+    if max_width <= 0:
+        return ""
+    if line.len() <= max_width:
+        return line
+    if max_width <= 3:
+        return line.slice(0, max_width)
+    line.slice(0, max_width - 3) + "..."
+
+# True for structured Office document paths that should open in an Office viewport.
+# Leaves plain text/markdown/HTML/code files to the IDE's native text editor.
+pub fn office_document_path(path: text) -> bool:
+    if path == "":
+        return false
+    val ext = save_type(path)
+    if ext == "" or ext == "md" or ext == "txt" or ext == "html":
+        return false
+    office_ide_app_for_path(path) != ""
+
+impl OfficeViewports:
+    static fn new() -> OfficeViewports:
+        OfficeViewports(views: [], refused: [])
+
+    fn active(session: EditSession) -> OfficeView?:
+        self._view(session.active_document().path())
+
+    fn _view(path: text) -> OfficeView?:
+        for view in self.views:
+            if view.path == path:
+                return Some(view)
+        None
+
+    fn unsaved() -> text?:
+        for view in self.views:
+            if view.dirty:
+                return Some(view.path)
+        None
+
+    me abandon():
+        for view in self.views:
+            view.dirty = false
+
+    # Bring Office viewports in line with `session`. Zero cost when no Office doc is open.
+    me sync(host: ExtensionHost, session: EditSession) -> text?:
+        val active_path = session.active_document().path()
+        if self.views.len() == 0 and self.refused.len() == 0 and not office_document_path(active_path):
+            return None
+
+        var paths: [text] = []
+        for doc in session.documents:
+            paths.push(doc.path())
+
+        var still_refused: [text] = []
+        for path in self.refused:
+            if paths.contains(path):
+                still_refused.push(path)
+        self.refused = still_refused
+
+        var message: text? = None
+        var kept: [OfficeView] = []
+        for view in self.views:
+            if paths.contains(view.path):
+                kept.push(view)
+            elif view.dirty:
+                session.open_file(view.path)
+                kept.push(view)
+                message = Some("unsaved office document " + view.path + ": save or discard first")
+            else:
+                host.close_viewport(view.lease)
+        self.views = kept
+
+        for view in self.views:
+            if host.admit_viewport_result(view.lease).is_err():
+                host.close_viewport(view.lease)
+                match _office_lease(host, view.path):
+                    case Ok(lease):
+                        view.lease = lease
+                    case Err(reason):
+                        message = Some("office viewport lost: " + viewport_refusal_text(reason))
+            self._mark(session, view)
+
+        if not office_document_path(active_path) or self.refused.contains(active_path) or self._view(active_path).is_some():
+            return message
+        Some(self._open(host, session, active_path))
+
+    me _open(host: ExtensionHost, session: EditSession, path: text) -> text:
+        val app_id = office_ide_app_for_path(path)
+        if app_id == "":
+            self.refused.push(path)
+            return "office document unsupported: " + path
+        match _office_lease(host, path):
+            case Err(reason):
+                self.refused.push(path)
+                "office viewport refused: " + viewport_refusal_text(reason)
+            case Ok(lease):
+                val summary = office_ide_open_summary(path)
+                val view = OfficeView(
+                    path: path,
+                    app_id: app_id,
+                    lease: lease,
+                    summary: summary,
+                    dirty: false,
+                    view_mode: "preview",
+                    zoom_percent: 100,
+                    html_cache: "",
+                    status_note: ""
+                )
+                self.views.push(view)
+                self._mark(session, view)
+                summary.summary_line
+
+    me act(host: ExtensionHost, session: EditSession, action: OfficeViewportAction) -> text:
+        match self.active(session):
+            case None:
+                "no office document is open"
+            case Some(view):
+                if val Err(reason) = host.admit_viewport_result(view.lease):
+                    return viewport_refusal_text(reason)
+                var msg = ""
+                match action:
+                    case OfficeViewportAction.Reload:
+                        view.summary = office_ide_open_summary(view.path)
+                        view.html_cache = ""
+                        msg = "reloaded " + view.summary.file_name
+                    case OfficeViewportAction.ToggleMode:
+                        view.view_mode = if view.view_mode == "preview": "outline" else: "preview"
+                        view.html_cache = ""
+                        msg = "office view mode: " + view.view_mode
+                    case OfficeViewportAction.ZoomBy(delta):
+                        var next_z = view.zoom_percent + delta
+                        if next_z < OFFICE_MIN_ZOOM:
+                            next_z = OFFICE_MIN_ZOOM
+                        elif next_z > OFFICE_MAX_ZOOM:
+                            next_z = OFFICE_MAX_ZOOM
+                        view.zoom_percent = next_z
+                        view.html_cache = ""
+                        msg = "office zoom: " + next_z.to_text() + "%"
+                    case OfficeViewportAction.SetDirty(flag):
+                        view.dirty = flag
+                        view.html_cache = ""
+                        msg = if flag: "office modified" else: "office clean"
+                    case OfficeViewportAction.SetStatusNote(note):
+                        view.status_note = note
+                        view.html_cache = ""
+                        msg = note
+                if val Ok(next_lease) = host.advance_viewport_revision(view.lease, ViewportRevision(value: view.lease.revision.value + 1u64)):
+                    view.lease = next_lease
+                self._mark(session, view)
+                msg
+
+    me mark_saved(session: EditSession) -> text:
+        match self.active(session):
+            case None:
+                "save failed: no office document is open"
+            case Some(view):
+                view.dirty = false
+                view.html_cache = ""
+                self._mark(session, view)
+                "saved"
+
+    me _mark(session: EditSession, view: OfficeView):
+        var i = 0
+        while i < session.documents.len():
+            if session.documents[i].path() == view.path:
+                var buffer = session.buffers[i]
+                buffer.dirty = view.dirty
+                session.buffers[i] = buffer
+                var doc = session.documents[i]
+                doc.buffer = buffer
+                doc.custom_editor_id = view.lease.viewport_id
+                session.documents[i] = doc
+            i = i + 1
+
+fn _office_manifest() -> ExtensionManifest:
+    var manifest = extension_manifest_basic(
+        OFFICE_VIEWPORT_EXTENSION,
+        "1.0.0",
+        "",
+        ["onDocumentKind:" + OFFICE_VIEWPORT_KIND],
+        [],
+        []
+    )
+    manifest.contributes_viewports = [
+        ExtensionViewport(
+            id: "ide.office.viewport",
+            title: "Simple Office",
+            document_kinds: [OFFICE_VIEWPORT_KIND]
+        )
+    ]
+    manifest
+
+fn _office_lease(host: ExtensionHost, path: text) -> Result<ViewportLease, ViewportRefusal>:
+    if host.find_extension(OFFICE_VIEWPORT_EXTENSION).manifest.name == "":
+        host.register_manifest(_office_manifest(), "<ide>")
+    viewport_open_document(
+        host,
+        "document:" + path,
+        path,
+        "",
+        Some(OFFICE_VIEWPORT_KIND),
+        ViewportRevision(value: 1u64)
+    )
+
+# Render the Office viewport HTML (memoized on `view.html_cache` until mutated).
+pub fn office_viewport_html(view: OfficeView) -> text:
+    if view.html_cache != "":
+        return view.html_cache
+    val inner = if view.view_mode == "outline":
+        "<div class=\"office-outline-view\"><strong>Outline</strong>: " +
+            _office_vp_escape_html(view.summary.summary_line) + "</div>"
+    else:
+        office_ide_render_preview_html(view.path)
+    val dirty_str = if view.dirty: "true" else: "false"
+    val html = "<div class=\"office-viewport\" data-office-app=\"" + _office_vp_escape_html(view.app_id) +
+        "\" data-view-mode=\"" + _office_vp_escape_html(view.view_mode) +
+        "\" data-zoom=\"" + view.zoom_percent.to_text() +
+        "\" data-dirty=\"" + dirty_str + "\">" + inner + "</div>"
+    view.html_cache = html
+    html
+
+# Render bounded TUI lines for an active Office viewport.
+pub fn office_viewport_tui_lines(view: OfficeView, max_width: i64, max_lines: i64) -> [text]:
+    if max_width <= 0 or max_lines <= 0:
+        return []
+    var out: [text] = []
+    val dirty_tag = if view.dirty: " [modified]" else: ""
+    val hdr = "OFFICE [" + view.app_id + "] " + view.summary.file_name + dirty_tag +
+        " (" + view.view_mode + " " + view.zoom_percent.to_text() + "%)"
+    out.push(_office_vp_fit_line(hdr, max_width))
+    if out.len() >= max_lines:
+        return out
+    out.push(_office_vp_fit_line(view.summary.summary_line, max_width))
+    var i = 0
+    while i < view.summary.preview_lines.len() and out.len() < max_lines:
+        out.push(_office_vp_fit_line("  " + view.summary.preview_lines[i], max_width))
+        i = i + 1
+    out
+
+export OfficeViewportAction, OfficeView, OfficeViewports
+export office_document_path, office_viewport_html, office_viewport_tui_lines

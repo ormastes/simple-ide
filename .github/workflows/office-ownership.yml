@@ -1,0 +1,14 @@
+name: Office ownership
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  office-ownership:
+    name: Office ownership
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 scripts/ci/check_office_ownership.py
+      - run: python3 scripts/ci/test_office_ownership.py

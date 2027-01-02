@@ -1,0 +1,751 @@
+#![allow(primitive_api)] # Office A2UI workbench views expose revision/timestamp scalars and mount helpers
+# Dockable Office A2UI Workbench Panels for Simple IDE
+#
+# Registers 3 dockable Office A2UI views onto `IdeA2uiHost` under default-deny
+# `AuthorityPolicy` and `ExtensionHost` gating, with revision-cached HTML rendering:
+#   1. `a2ui:office.planner.board`     (view_id: `office.planner.board`)
+#   2. `a2ui:office.notes.explorer`    (view_id: `office.notes.explorer`)
+#   3. `a2ui:office.document.outline`  (view_id: `office.document.outline`)
+
+use common.ui.widget.{UITree}
+use std.common.ui.a2ui.types.{A2uiValue, A2uiObjectEntry, A2uiArgPresence, a2ui_obj_get, a2ui_value_as_text}
+use std.common.ui.a2ui.screen_table.{KeyedRowRecord, KeyedCollectionView}
+use std.common.app_interface.contracts.{
+    AppOpKind,
+    ReleaseAudience,
+    AppFieldSchema,
+    ResourceDescriptor,
+    QueryDescriptor,
+    CommandDescriptor,
+    DraftContract,
+    AppInterfaceRegistry,
+    app_schema_validate_args
+}
+use std.common.app_interface.authority.{
+    ResourcePolicyRule,
+    OperationPolicyRule,
+    AuthorityPolicy,
+    authority_parse_regions_sdn
+}
+use std.editor.extensions.host.{ExtensionHost}
+use std.editor.extensions.manifest.{
+    ExtensionManifest,
+    ExtensionView,
+    ExtensionA2uiScreen,
+    ExtensionAuthorityPolicyRef,
+    extension_manifest_basic
+}
+use std.editor.a2ui.ide_a2ui_hotswap_host.{IdeA2uiHost, IdeA2uiHandlerVariant}
+use std.editor.a2ui.ide_a2ui_builtin_views.{ide_a2ui_builtin_abi_tag, ide_a2ui_mount_builtin_view}
+use app.editor.ide_a2ui_shell_render.{IdeA2uiHtmlCache, ide_a2ui_render_panel_html_cached}
+use app.ide.office_bridge.{office_ide_open_summary}
+
+pub val OFFICE_A2UI_EXTENSION_ID = "ide-office-workbench"
+pub val OFFICE_PANEL_PLANNER_BOARD = "a2ui:office.planner.board"
+pub val OFFICE_PANEL_NOTES_EXPLORER = "a2ui:office.notes.explorer"
+pub val OFFICE_PANEL_DOCUMENT_OUTLINE = "a2ui:office.document.outline"
+
+pub val OFFICE_VIEW_PLANNER_BOARD = "office.planner.board"
+pub val OFFICE_VIEW_NOTES_EXPLORER = "office.notes.explorer"
+pub val OFFICE_VIEW_DOCUMENT_OUTLINE = "office.document.outline"
+
+fn _office_a2ui_arg_text(args: [A2uiObjectEntry], key: text) -> text:
+    match a2ui_obj_get(args, key):
+        case A2uiArgPresence.Present(v): a2ui_value_as_text(v)
+        case A2uiArgPresence.Omitted: ""
+
+fn _publish_collection(a2ui_host: IdeA2uiHost, view_id: text, col: KeyedCollectionView) -> Result<bool, text>:
+    for row in col.rows:
+        for f in row.fields:
+            val path = col.path + "/by_key/" + row.key + "/" + f.key
+            a2ui_host.publish_surface_view_data(view_id, path, f.value)?
+    Ok(true)
+
+fn _office_build_default_deny_policy(
+    policy_id: text,
+    regions_sdn: text,
+    resource_rules: [ResourcePolicyRule],
+    operation_rules: [OperationPolicyRule]
+) -> Result<AuthorityPolicy, text>:
+    val regions = authority_parse_regions_sdn(regions_sdn)?
+    Ok(AuthorityPolicy(
+        id: policy_id,
+        schema_version: 1,
+        revision: 1,
+        default_deny: true,
+        publisher: "ide_office_a2ui_views",
+        regions: regions,
+        resource_rules: resource_rules,
+        operation_rules: operation_rules,
+        model_snapshot_release_allowed: false,
+        new_executable_code_allowed: false,
+        policy_changes_allowed: false
+    ))
+
+# Build the default-deny extension manifest declaring the 3 Office A2UI panels.
+pub fn office_a2ui_extension_manifest() -> ExtensionManifest:
+    var m = extension_manifest_basic(
+        OFFICE_A2UI_EXTENSION_ID,
+        "1.0.0",
+        "Simple Office A2UI workbench panels for Simple IDE",
+        ["onView:" + OFFICE_VIEW_PLANNER_BOARD, "onView:" + OFFICE_VIEW_NOTES_EXPLORER, "onView:" + OFFICE_VIEW_DOCUMENT_OUTLINE],
+        [],
+        []
+    )
+    m.authority_policy = ExtensionAuthorityPolicyRef(
+        policy_id: "office_workbench_ui_policy",
+        policy_path: "",
+        default_deny: true
+    )
+    m.contributes_views = [
+        ExtensionView(id: OFFICE_VIEW_PLANNER_BOARD, kind: "a2ui", container: "office", provider: OFFICE_A2UI_EXTENSION_ID),
+        ExtensionView(id: OFFICE_VIEW_NOTES_EXPLORER, kind: "a2ui", container: "office", provider: OFFICE_A2UI_EXTENSION_ID),
+        ExtensionView(id: OFFICE_VIEW_DOCUMENT_OUTLINE, kind: "a2ui", container: "office", provider: OFFICE_A2UI_EXTENSION_ID)
+    ]
+    m.contributes_a2ui_screens = [
+        ExtensionA2uiScreen(view_id: OFFICE_VIEW_PLANNER_BOARD, screen_path: "builtin:office.planner.board", handler_abi: ide_a2ui_builtin_abi_tag(), default_variant: "v1_office"),
+        ExtensionA2uiScreen(view_id: OFFICE_VIEW_NOTES_EXPLORER, screen_path: "builtin:office.notes.explorer", handler_abi: ide_a2ui_builtin_abi_tag(), default_variant: "v1_office"),
+        ExtensionA2uiScreen(view_id: OFFICE_VIEW_DOCUMENT_OUTLINE, screen_path: "builtin:office.document.outline", handler_abi: ide_a2ui_builtin_abi_tag(), default_variant: "v1_office")
+    ]
+    m
+
+# Register the Office A2UI extension manifest on `ext_host` (remains inactive/denied until activated).
+pub fn office_a2ui_register_extension(ext_host: ExtensionHost):
+    if ext_host.find_extension(OFFICE_A2UI_EXTENSION_ID).manifest.name == "":
+        ext_host.register_manifest(office_a2ui_extension_manifest(), "<ide-office-a2ui>")
+
+# ============================================================================
+# 1. Planner Board (`a2ui:office.planner.board`)
+# ============================================================================
+
+pub fn office_planner_board_screen_sdn_v1() -> text:
+    val lines: [text] = [
+        "|id, parent, slot, order, region, repeat, key, expression|",
+        "root, null, null, 0, workspace, null, null, \"Column()\"",
+        "title, root, children, 0, workspace, null, null, \"Text(text=\\\"Office Planner Board\\\")\"",
+        "status, root, children, 1, workspace, null, null, \"Text(text=$/view/status/summary)\"",
+        "toolbar, root, children, 2, board, null, null, \"Row()\"",
+        "filter_input, toolbar, children, 0, board, null, null, \"TextField(label=\\\"Filter Tasks\\\", value=$/draft/filter)\"",
+        "refresh_btn, toolbar, children, 1, board, null, null, \"Button(action=Event(\\\"office_planner.refresh\\\", context=" + r"{filter: $/draft/filter}" + "))\"",
+        "refresh_lbl, refresh_btn, child, 0, board, null, null, \"Text(text=\\\"Refresh\\\")\"",
+        "tasks, root, children, 3, board, null, null, \"List()\"",
+        "task_row, tasks, children, 0, board, \"/view/tasks\", key, \"Column()\"",
+        "task_btn, task_row, children, 0, board, null, null, \"Button(action=Event(\\\"office_planner.select\\\", context=" + r"{key: $key}" + "))\"",
+        "task_lbl, task_btn, child, 0, board, null, null, \"Text(text=$label)\"",
+        "task_meta, task_row, children, 1, board, null, null, \"Text(text=$summary, variant=\\\"caption\\\")\"",
+        "selected_hdr, root, children, 4, detail, null, null, \"Text(text=$/view/selected/summary)\""
+    ]
+    lines.join("\n")
+
+pub fn office_planner_board_regions_sdn_v1() -> text:
+    val lines: [text] = [
+        "policy:",
+        "    id: office_planner_board_policy",
+        "    schema_version: 1",
+        "    revision: 1",
+        "    default: deny",
+        "    publisher: ide_office_a2ui_views",
+        "regions:",
+        "    workspace:",
+        "        parent: null",
+        "        ceiling: [discover, read, subscribe, invoke, compose]",
+        "    board:",
+        "        parent: workspace",
+        "        ceiling: [read, subscribe, invoke]",
+        "    detail:",
+        "        parent: workspace",
+        "        ceiling: [read, subscribe]"
+    ]
+    lines.join("\n")
+
+pub fn office_planner_board_authority_policy() -> Result<AuthorityPolicy, text>:
+    _office_build_default_deny_policy(
+        "office_planner_board_policy",
+        office_planner_board_regions_sdn_v1(),
+        [
+            ResourcePolicyRule(
+                resource_id: "office.planner.tasks",
+                operations: [AppOpKind.Read, AppOpKind.Subscribe],
+                regions: ["board", "detail"],
+                named_query_use_fields: ["key", "label", "summary"],
+                dynamic_query_fields: ["key", "label", "summary"],
+                release_fields: ["key", "label", "summary"],
+                release_audiences: [ReleaseAudience.HumanSurface]
+            )
+        ],
+        [
+            OperationPolicyRule(
+                operation_id: "office_planner.refresh",
+                operations: [AppOpKind.Invoke],
+                regions: ["board"],
+                requires_activation: false,
+                input_mode: "",
+                payload_release: ReleaseAudience.HumanSurface
+            ),
+            OperationPolicyRule(
+                operation_id: "office_planner.select",
+                operations: [AppOpKind.Invoke],
+                regions: ["board"],
+                requires_activation: false,
+                input_mode: "",
+                payload_release: ReleaseAudience.HumanSurface
+            )
+        ]
+    )
+
+pub fn office_planner_board_app_interface() -> Result<AppInterfaceRegistry, text>:
+    val draft = DraftContract(
+        owner: "authenticated_surface",
+        writable_paths: ["/draft/filter"],
+        protected_paths: [],
+        max_bytes_per_field: 4096
+    )
+    var reg = AppInterfaceRegistry.new("office.planner.board.ui", OFFICE_A2UI_EXTENSION_ID, draft)
+    reg.register_resource(ResourceDescriptor(
+        id: "office.planner.tasks",
+        schema_version: 1,
+        owner_provider: "app.office.planner",
+        key_field: "key",
+        fields: [
+            AppFieldSchema(name: "key", type_name: "text", required: true, max_bytes: 128),
+            AppFieldSchema(name: "label", type_name: "text", required: true, max_bytes: 256),
+            AppFieldSchema(name: "summary", type_name: "text", required: true, max_bytes: 512)
+        ],
+        permitted_ops: [AppOpKind.Read, AppOpKind.Subscribe]
+    ))?
+    reg.register_query(QueryDescriptor(
+        id: "office.planner.tasks_view",
+        sources: ["office.planner.tasks"],
+        optional_sources: [],
+        region: "board",
+        release_audience: ReleaseAudience.HumanSurface,
+        destination_path: "/view/tasks",
+        max_rows: 100,
+        max_work_steps: 4096
+    ))?
+    reg.register_command(CommandDescriptor(
+        id: "office_planner.refresh",
+        op_kind: AppOpKind.Invoke,
+        region: "board",
+        arg_fields: [AppFieldSchema(name: "filter", type_name: "text", required: false, max_bytes: 256)],
+        requires_user_activation: false,
+        payload_release: ReleaseAudience.HumanSurface
+    ))?
+    reg.register_command(CommandDescriptor(
+        id: "office_planner.select",
+        op_kind: AppOpKind.Invoke,
+        region: "board",
+        arg_fields: [AppFieldSchema(name: "key", type_name: "text", required: true, max_bytes: 256)],
+        requires_user_activation: false,
+        payload_release: ReleaseAudience.HumanSurface
+    ))?
+    Ok(reg)
+
+pub fn office_planner_board_handler(action_name: text, args: [A2uiObjectEntry], _now_ms: i64) -> Result<text, text>:
+    if action_name == "office_planner.refresh":
+        app_schema_validate_args([AppFieldSchema(name: "filter", type_name: "text", required: false, max_bytes: 256)], args)?
+        return Ok("office_planner.refresh:" + _office_a2ui_arg_text(args, "filter"))
+    if action_name == "office_planner.select":
+        app_schema_validate_args([AppFieldSchema(name: "key", type_name: "text", required: true, max_bytes: 256)], args)?
+        return Ok("office_planner.select:" + _office_a2ui_arg_text(args, "key"))
+    Err("unknown_office_planner_action:" + action_name)
+
+# ============================================================================
+# 2. Notes Explorer (`a2ui:office.notes.explorer`)
+# ============================================================================
+
+pub fn office_notes_explorer_screen_sdn_v1() -> text:
+    val lines: [text] = [
+        "|id, parent, slot, order, region, repeat, key, expression|",
+        "root, null, null, 0, workspace, null, null, \"Column()\"",
+        "title, root, children, 0, workspace, null, null, \"Text(text=\\\"Office Notes Explorer\\\")\"",
+        "status, root, children, 1, workspace, null, null, \"Text(text=$/view/status/summary)\"",
+        "toolbar, root, children, 2, notes, null, null, \"Row()\"",
+        "search_input, toolbar, children, 0, notes, null, null, \"TextField(label=\\\"Search Notes\\\", value=$/draft/query)\"",
+        "refresh_btn, toolbar, children, 1, notes, null, null, \"Button(action=Event(\\\"office_notes.refresh\\\", context=" + r"{filter: $/draft/query}" + "))\"",
+        "refresh_lbl, refresh_btn, child, 0, notes, null, null, \"Text(text=\\\"Refresh\\\")\"",
+        "pages, root, children, 3, notes, null, null, \"List()\"",
+        "page_row, pages, children, 0, notes, \"/view/pages\", key, \"Column()\"",
+        "page_btn, page_row, children, 0, notes, null, null, \"Button(action=Event(\\\"office_notes.select\\\", context=" + r"{key: $key}" + "))\"",
+        "page_lbl, page_btn, child, 0, notes, null, null, \"Text(text=$label)\"",
+        "page_meta, page_row, children, 1, notes, null, null, \"Text(text=$summary, variant=\\\"caption\\\")\"",
+        "selected_hdr, root, children, 4, detail, null, null, \"Text(text=$/view/selected/summary)\""
+    ]
+    lines.join("\n")
+
+pub fn office_notes_explorer_regions_sdn_v1() -> text:
+    val lines: [text] = [
+        "policy:",
+        "    id: office_notes_explorer_policy",
+        "    schema_version: 1",
+        "    revision: 1",
+        "    default: deny",
+        "    publisher: ide_office_a2ui_views",
+        "regions:",
+        "    workspace:",
+        "        parent: null",
+        "        ceiling: [discover, read, subscribe, invoke, compose]",
+        "    notes:",
+        "        parent: workspace",
+        "        ceiling: [read, subscribe, invoke]",
+        "    detail:",
+        "        parent: workspace",
+        "        ceiling: [read, subscribe]"
+    ]
+    lines.join("\n")
+
+pub fn office_notes_explorer_authority_policy() -> Result<AuthorityPolicy, text>:
+    _office_build_default_deny_policy(
+        "office_notes_explorer_policy",
+        office_notes_explorer_regions_sdn_v1(),
+        [
+            ResourcePolicyRule(
+                resource_id: "office.notes.pages",
+                operations: [AppOpKind.Read, AppOpKind.Subscribe],
+                regions: ["notes", "detail"],
+                named_query_use_fields: ["key", "label", "summary"],
+                dynamic_query_fields: ["key", "label", "summary"],
+                release_fields: ["key", "label", "summary"],
+                release_audiences: [ReleaseAudience.HumanSurface]
+            )
+        ],
+        [
+            OperationPolicyRule(
+                operation_id: "office_notes.refresh",
+                operations: [AppOpKind.Invoke],
+                regions: ["notes"],
+                requires_activation: false,
+                input_mode: "",
+                payload_release: ReleaseAudience.HumanSurface
+            ),
+            OperationPolicyRule(
+                operation_id: "office_notes.select",
+                operations: [AppOpKind.Invoke],
+                regions: ["notes"],
+                requires_activation: false,
+                input_mode: "",
+                payload_release: ReleaseAudience.HumanSurface
+            )
+        ]
+    )
+
+pub fn office_notes_explorer_app_interface() -> Result<AppInterfaceRegistry, text>:
+    val draft = DraftContract(
+        owner: "authenticated_surface",
+        writable_paths: ["/draft/query"],
+        protected_paths: [],
+        max_bytes_per_field: 4096
+    )
+    var reg = AppInterfaceRegistry.new("office.notes.explorer.ui", OFFICE_A2UI_EXTENSION_ID, draft)
+    reg.register_resource(ResourceDescriptor(
+        id: "office.notes.pages",
+        schema_version: 1,
+        owner_provider: "app.office.notes",
+        key_field: "key",
+        fields: [
+            AppFieldSchema(name: "key", type_name: "text", required: true, max_bytes: 128),
+            AppFieldSchema(name: "label", type_name: "text", required: true, max_bytes: 256),
+            AppFieldSchema(name: "summary", type_name: "text", required: true, max_bytes: 512)
+        ],
+        permitted_ops: [AppOpKind.Read, AppOpKind.Subscribe]
+    ))?
+    reg.register_query(QueryDescriptor(
+        id: "office.notes.pages_view",
+        sources: ["office.notes.pages"],
+        optional_sources: [],
+        region: "notes",
+        release_audience: ReleaseAudience.HumanSurface,
+        destination_path: "/view/pages",
+        max_rows: 100,
+        max_work_steps: 4096
+    ))?
+    reg.register_command(CommandDescriptor(
+        id: "office_notes.refresh",
+        op_kind: AppOpKind.Invoke,
+        region: "notes",
+        arg_fields: [AppFieldSchema(name: "filter", type_name: "text", required: false, max_bytes: 256)],
+        requires_user_activation: false,
+        payload_release: ReleaseAudience.HumanSurface
+    ))?
+    reg.register_command(CommandDescriptor(
+        id: "office_notes.select",
+        op_kind: AppOpKind.Invoke,
+        region: "notes",
+        arg_fields: [AppFieldSchema(name: "key", type_name: "text", required: true, max_bytes: 256)],
+        requires_user_activation: false,
+        payload_release: ReleaseAudience.HumanSurface
+    ))?
+    Ok(reg)
+
+pub fn office_notes_explorer_handler(action_name: text, args: [A2uiObjectEntry], _now_ms: i64) -> Result<text, text>:
+    if action_name == "office_notes.refresh":
+        app_schema_validate_args([AppFieldSchema(name: "filter", type_name: "text", required: false, max_bytes: 256)], args)?
+        return Ok("office_notes.refresh:" + _office_a2ui_arg_text(args, "filter"))
+    if action_name == "office_notes.select":
+        app_schema_validate_args([AppFieldSchema(name: "key", type_name: "text", required: true, max_bytes: 256)], args)?
+        return Ok("office_notes.select:" + _office_a2ui_arg_text(args, "key"))
+    Err("unknown_office_notes_action:" + action_name)
+
+# ============================================================================
+# 3. Document Outline (`a2ui:office.document.outline`)
+# ============================================================================
+
+pub fn office_document_outline_screen_sdn_v1() -> text:
+    val lines: [text] = [
+        "|id, parent, slot, order, region, repeat, key, expression|",
+        "root, null, null, 0, workspace, null, null, \"Column()\"",
+        "title, root, children, 0, workspace, null, null, \"Text(text=\\\"Office Document Outline\\\")\"",
+        "status, root, children, 1, workspace, null, null, \"Text(text=$/view/status/summary)\"",
+        "toolbar, root, children, 2, outline, null, null, \"Row()\"",
+        "filter_input, toolbar, children, 0, outline, null, null, \"TextField(label=\\\"Filter Headings\\\", value=$/draft/filter)\"",
+        "refresh_btn, toolbar, children, 1, outline, null, null, \"Button(action=Event(\\\"office_outline.refresh\\\", context=" + r"{filter: $/draft/filter}" + "))\"",
+        "refresh_lbl, refresh_btn, child, 0, outline, null, null, \"Text(text=\\\"Refresh\\\")\"",
+        "headings, root, children, 3, outline, null, null, \"List()\"",
+        "heading_row, headings, children, 0, outline, \"/view/headings\", key, \"Column()\"",
+        "heading_btn, heading_row, children, 0, outline, null, null, \"Button(action=Event(\\\"office_outline.select\\\", context=" + r"{key: $key}" + "))\"",
+        "heading_lbl, heading_btn, child, 0, outline, null, null, \"Text(text=$label)\"",
+        "heading_meta, heading_row, children, 1, outline, null, null, \"Text(text=$summary, variant=\\\"caption\\\")\"",
+        "selected_hdr, root, children, 4, detail, null, null, \"Text(text=$/view/selected/summary)\""
+    ]
+    lines.join("\n")
+
+pub fn office_document_outline_regions_sdn_v1() -> text:
+    val lines: [text] = [
+        "policy:",
+        "    id: office_document_outline_policy",
+        "    schema_version: 1",
+        "    revision: 1",
+        "    default: deny",
+        "    publisher: ide_office_a2ui_views",
+        "regions:",
+        "    workspace:",
+        "        parent: null",
+        "        ceiling: [discover, read, subscribe, invoke, compose]",
+        "    outline:",
+        "        parent: workspace",
+        "        ceiling: [read, subscribe, invoke]",
+        "    detail:",
+        "        parent: workspace",
+        "        ceiling: [read, subscribe]"
+    ]
+    lines.join("\n")
+
+pub fn office_document_outline_authority_policy() -> Result<AuthorityPolicy, text>:
+    _office_build_default_deny_policy(
+        "office_document_outline_policy",
+        office_document_outline_regions_sdn_v1(),
+        [
+            ResourcePolicyRule(
+                resource_id: "office.document.headings",
+                operations: [AppOpKind.Read, AppOpKind.Subscribe],
+                regions: ["outline", "detail"],
+                named_query_use_fields: ["key", "label", "summary"],
+                dynamic_query_fields: ["key", "label", "summary"],
+                release_fields: ["key", "label", "summary"],
+                release_audiences: [ReleaseAudience.HumanSurface]
+            )
+        ],
+        [
+            OperationPolicyRule(
+                operation_id: "office_outline.refresh",
+                operations: [AppOpKind.Invoke],
+                regions: ["outline"],
+                requires_activation: false,
+                input_mode: "",
+                payload_release: ReleaseAudience.HumanSurface
+            ),
+            OperationPolicyRule(
+                operation_id: "office_outline.select",
+                operations: [AppOpKind.Invoke],
+                regions: ["outline"],
+                requires_activation: false,
+                input_mode: "",
+                payload_release: ReleaseAudience.HumanSurface
+            )
+        ]
+    )
+
+pub fn office_document_outline_app_interface() -> Result<AppInterfaceRegistry, text>:
+    val draft = DraftContract(
+        owner: "authenticated_surface",
+        writable_paths: ["/draft/filter"],
+        protected_paths: [],
+        max_bytes_per_field: 4096
+    )
+    var reg = AppInterfaceRegistry.new("office.document.outline.ui", OFFICE_A2UI_EXTENSION_ID, draft)
+    reg.register_resource(ResourceDescriptor(
+        id: "office.document.headings",
+        schema_version: 1,
+        owner_provider: "app.office.word",
+        key_field: "key",
+        fields: [
+            AppFieldSchema(name: "key", type_name: "text", required: true, max_bytes: 128),
+            AppFieldSchema(name: "label", type_name: "text", required: true, max_bytes: 256),
+            AppFieldSchema(name: "summary", type_name: "text", required: true, max_bytes: 512)
+        ],
+        permitted_ops: [AppOpKind.Read, AppOpKind.Subscribe]
+    ))?
+    reg.register_query(QueryDescriptor(
+        id: "office.document.headings_view",
+        sources: ["office.document.headings"],
+        optional_sources: [],
+        region: "outline",
+        release_audience: ReleaseAudience.HumanSurface,
+        destination_path: "/view/headings",
+        max_rows: 100,
+        max_work_steps: 4096
+    ))?
+    reg.register_command(CommandDescriptor(
+        id: "office_outline.refresh",
+        op_kind: AppOpKind.Invoke,
+        region: "outline",
+        arg_fields: [AppFieldSchema(name: "filter", type_name: "text", required: false, max_bytes: 256)],
+        requires_user_activation: false,
+        payload_release: ReleaseAudience.HumanSurface
+    ))?
+    reg.register_command(CommandDescriptor(
+        id: "office_outline.select",
+        op_kind: AppOpKind.Invoke,
+        region: "outline",
+        arg_fields: [AppFieldSchema(name: "key", type_name: "text", required: true, max_bytes: 256)],
+        requires_user_activation: false,
+        payload_release: ReleaseAudience.HumanSurface
+    ))?
+    Ok(reg)
+
+pub fn office_document_outline_handler(action_name: text, args: [A2uiObjectEntry], _now_ms: i64) -> Result<text, text>:
+    if action_name == "office_outline.refresh":
+        app_schema_validate_args([AppFieldSchema(name: "filter", type_name: "text", required: false, max_bytes: 256)], args)?
+        return Ok("office_outline.refresh:" + _office_a2ui_arg_text(args, "filter"))
+    if action_name == "office_outline.select":
+        app_schema_validate_args([AppFieldSchema(name: "key", type_name: "text", required: true, max_bytes: 256)], args)?
+        return Ok("office_outline.select:" + _office_a2ui_arg_text(args, "key"))
+    Err("unknown_office_outline_action:" + action_name)
+
+# ============================================================================
+# Mount, Sync, and Revision-Cached Render Helpers
+# ============================================================================
+
+pub fn office_a2ui_mount_planner_board(
+    ext_host: ExtensionHost,
+    a2ui_host: IdeA2uiHost,
+    principal_id: text,
+    issuer_secret: text,
+    now_ms: i64
+) -> Result<i64, text>:
+    val policy = office_planner_board_authority_policy()?
+    val reg = office_planner_board_app_interface()?
+    val variant = IdeA2uiHandlerVariant(
+        variant_label: "v1_office",
+        abi_tag: ide_a2ui_builtin_abi_tag(),
+        handler: office_planner_board_handler
+    )
+    ide_a2ui_mount_builtin_view(
+        ext_host,
+        a2ui_host,
+        OFFICE_A2UI_EXTENSION_ID,
+        OFFICE_VIEW_PLANNER_BOARD,
+        principal_id,
+        issuer_secret,
+        policy,
+        reg,
+        office_planner_board_screen_sdn_v1(),
+        variant,
+        now_ms
+    )
+
+pub fn office_a2ui_mount_notes_explorer(
+    ext_host: ExtensionHost,
+    a2ui_host: IdeA2uiHost,
+    principal_id: text,
+    issuer_secret: text,
+    now_ms: i64
+) -> Result<i64, text>:
+    val policy = office_notes_explorer_authority_policy()?
+    val reg = office_notes_explorer_app_interface()?
+    val variant = IdeA2uiHandlerVariant(
+        variant_label: "v1_office",
+        abi_tag: ide_a2ui_builtin_abi_tag(),
+        handler: office_notes_explorer_handler
+    )
+    ide_a2ui_mount_builtin_view(
+        ext_host,
+        a2ui_host,
+        OFFICE_A2UI_EXTENSION_ID,
+        OFFICE_VIEW_NOTES_EXPLORER,
+        principal_id,
+        issuer_secret,
+        policy,
+        reg,
+        office_notes_explorer_screen_sdn_v1(),
+        variant,
+        now_ms
+    )
+
+pub fn office_a2ui_mount_document_outline(
+    ext_host: ExtensionHost,
+    a2ui_host: IdeA2uiHost,
+    principal_id: text,
+    issuer_secret: text,
+    now_ms: i64
+) -> Result<i64, text>:
+    val policy = office_document_outline_authority_policy()?
+    val reg = office_document_outline_app_interface()?
+    val variant = IdeA2uiHandlerVariant(
+        variant_label: "v1_office",
+        abi_tag: ide_a2ui_builtin_abi_tag(),
+        handler: office_document_outline_handler
+    )
+    ide_a2ui_mount_builtin_view(
+        ext_host,
+        a2ui_host,
+        OFFICE_A2UI_EXTENSION_ID,
+        OFFICE_VIEW_DOCUMENT_OUTLINE,
+        principal_id,
+        issuer_secret,
+        policy,
+        reg,
+        office_document_outline_screen_sdn_v1(),
+        variant,
+        now_ms
+    )
+
+pub fn office_a2ui_mount_all(
+    ext_host: ExtensionHost,
+    a2ui_host: IdeA2uiHost,
+    principal_id: text,
+    issuer_secret: text,
+    now_ms: i64
+) -> Result<[i64], text>:
+    val g1 = office_a2ui_mount_planner_board(ext_host, a2ui_host, principal_id, issuer_secret, now_ms)?
+    val g2 = office_a2ui_mount_notes_explorer(ext_host, a2ui_host, principal_id, issuer_secret, now_ms + 1)?
+    val g3 = office_a2ui_mount_document_outline(ext_host, a2ui_host, principal_id, issuer_secret, now_ms + 2)?
+    Ok([g1, g2, g3])
+
+pub fn office_a2ui_sync_planner_tasks(
+    a2ui_host: IdeA2uiHost,
+    board_title: text,
+    task_titles: [text],
+    selected_key: text
+) -> Result<UITree, text>:
+    var order: [text] = []
+    var rows: [KeyedRowRecord] = []
+    var i: i64 = 0
+    while i < task_titles.len():
+        val key = "task_" + i.to_text()
+        order.push(key)
+        rows.push(KeyedRowRecord(
+            key: key,
+            fields: [
+                A2uiObjectEntry(key: "key", value: A2uiValue.Text(value: key)),
+                A2uiObjectEntry(key: "label", value: A2uiValue.Text(value: task_titles[i])),
+                A2uiObjectEntry(key: "summary", value: A2uiValue.Text(value: "board=" + board_title))
+            ]
+        ))
+        i = i + 1
+    val col = KeyedCollectionView(path: "/view/tasks", order: order, rows: rows)
+    a2ui_host.publish_surface_view_data(
+        OFFICE_VIEW_PLANNER_BOARD,
+        "/view/status/summary",
+        A2uiValue.Text(value: board_title + " (" + order.len().to_text() + " tasks)")
+    )?
+    a2ui_host.publish_surface_view_data(
+        OFFICE_VIEW_PLANNER_BOARD,
+        "/view/selected/summary",
+        A2uiValue.Text(value: if selected_key != "": "selected: " + selected_key else: "selected: none")
+    )?
+    val _p = _publish_collection(a2ui_host, OFFICE_VIEW_PLANNER_BOARD, col)?
+    a2ui_host.sync_surface_collections(OFFICE_VIEW_PLANNER_BOARD, [col])
+
+pub fn office_a2ui_sync_notes_pages(
+    a2ui_host: IdeA2uiHost,
+    notebook_name: text,
+    page_titles: [text],
+    selected_key: text
+) -> Result<UITree, text>:
+    var order: [text] = []
+    var rows: [KeyedRowRecord] = []
+    var i: i64 = 0
+    while i < page_titles.len():
+        val key = "page_" + i.to_text()
+        order.push(key)
+        rows.push(KeyedRowRecord(
+            key: key,
+            fields: [
+                A2uiObjectEntry(key: "key", value: A2uiValue.Text(value: key)),
+                A2uiObjectEntry(key: "label", value: A2uiValue.Text(value: page_titles[i])),
+                A2uiObjectEntry(key: "summary", value: A2uiValue.Text(value: "notebook=" + notebook_name))
+            ]
+        ))
+        i = i + 1
+    val col = KeyedCollectionView(path: "/view/pages", order: order, rows: rows)
+    a2ui_host.publish_surface_view_data(
+        OFFICE_VIEW_NOTES_EXPLORER,
+        "/view/status/summary",
+        A2uiValue.Text(value: notebook_name + " (" + order.len().to_text() + " pages)")
+    )?
+    a2ui_host.publish_surface_view_data(
+        OFFICE_VIEW_NOTES_EXPLORER,
+        "/view/selected/summary",
+        A2uiValue.Text(value: if selected_key != "": "selected: " + selected_key else: "selected: none")
+    )?
+    val _p = _publish_collection(a2ui_host, OFFICE_VIEW_NOTES_EXPLORER, col)?
+    a2ui_host.sync_surface_collections(OFFICE_VIEW_NOTES_EXPLORER, [col])
+
+pub fn office_a2ui_sync_document_outline(
+    a2ui_host: IdeA2uiHost,
+    path: text,
+    headings: [text],
+    selected_key: text
+) -> Result<UITree, text>:
+    val summary = office_ide_open_summary(path)
+    var order: [text] = []
+    var rows: [KeyedRowRecord] = []
+    var i: i64 = 0
+    while i < headings.len():
+        val key = "h_" + i.to_text()
+        order.push(key)
+        rows.push(KeyedRowRecord(
+            key: key,
+            fields: [
+                A2uiObjectEntry(key: "key", value: A2uiValue.Text(value: key)),
+                A2uiObjectEntry(key: "label", value: A2uiValue.Text(value: headings[i])),
+                A2uiObjectEntry(key: "summary", value: A2uiValue.Text(value: summary.app_id + " / ." + summary.extension))
+            ]
+        ))
+        i = i + 1
+    val col = KeyedCollectionView(path: "/view/headings", order: order, rows: rows)
+    a2ui_host.publish_surface_view_data(
+        OFFICE_VIEW_DOCUMENT_OUTLINE,
+        "/view/status/summary",
+        A2uiValue.Text(value: summary.summary_line)
+    )?
+    a2ui_host.publish_surface_view_data(
+        OFFICE_VIEW_DOCUMENT_OUTLINE,
+        "/view/selected/summary",
+        A2uiValue.Text(value: if selected_key != "": "selected: " + selected_key else: "selected: none")
+    )?
+    val _p = _publish_collection(a2ui_host, OFFICE_VIEW_DOCUMENT_OUTLINE, col)?
+    a2ui_host.sync_surface_collections(OFFICE_VIEW_DOCUMENT_OUTLINE, [col])
+
+pub fn office_a2ui_render_panel_cached(
+    a2ui_host: IdeA2uiHost,
+    cache: IdeA2uiHtmlCache,
+    panel_id: text
+) -> text:
+    ide_a2ui_render_panel_html_cached(a2ui_host, cache, panel_id)
+
+export OFFICE_A2UI_EXTENSION_ID
+export OFFICE_PANEL_PLANNER_BOARD, OFFICE_PANEL_NOTES_EXPLORER, OFFICE_PANEL_DOCUMENT_OUTLINE
+export OFFICE_VIEW_PLANNER_BOARD, OFFICE_VIEW_NOTES_EXPLORER, OFFICE_VIEW_DOCUMENT_OUTLINE
+export office_a2ui_extension_manifest, office_a2ui_register_extension
+export office_planner_board_screen_sdn_v1, office_planner_board_regions_sdn_v1
+export office_planner_board_authority_policy, office_planner_board_app_interface, office_planner_board_handler
+export office_notes_explorer_screen_sdn_v1, office_notes_explorer_regions_sdn_v1
+export office_notes_explorer_authority_policy, office_notes_explorer_app_interface, office_notes_explorer_handler
+export office_document_outline_screen_sdn_v1, office_document_outline_regions_sdn_v1
+export office_document_outline_authority_policy, office_document_outline_app_interface, office_document_outline_handler
+export office_a2ui_mount_planner_board, office_a2ui_mount_notes_explorer, office_a2ui_mount_document_outline
+export office_a2ui_mount_all
+export office_a2ui_sync_planner_tasks, office_a2ui_sync_notes_pages, office_a2ui_sync_document_outline
+export office_a2ui_render_panel_cached
