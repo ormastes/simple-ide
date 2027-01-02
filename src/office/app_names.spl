@@ -1,0 +1,6 @@
+pub fn office_app_name(name: text) -> text:
+    """Resolve public aliases to the name used by the shared Office apps."""
+    match name:
+        "writer": "word"
+        "calc": "sheets"
+        _: name

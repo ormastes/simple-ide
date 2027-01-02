@@ -1,6 +1,7 @@
 # `--mode=` for the apps other than Calc, which has its own parser. A mode an
 # app does not have is an error with its own exit status, never ignored.
 
+use app.office.app_names.{office_app_name}
 use app.office.calc_cli_options.{has_mode}
 
 pub struct AppMode:
@@ -57,7 +58,7 @@ pub fn app_operation(app: text, operation: [text]) -> Result<[text], text>:
         return Ok(operation)
     var out: [text] = [operation[0]]
     if operation.len() < 2 or not ["word", "writer", "sheets", "calc", "slides"].contains(operation[1]):
-        out.push(app)
+        out.push(if app == "writer": office_app_name(app) else: app)
     var out_file = ""
     var i = 1
     while i < operation.len():
@@ -73,7 +74,7 @@ pub fn app_operation(app: text, operation: [text]) -> Result<[text], text>:
             i = i + 1
             out_file = operation[i]
         else:
-            out.push(arg)
+            out.push(if i == 1 and arg == "writer" and ["word", "writer", "sheets", "calc", "slides"].contains(operation[1]): office_app_name(arg) else: arg)
         i = i + 1
     if out_file != "":
         out.push(out_file)

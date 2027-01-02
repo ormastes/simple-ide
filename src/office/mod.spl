@@ -2,6 +2,7 @@
 #
 # Canonical entry point for the office suite CLI command.
 
+use app.office.app_names.{office_app_name}
 use std.sffi.cli (cli_get_args)
 use app.office.launcher.{build_launcher_ui}
 use app.office.convert.{run_convert_command}
@@ -152,7 +153,7 @@ fn _run_app_mode(args: [text]) -> i32:
                     case Err(message):
                         print "Error: {message}"
                         return 1
-            return run_office_native_gui(args[0], chosen.rest)
+            return run_office_native_gui(office_app_name(args[0]), chosen.rest)
 
 # @allow(primitive_api): CLI/GUI entrypoint returns POSIX i32 exit code
 pub fn run_office(args: [text]) -> i32:
@@ -162,7 +163,7 @@ pub fn run_office(args: [text]) -> i32:
         return _run_app_mode(args)
     if cmd == "sheets" and has_mode(args):
         return run_office_calc(args)
-    match cmd:
+    match (if cmd == "writer": office_app_name(cmd) else: cmd):
         "launcher" =>
             if _office_has_native_gui_flag(args):
                 return run_office_native_gui("launcher", args)
@@ -178,15 +179,6 @@ pub fn run_office(args: [text]) -> i32:
                 return run_office_native_gui("word", args)
             if _office_has_gui_flag(args):
                 return _run_office_engine2d_gui_command("word", args)
-            val app = WordApp.new()
-            val ui = app.build_ui()
-            print "Simple Word loaded (root={ui.root_id}, words={app.word_count()}, modified={app.modified})"
-            return 0
-        "writer" =>
-            if _office_has_native_gui_flag(args):
-                return run_office_native_gui("writer", args)
-            if _office_has_gui_flag(args):
-                return _run_office_engine2d_gui_command("writer", args)
             val app = WordApp.new()
             val ui = app.build_ui()
             print "Simple Word loaded (root={ui.root_id}, words={app.word_count()}, modified={app.modified})"
@@ -298,7 +290,7 @@ fn _run_open_command(args: [text]) -> i32:
     if args.len() < 3:
         print "Usage: simple office open <word|sheets|slides> <in-file> [out.html]"
         return 1
-    val surface = args[1]
+    val surface = office_app_name(args[1])
     val in_path = args[2]
     if not file_exists(in_path):
         print "office-open: rejected (missing-file: {in_path})"
