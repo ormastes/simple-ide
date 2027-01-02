@@ -12,7 +12,7 @@
 
 use std.common.fs.host_path.{host_path_is_absolute}
 use std.nogc_sync_mut.io_runtime.{env_get_or, platform_name, process_run_bounded}
-use std.nogc_sync_mut.io.file_ops.{file_exists, file_delete, secure_temp_dir_raw}
+use std.nogc_sync_mut.io.file_ops.{secure_temp_dir_raw}
 use std.nogc_sync_mut.sffi.io.{dir_remove}
 use std.editor.core.session.{EditSession}
 use std.editor.extensions.host.{ExtensionHost}
@@ -132,8 +132,9 @@ fn _scn_read(path: text, state: ViewState) -> Result<Shown3, text>:
         match load_scene(output):
             case Ok(scene): result = show_scene(scene, state)
             case Err(why): result = Err(why)
-    if file_exists(output): file_delete(output)
-    dir_remove(folder, false)
+    # The provider can leave a staged file on failure or timeout. Only
+    # remove the private directory allocated for this invocation.
+    dir_remove(folder, true)
     result
 
 fn _scn_lease(host: ExtensionHost, path: text) -> Result<ViewportLease, ViewportRefusal>:
