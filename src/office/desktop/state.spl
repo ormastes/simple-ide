@@ -4,6 +4,7 @@
 # caret is in, selection, insertion, deletion, undo and redo. Functions take a
 # state and return the next one, so the same code runs interpreted and native.
 
+use app.office.app_names.{office_app_name}
 use app.office.desktop.ui.{UiHit}
 use app.office.desktop.word_model.{WordDoc, word_from_document, word_splice, word_style_at, word_put_styles}
 use app.office.desktop.samples.{sample_document, sample_workbook_sheets, sample_deck, sample_project}
@@ -165,10 +166,9 @@ pub fn app_slot(app: text) -> i64:
     -1
 
 pub fn office_canonical(name: text) -> text:
-    match name:
-        "writer" => "word"
-        "calc" => "sheets"
-        "word", "sheets", "slides", "mail", "planner", "counter" => name
+    val canonical = office_app_name(name)
+    match canonical:
+        "word", "sheets", "slides", "mail", "planner", "counter" => canonical
         _ => "launcher"
 
 pub fn office_title(app: text) -> text:

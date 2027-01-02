@@ -44,3 +44,7 @@ describe "Office app modes":
         expect(operated("word", "convert in.docx --out=")).to_equal("--out requires a value")
         expect(operated("word", "stats a.md")).to_equal("stats a.md")
         expect(operated("word", "render suite")).to_equal("render suite")
+
+    it "routes Writer CLI operations through Word":
+        expect(operated("writer", "open a.docx")).to_equal("open word a.docx")
+        expect(operated("word", "open writer a.docx")).to_equal("open word a.docx")

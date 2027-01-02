@@ -30,6 +30,7 @@
 # line to print. Remaining work: root-cause the full-binary slowdown and
 # restore full theme CSS here.
 
+use app.office.app_names.{office_app_name}
 use common.ui.widget.{UITree, WidgetNode, UIState, UIEvent, WidgetRect}
 use common.ui.state.{init_state}
 use common.ui.event.{process_event}
@@ -77,17 +78,13 @@ fn office_gui_frame_height() -> i32:
 
 fn office_gui_build_tree(app_name: text) -> UITree:
     """Build the named office app's UITree."""
-    match app_name:
+    match office_app_name(app_name):
         "launcher" =>
             val recent = RecentFileStore.new(20).get_recent(6)
             return build_launcher_ui(recent)
         "word" =>
             return WordApp.new().build_ui()
-        "writer" =>
-            return WordApp.new().build_ui()
         "sheets" =>
-            return SheetsApp.new().build_ui()
-        "calc" =>
             return SheetsApp.new().build_ui()
         "slides" =>
             return SlidesApp.new().build_ui()
@@ -2266,13 +2263,6 @@ fn _office_draw_text(eng: Engine2D, sfnt_path: text, x: i32, y: i32, txt: text, 
     else:
         eng.draw_text(x, y, txt, color, size_px)
 
-fn _office_canonical_app(app_name: text) -> text:
-    if app_name == "writer":
-        return "word"
-    if app_name == "calc":
-        return "sheets"
-    app_name
-
 fn _office_accent_color(canonical: text) -> u32:
     match canonical:
         "word" => rgb(37, 99, 235)
@@ -2495,7 +2485,7 @@ fn office_gui_render_engine2d_frame(app_name: text, w: i32, h: i32, backend: tex
     val rw = if w < 640: 640 else: w
     val rh = if h < 420: 420 else: h
     val tree = office_gui_build_tree(app_name)
-    val canonical = _office_canonical_app(app_name)
+    val canonical = office_app_name(app_name)
     val accent = _office_accent_color(canonical)
     val title = _office_title_for(canonical)
 

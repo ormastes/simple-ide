@@ -12,6 +12,7 @@ render_html_tree -> office_gui_minimal_css -> the production
 simple_web_engine2d_render_html_pixels entry) — real pixels, same path.
 """
 
+use app.office.app_names.{office_app_name}
 use app.office.launcher.{build_launcher_ui}
 use common.office.file_ops.{RecentFileStore}
 use app.office.word.word_app.{WordApp}
@@ -31,16 +32,12 @@ val OFFICE_GUI_APP_H: i32 = 64
 
 fn office_gui_launcher_tree(name: text) -> UITree:
     """Build the named launcher app's UITree."""
-    match name:
+    match office_app_name(name):
         "launcher" =>
             return build_launcher_ui(RecentFileStore.new(20).get_recent(6))
         "word" =>
             return WordApp.new().build_ui()
-        "writer" =>
-            return WordApp.new().build_ui()
         "sheets" =>
-            return SheetsApp.new().build_ui()
-        "calc" =>
             return SheetsApp.new().build_ui()
         "slides" =>
             return SlidesApp.new().build_ui()

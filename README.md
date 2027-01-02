@@ -32,6 +32,11 @@ simple compile src/office/counter.spl --format=smf
 
 Entry points: `src/ide/main.spl` (IDE) and `src/office/mod.spl` (office suite), as declared in `package.sdn`.
 
+Use `simple office word` to launch Word. Existing `simple office writer`
+commands remain valid aliases for the same editor and CLI operations.
+The desktop-only launcher at `src/office/desktop/main.spl` starts the native
+Office UI without loading the suite CLI.
+
 To build the office suite as a Mac app that runs without the compiler:
 
 ```bash
