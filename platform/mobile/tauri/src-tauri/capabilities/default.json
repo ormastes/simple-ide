@@ -1,6 +1,0 @@
-{
-  "identifier": "default",
-  "description": "The page may only call the commands of this app; files are opened by Rust after a system picker",
-  "windows": ["main"],
-  "permissions": ["core:default"]
-}

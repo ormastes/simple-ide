@@ -45,6 +45,8 @@ runs:
           tools/electron-shell
         persist-credentials: false
 
+    - uses: ./.github/actions/office-dependency
+
     # Files of this repository win over the shared ones. src/app/editor and
     # src/app/game only add files that the stdlib or a spec imports.
     - name: Place the stdlib and shared app modules

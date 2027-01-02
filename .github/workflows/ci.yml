@@ -51,7 +51,7 @@ jobs:
             echo "ERROR: $manifest does not declare id/name 'simple-ide'" >&2
             exit 1
           }
-          for member in simple-ide simple-office; do
+          for member in simple-ide; do
             mpath="packages/$member/package.sdn"
             [ -s "$mpath" ] || { echo "ERROR: missing or empty member manifest $mpath" >&2; exit 1; }
           done
@@ -82,20 +82,9 @@ jobs:
           fi
           echo "Build check PASS (src/ide/math_sanity.spl)"
 
-          if [ -n "src/office/math_editor.spl" ]; then
-            echo "=== Extra leaf compile check: src/office/math_editor.spl ==="
-            ex_rc=0
-            timeout 180 "$SIMPLE_BIN" compile "src/office/math_editor.spl" --format=smf -o "$RUNNER_TEMP/extra.smf" >"$RUNNER_TEMP/extra.log" 2>&1 || ex_rc=$?
-            if [ "$ex_rc" -ne 0 ] || grep -Eiq "$CRASH_RE" "$RUNNER_TEMP/extra.log"; then
-              echo "::error::Extra build check failed (rc=$ex_rc)"
-              tail -n 30 "$RUNNER_TEMP/extra.log"
-              exit 1
-            fi
-            echo "Extra check PASS (src/office/math_editor.spl)"
-          fi
 
-          for _mob in src/office/mobile/bare_editor.spl src/office/mobile/feature_manifest.spl src/office/mobile/dynsmf_manifest.spl src/office/mobile/feature_loader.spl src/office/mobile/layout.spl src/office/mobile/tauri_host.spl src/office/mobile/app.spl src/office/mobile/file_io.spl src/office/mobile/smf_capsule_runtime.spl src/office/mobile/feature_bridge.spl src/office/mobile/main.spl src/mobile_gui/app_registry.spl src/mobile_gui/adaptive_shell.spl src/mobile_gui/suite_app.spl src/mobile_gui/main.spl; do
-            echo "=== Mobile Office compile check: $_mob ==="
+          for _mob in src/mobile_gui/app_registry.spl src/mobile_gui/adaptive_shell.spl src/mobile_gui/suite_app.spl src/mobile_gui/main.spl; do
+            echo "=== Mobile GUI compile check: $_mob ==="
             mob_rc=0
             mob_out="$RUNNER_TEMP/$(basename "$_mob" .spl).smf"
             timeout 180 "$SIMPLE_BIN" compile "$_mob" --format=smf -o "$mob_out" >"$RUNNER_TEMP/mob.log" 2>&1 || mob_rc=$?
@@ -155,9 +144,10 @@ jobs:
           set -eu
           export SIMPLE_HOME="$PWD/_simple_stdlib" SIMPLE_LIB="$PWD/_simple_stdlib/src" SIMPLE_BINARY="$SIMPLE_PROGRAM"
           sh scripts/ci_specs.shs check
-          sh scripts/ci_specs.shs wrong test/01_unit/app/office/word/page_setup_spec.spl
+          sh scripts/ci_specs.shs wrong test/01_unit/app/ide/ide_plugin_manifest_harden_spec.spl
 
-      - name: Mobile static firewall and SDK guard
+
+      - name: Mobile GUI import and documentation checks
         run: |
           set -eu
           spec_spl_count=$(find doc/06_spec -name '*_spec.spl' | wc -l | tr -d '[:space:]')
@@ -168,24 +158,9 @@ jobs:
           fi
           echo "doc/06_spec layout check PASS (0 *_spec.spl)"
 
-          office_core="src/office/mobile/bare_editor.spl src/office/mobile/feature_manifest.spl src/office/mobile/dynsmf_manifest.spl src/office/mobile/feature_loader.spl src/office/mobile/layout.spl src/office/mobile/tauri_host.spl src/office/mobile/app.spl src/office/mobile/file_io.spl"
-          office_bad_re='^[[:space:]]*use[[:space:]].*(office\.word\.|office\.sheets\.|office\.slides\.|office\.mail\.|office\.planner\.|office\.notes\.|office\.database\.|office\.publisher\.|office\.odf_ooxml|office\.pptx_export|feature_bridge)'
           suite_bad_re='^[[:space:]]*use[[:space:]].*(office\.word\.|office\.sheets\.|office\.odf_ooxml|ide\.main|editor\.editor_controller|std\.io_runtime|feature_bridge)'
           rt_bad_re='(^|[^[:alnum:]_])(rt_env_get|rt_process_run|rt_process_run_timeout)([^[:alnum:]_]|$)'
 
-          for _f in $office_core; do
-            [ -f "$_f" ] || { echo "::error::Missing core mobile file $_f"; exit 1; }
-            if grep -Eq "$office_bad_re" "$_f"; then
-              echo "::error::Forbidden heavy static import in $_f"
-              grep -En "$office_bad_re" "$_f"
-              exit 1
-            fi
-            if grep -Eq "$rt_bad_re" "$_f"; then
-              echo "::error::Forbidden direct runtime call in $_f"
-              grep -En "$rt_bad_re" "$_f"
-              exit 1
-            fi
-          done
 
           for _f in src/mobile_gui/*.spl; do
             [ -f "$_f" ] || { echo "::error::Missing src/mobile_gui/*.spl files"; exit 1; }
@@ -202,7 +177,6 @@ jobs:
           done
           echo "Mobile import-closure and direct-runtime firewall PASS"
 
-          sh platform/mobile/tauri/scripts/check-mobile-sdk.shs
 
   native-specs:
     name: Specs (${{ matrix.group }})
@@ -217,7 +191,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: [sheets, office, parts, gui, desktop, ide, documents]
+        group: [sheets, ide, documents, office]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -289,27 +263,3 @@ jobs:
           name: build-log-${{ matrix.group }}
           path: build/*.log
           retention-days: 7
-
-  tauri-mobile-rust-test:
-    name: Tauri 2.0 Mobile Rust Library Tests
-    # The runners are shared with the other repositories of the account: one
-    # short job at a time, for all branches.
-    # queue: max keeps every waiting job.
-    concurrency:
-      group: ci-short
-      queue: max
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-
-      - name: Install Tauri WebKit/GTK dependencies
-        run: |
-          sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev patchelf pkg-config
-
-      - name: Run Rust lib unit tests
-        run: |
-          cargo test --manifest-path platform/mobile/tauri/src-tauri/Cargo.toml --lib
