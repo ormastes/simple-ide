@@ -15,16 +15,18 @@ def owned_by_office(path):
     return ((parts[:1] == ("src",) and any(part in {"office", "office_cli", "simple-office"} for part in parts[1:]))
             or (parts[:2] == ("platform", "desktop") and parts[-1] in {"word_frame.m", "build-mac-app.shs"})
             or parts[:3] == ("platform", "mobile", "tauri")
-            or (parts[:1] == ("test",) and "office" in parts[1:])
+            or (parts[:1] == ("test",) and ("office" in parts[1:] or parts[-1].startswith("office_")))
             or parts[:3] == ("test", "fixtures", "jit_docx_image_restore"))
 
 
 def main():
+    root = subprocess.check_output(
+        ["git", "rev-parse", "--show-toplevel"], text=True).strip()
     output = subprocess.check_output(
-        ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z"])
+        ["git", "-C", root, "ls-files", "--cached", "--others", "--exclude-standard", "-z"])
     forbidden = sorted(path for raw in output.split(b"\0") if raw
                        for path in [os.fsdecode(raw)]
-                       if owned_by_office(path) and os.path.lexists(path))
+                       if owned_by_office(path) and os.path.lexists(os.path.join(root, path)))
     if forbidden:
         print("Office product files belong in ormastes/simple-office:", file=sys.stderr)
         for path in forbidden:
