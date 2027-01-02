@@ -1,0 +1,19 @@
+name: Office dependency
+description: Load the Office modules used by IDE integration tests and native builds
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@v4
+      with:
+        repository: ormastes/simple-office
+        ref: 119156d26987e4020991e99deb0093bc408ee1c9
+        path: _office_dependency
+        sparse-checkout: src/office
+        persist-credentials: false
+    - shell: bash
+      run: |
+        set -eu
+        dest=_simple_stdlib/src/app
+        mkdir -p "$dest"
+        test ! -e "$dest/office"
+        cp -R _office_dependency/src/office "$dest/office"

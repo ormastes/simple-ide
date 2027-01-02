@@ -2,7 +2,7 @@
 
 # Simple IDE
 
-An IDE, editor and office suite written in [Simple](https://github.com/ormastes/simple).
+An IDE and editor written in [Simple](https://github.com/ormastes/simple).
 
 Part of the [Simple](https://github.com/ormastes/simple) ecosystem ([Simple language](https://github.com/ormastes/simple), [simply](https://github.com/ormastes/simply)).
 
@@ -18,7 +18,6 @@ Requires a Simple toolchain (`simple`) to compile and run the sources.
 - **DAP** - debug adapter protocol (breakpoints, variables, watch; GDB, TRACE32, local)
 - **Test runner** - discovery, execution, coverage, results DB
 - **Markdown viewer/editor**
-- **Office suite** - Word, Sheets, Slides, Mail, Planner
 - **Dashboards** - agent and LLM dashboards
 - **VS Code extension** - under `platform/vscode`
 - Scaffolds: file explorer, console, source control, PDF viewer, Simple viewer, 2D/3D game support
@@ -27,25 +26,17 @@ Requires a Simple toolchain (`simple`) to compile and run the sources.
 
 ```bash
 simple compile src/ide/capabilities.spl --format=smf
-simple compile src/office/counter.spl --format=smf
 ```
 
-Entry points: `src/ide/main.spl` (IDE) and `src/office/mod.spl` (office suite), as declared in `package.sdn`.
-
-To build the office suite as a Mac app that runs without the compiler:
-
-```bash
-SIMPLE_ROOT=<ormastes/simple checkout> SIMPLE_BIN=<simple with native-build> \
-  sh platform/desktop/build-mac-app.shs      # build/desktop/Simple Office.app
-```
+The IDE entry point is `src/ide/main.spl`. Office development belongs in [Simple Office](https://github.com/ormastes/simple-office).
 
 ## Layout
 
 ```
-src/       editor, ide, dap, office, office_cli, dashboard, llm_dashboard,
+src/       editor, ide, dap, dashboard, llm_dashboard,
            file_explorer, console, scm, pdf_viewer, simple_viewer, game, test_runner
-packages/  simple-ide, simple-office package manifests
-platform/  vscode extension, mobile app, Mac desktop app
+packages/  simple-ide package manifest
+platform/  VS Code extension
 scripts/   spec conversion for CI
 test/      01_unit, 02_integration, 03_system
 doc/       research, plans, specs
@@ -66,9 +57,7 @@ simple test test/01_unit
 
 ## Screenshots
 
-| IDE (Liquid Dark) | Office (Aqua Light) |
-|---|---|
-| ![Simple IDE](doc/screenshots/ide_liquid_dark.png) | ![Simple Office](doc/screenshots/office_aqua_light.png) |
+![Simple IDE](doc/screenshots/ide_liquid_dark.png)
 
 ## License
 

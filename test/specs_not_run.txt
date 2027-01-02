@@ -2,8 +2,6 @@
 # scripts/ci_specs.shs fails when a spec is neither run nor listed here, or when
 # a listed one no longer exists.
 platform/vscode/src/test/.spipe_matchers_vscode_lsp_client_spec.spl | unsupported form: `expect a == b` without a matcher
-test/03_system/app/office/feature/office_cli_tui_ui_access_spec.spl | environment: OFFICE_GATE_BINARY must name a compiled evidence gate
-test/03_system/plan_acceptance/office_cli_tui_ui_access_spec.spl | environment: OFFICE_GATE_BINARY must name a compiled evidence gate
 test/02_integration/app/ide/ide_feature_check_integration_spec.spl | environment: runs bin/simple, which this repository does not have
 test/01_unit/app/editor/diagram_draw_spec.spl | compiler: native code of `list.any(\n: n.field.is_none())` crashes, in std editor/services/sdn_graph_layout.spl:29
 test/01_unit/app/editor/diagram_status_escape_spec.spl | not yet run natively
@@ -22,49 +20,6 @@ test/01_unit/app/ide/ide_feature_check_width_spec.spl | not yet run natively
 test/01_unit/app/ide/ide_slides_harden_spec.spl | not yet run natively
 test/01_unit/app/ide/ide_tui_profile_parity_spec.spl | not yet run natively
 test/01_unit/app/ide/studio_profile_spec.spl | not yet run natively
-test/01_unit/app/office/calc_cli_spec.spl | not yet run natively
-test/01_unit/app/office/calc_csv_roundtrip_spec.spl | not yet run natively
-test/01_unit/app/office/calc_slides_lossy_save_spec.spl | not yet run natively
-test/01_unit/app/office/chart_gui_view_spec.spl | not yet run natively
-test/01_unit/app/office/cursor_hidden_row_invariant_spec.spl | not yet run natively
-test/01_unit/app/office/docx_image_restore_jit_spec.spl | not yet run natively
-test/01_unit/app/office/file_formats_spec.spl | not yet run natively
-test/01_unit/app/office/fods_styles_spec.spl | not yet run natively
-test/01_unit/app/office/pivot_gui_view_spec.spl | not yet run natively
-test/01_unit/app/office/plugins_spec.spl | not yet run natively
-test/01_unit/app/office/pocket/pocket_suite_spec.spl | not yet run natively
-test/01_unit/app/office/pptx_export_spec.spl | not yet run natively
-test/01_unit/app/office/pptx_images_spec.spl | not yet run natively
-test/01_unit/app/office/sheets/formula_forecast_pivot_spec.spl | not yet run natively
-test/01_unit/app/office/sheets/formula_trig_spec.spl | not yet run natively
-test/01_unit/app/office/sheets/formula_xlookup_arrays_spec.spl | not yet run natively
-test/01_unit/app/office/sheets/number_format_spec.spl | not yet run natively
-test/01_unit/app/office/sheets/sheet_links_spec.spl | not yet run natively
-test/01_unit/app/office/sheets/sheet_save_atomic_spec.spl | not yet run natively
-test/01_unit/app/office/sheets/sheets_app_hidden_row_nav_spec.spl | not yet run natively
-test/01_unit/app/office/sheets_function_registry_spec.spl | not yet run natively
-test/01_unit/app/office/slide_gui_view_spec.spl | not yet run natively
-test/01_unit/app/office/slide_outline_spec.spl | not yet run natively
-test/01_unit/app/office/slides/html_render_spec.spl | not yet run natively
-test/01_unit/app/office/slides/slides_nav_contract_spec.spl | not yet run natively
-test/01_unit/app/office/slides_layout_registry_spec.spl | not yet run natively
-test/01_unit/app/office/table_utf8_spec.spl | not yet run natively
-test/01_unit/app/office/utf8_preview_spec.spl | not yet run natively
-test/01_unit/app/office/word/combined_styles_spec.spl | not yet run natively
-test/01_unit/app/office/word/markdown_full_spec.spl | not yet run natively
-test/01_unit/app/office/word/nested_lists_spec.spl | not yet run natively
-test/01_unit/app/office/word/table_files_spec.spl | not yet run natively
-test/01_unit/app/office/word_docx_features_spec.spl | not yet run natively
-test/01_unit/app/office/word_docx_revisions_spec.spl | not yet run natively
-test/01_unit/app/office/word_edit_ops_spec.spl | not yet run natively
-test/01_unit/app/office/word_lossy_save_spec.spl | not yet run natively
-test/01_unit/app/office/word_mail_merge_spec.spl | not yet run natively
-test/01_unit/app/office/word_toc_spec.spl | not yet run natively
-test/01_unit/app/office/word_unicode_offsets_spec.spl | not yet run natively
-test/01_unit/app/office/workbook_codec_roundtrip_spec.spl | not yet run natively
-test/01_unit/app/office/xlsx_layout_spec.spl | not yet run natively
-test/01_unit/app/office/xlsx_styles_spec.spl | not yet run natively
-test/01_unit/app/office/zzz_combo_probe_spec.spl | not yet run natively
 test/02_integration/app/ide_a2ui_builtin_views_spec.spl | not yet run natively
 test/02_integration/app/ide_a2ui_shell_loop_spec.spl | not yet run natively
 test/03_system/app/ide/feature/ide_office_plugin_suite_spec.spl | not yet run natively
