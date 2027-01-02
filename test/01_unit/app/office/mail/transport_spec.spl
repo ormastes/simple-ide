@@ -1,6 +1,6 @@
 # Mail over the network: what goes on the wire, what comes back, and what the
 # app does when a server cannot be reached.
-use std.io_runtime.{env_set, file_read, file_read_bytes, file_write, file_delete}
+use std.io_runtime.{dir_create_all, env_set, file_read, file_read_bytes, file_write, file_delete}
 use std.spec
 use app.office.mail.transport.{MailAccount, account_problem, message_text, message_from_wire, mail_date}
 use app.office.mail.attachments.{attachment_path, keep_attachment}
@@ -8,7 +8,7 @@ use app.office.mail.message.{Email, EmailAddress}
 use app.office.desktop.state.{OfficeNativeState, field_get, field_set}
 use app.office.desktop.geometry.{field_shown}
 use app.office.desktop.commands.{run_command, run_mail_job, select_all_of}
-use app.office.desktop.files.{mbox_text, parse_mbox, save_account, load_account, mail_account}
+use app.office.desktop.files.{mbox_text, parse_mbox, open_path, save_account, load_account, mail_account}
 use app.office.gui_native_host.{office_native_state_new, office_native_type}
 
 val CRLF: text = "\r\n"
@@ -83,6 +83,33 @@ describe "Mail transport":
         val eml = "MIME-Version: 1.0\nFrom: =?UTF-8?B?7IOY?= <sam@example.com>\nSubject: =?UTF-8?Q?Caf=C3=A9?=\nContent-Type: multipart/mixed; boundary=q\n\n--q\nContent-Type: text/plain; charset=utf-8\nContent-Transfer-Encoding: quoted-printable\n\nna=C3=AFve\n--q\nContent-Type: text/plain; name=\"t.txt\"\nContent-Transfer-Encoding: base64\n\naGk=\n--q--\n"
         val m = parse_mbox(eml)[0]
         expect([m.from_addr.name, m.subject, m.body, m.attachments[0].filename].join("|")).to_equal("샘|Café|naïve|t.txt")
+
+    it "opens one EML without treating body text as mailbox framing":
+        _ = dir_create_all("build/test_office_home")
+        val path = "build/test_office_home/from-lines.eml"
+        val body = "From Seoul\n>From Kim\n>>From Sam\nSubject: still body text\n\n끝"
+        val raw = "From: sam@example.com\nSubject: One message\n\n" + body
+        val s = office_native_state_new("mail", "software")
+        file_write(path, raw.replace("\n", CRLF))
+        val opened = open_path(s, path)
+        file_delete(path)
+        expect(opened.1).to_equal("")
+        expect(opened.0.emails.len()).to_equal(1)
+        expect(opened.0.emails[0].body).to_equal(body)
+        val mime = parse_mbox("MIME-Version: 1.0\nContent-Type: text/plain; charset=utf-8\n" + raw)
+        expect(mime.len()).to_equal(1)
+        expect(mime[0].body).to_equal(body)
+
+    it "quotes and removes exactly one mboxrd prefix at every depth":
+        val body = "From Seoul\n>From Kim\n>>From Sam\n>>>From Lee\n>>From: unchanged\n>끝"
+        val first = parse_mbox("From: a@example.com\nSubject: First\n\n" + body)[0]
+        val second = parse_mbox("From: b@example.com\nSubject: Second\n\nNext")[0]
+        val box = mbox_text([first, second])
+        expect(box).to_contain("\n>From Seoul\n>>From Kim\n>>>From Sam\n>>>>From Lee\n>>From: unchanged\n>끝\n")
+        val back = parse_mbox(box.replace("\n", CRLF))
+        expect(back.len()).to_equal(2)
+        expect(back[0].body).to_equal(body)
+        expect(back[1].body).to_equal("Next")
 
     it "attaches, forwards, saves and refuses files in the window":
         var s = run_command(office_native_state_new("mail", "software"), "compose").0
