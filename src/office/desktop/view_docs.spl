@@ -318,10 +318,17 @@ pub fn draw_sheets(ui: Ui, s: OfficeNativeState):
                 if s.dlg == "find" and s.focus != "" and shown != "" and ref_str == sess.selected_ref:
                     ui.rect(x, y, w, ROW_H, argb(255, 196, 0, 90))
             x = x + w
-            ui.rect(x - 1, y, 1, ROW_H, grid)
             c = c + 1
         y = y + ROW_H
         r = r + 1
+    # Column edges span the same visible rows regardless of cell contents.
+    val grid_height = y - GRID_Y
+    c = sheet_left(s)
+    x = ROWH_W
+    while x < s.win_w and c <= MAX_COL:
+        x = x + col_width(s, c)
+        ui.rect(x - 1, GRID_Y, 1, grid_height, grid)
+        c = c + 1
     ui.rect(ROWH_W - 1, GRID_Y, 1, bottom - GRID_Y, pal.line)
     draw_grid_selection(ui, s, sel, cc, cr, bottom)
     if editing and cc >= sheet_left(s) and cr >= sheet_top(s):
