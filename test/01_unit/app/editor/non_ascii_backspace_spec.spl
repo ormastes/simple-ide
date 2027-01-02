@@ -1,0 +1,27 @@
+# `len()` counts characters and `slice` counts bytes: Backspace left a broken byte.
+
+use std.spec
+use std.editor.core.session.{EditSession}
+use std.editor.services.command_palette.{palette_new, palette_query}
+use app.editor.editor_controller.{EditorController}
+use app.editor.editor_ctrl_core.{ctrl_dispatch_palette_key}
+use app.editor.editor_keymap_dispatch.{ctrl_handle_command_key}
+
+describe "Backspace with non-ASCII text":
+
+    it "removes one whole character from the command line":
+        expect(ctrl_handle_command_key("\x7f", "w 가나").commandline).to_equal("w 가")
+        expect(ctrl_handle_command_key("\b", "é").commandline).to_equal("")
+        expect(ctrl_handle_command_key("\x7f", "한🛶").commandline).to_equal("한")
+        expect(ctrl_handle_command_key("\x7f", "ab").commandline).to_equal("a")
+        expect(ctrl_handle_command_key("\x7f", "").cancelled).to_equal(true)
+
+    it "removes one whole character from the palette query":
+        val ctrl = EditorController.new(EditSession.new())
+        ctrl.palette_state = palette_new([])
+        for key in ["a", "é", "가", "나"]:
+            ctrl_dispatch_palette_key(ctrl, key)
+        expect(palette_query(ctrl.palette_state)).to_equal("aé가나")
+        for left in ["aé가", "aé", "a", "", ""]:
+            ctrl_dispatch_palette_key(ctrl, "\x7f")
+            expect(palette_query(ctrl.palette_state)).to_equal(left)
