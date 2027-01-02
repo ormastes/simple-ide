@@ -42,9 +42,23 @@ pub struct FormatSpec:
     bg: text
     fg: text
 
-fn default_format_spec() -> FormatSpec:
+var _default_format_spec_cache: [FormatSpec] = []
+
+pub fn default_format_spec() -> FormatSpec:
     """The general/default format: no number format, no styling."""
-    FormatSpec(num_fmt: "", bold: false, bg: "", fg: "")
+    if _default_format_spec_cache.len() == 0:
+        _default_format_spec_cache.push(FormatSpec(num_fmt: "", bold: false, bg: "", fg: ""))
+    _default_format_spec_cache[0]
+
+fn _cf_upper_if_needed(s: text) -> text:
+    var i = 0
+    val n = s.byte_len()
+    while i < n:
+        val b = s.byte_at(i).to_i64()
+        if b >= 97 and b <= 122:
+            return s.upper()
+        i = i + 1
+    s
 
 # =========================================================================
 # Sheet Formats Container
@@ -65,7 +79,7 @@ pub fn formats_set(formats: SheetFormats, cell_a1: text, spec: FormatSpec) -> Sh
     """Set (or replace) the format for one cell. Returns a new SheetFormats;
     aggregates in this language copy on assignment, so callers must use the
     returned container."""
-    val key = cell_a1.upper()
+    val key = _cf_upper_if_needed(cell_a1)
     var keys = formats.keys
     var specs = formats.specs
     var i = 0
@@ -81,14 +95,21 @@ pub fn formats_set(formats: SheetFormats, cell_a1: text, spec: FormatSpec) -> Sh
         specs.push(spec)
     SheetFormats(keys: keys, specs: specs)
 
-pub fn formats_get(formats: SheetFormats, cell_a1: text) -> FormatSpec:
-    """Look up a cell's format, or the general/default spec if unset."""
-    val key = cell_a1.upper()
+pub fn formats_find(formats: SheetFormats, cell_a1: text) -> i64:
+    """Return the index of `cell_a1` in `formats.keys`, or -1 when unset."""
+    val key = _cf_upper_if_needed(cell_a1)
     var i = 0
     while i < formats.keys.len():
         if formats.keys[i] == key:
-            return formats.specs[i]
+            return i
         i = i + 1
+    return -1
+
+pub fn formats_get(formats: SheetFormats, cell_a1: text) -> FormatSpec:
+    """Look up a cell's format, or the general/default spec if unset."""
+    val idx = formats_find(formats, cell_a1)
+    if idx >= 0:
+        return formats.specs[idx]
     default_format_spec()
 
 fn sheet_set_number_format(formats: SheetFormats, cell_a1: text, code: text) -> SheetFormats:

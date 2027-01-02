@@ -17,7 +17,7 @@ use app.office.desktop.commands.{selected_area, word_find_range}
 use app.office.desktop.view_shell.{draw_field}
 use app.office.sheets.spreadsheet.{Sheet}
 use app.office.sheets.cell.{Cell, CellValue, cell_display_text, col_to_letter}
-use app.office.sheets.cell_format.{formats_get, cell_shown, FormatSpec}
+use app.office.sheets.cell_format.{default_format_spec, formats_find, cell_shown, FormatSpec}
 use app.office.sheets.chart.{ChartView, chart_series_from_ranges}
 use app.office.slides.slide.{Slide, SlideElementKind}
 use app.office.slides.deck_format.{table_row_cells, is_table_separator_line}
@@ -222,12 +222,30 @@ fn draw_comments(ui: Ui, w: WordDoc, top: i64, bottom: i64):
 var _grid_names: Dict<i64, text> = {}
 val ROW_NAME: i64 = 998      # beside the columns, which end at MAX_COL
 val ROW_HIT: i64 = 999
+var _empty_shown_cache: [Shown] = []
+
+fn empty_shown() -> Shown:
+    if _empty_shown_cache.len() == 0:
+        _empty_shown_cache.push(Shown(content: "", caret: -1, a: 0, b: 0, u0: 0, u1: 0))
+    _empty_shown_cache[0]
 
 fn grid_name(c: i64, r: i64) -> text:
     val key = r * 1000 + c
     if not _grid_names.contains_key(key):
         _grid_names[key] = if c == ROW_NAME: (r + 1).to_text() elif c == ROW_HIT: "rowhead:" + r.to_text() else: a1(c, r)
     _grid_names[key]
+
+fn col_grid_name(kind: i64, c: i64) -> text:
+    val key = -(kind * 1000 + c + 1)
+    if not _grid_names.contains_key(key):
+        _grid_names[key] = if kind == 0: col_to_letter(c.to_i32()) elif kind == 1: "colhead:" + c.to_text() else: "coledge:" + c.to_text()
+    _grid_names[key]
+
+fn _starts_numeric_char(s: text) -> bool:
+    if s.byte_len() == 0:
+        return false
+    val b = s.byte_at(0).to_i64()
+    (b >= 48 and b <= 57) or b == 45 or b == 36 or b == 46 or b == 40 or b == 43
 
 pub fn draw_sheets(ui: Ui, s: OfficeNativeState):
     val pal = ui.pal
@@ -251,16 +269,20 @@ pub fn draw_sheets(ui: Ui, s: OfficeNativeState):
     ui.round(130, BODY_Y + 4, s.win_w - 138, 26, 5, pal.well)
     ui.frame(130, BODY_Y + 4, s.win_w - 138, 26, 5, if sess.pending_input != "" or s.ime_preedit != "": pal.accent else: pal.line)
     val editing = sess.pending_input != "" or (s.ime_preedit != "" and s.focus == "")
-    val sh = if s.focus == "": shown_active(s) else: Shown(content: sess.pending_input, caret: -1, a: 0, b: 0, u0: 0, u1: 0)
+    var sh = empty_shown()
+    if editing:
+        sh = if s.focus == "": shown_active(s) else: Shown(content: sess.pending_input, caret: -1, a: 0, b: 0, u0: 0, u1: 0)
     val bar_text = if editing: sh.content else: sheet_raw(sheet, sess.selected_ref)
     ui.clip(134, BODY_Y + 4, s.win_w - 146, 26)
-    val fl = flow(bar_text, [], 100000, 13, s.scale, 0, 0)
     if editing:
+        val fl = flow(bar_text, [], 100000, 13, s.scale, 0, 0)
         flow_selection(ui, fl, 140, BODY_Y + 8, sh.a, sh.b, pal.soft)
-    ui.label(140, BODY_Y + 8, 19, bar_text, pal.ink, 13)
-    if editing and sh.caret >= 0:
-        flow_underline(ui, fl, 140, BODY_Y + 8, sh.u0, sh.u1, pal.accent)
-        flow_caret(ui, fl, 140, BODY_Y + 8, sh.caret, pal.ink)
+        ui.label(140, BODY_Y + 8, 19, bar_text, pal.ink, 13)
+        if sh.caret >= 0:
+            flow_underline(ui, fl, 140, BODY_Y + 8, sh.u0, sh.u1, pal.accent)
+            flow_caret(ui, fl, 140, BODY_Y + 8, sh.caret, pal.ink)
+    else:
+        ui.label(140, BODY_Y + 8, 19, bar_text, pal.ink, 13)
     ui.unclip()
     ui.hit("sheet:bar", 130, BODY_Y + 4, s.win_w - 138, 26)
 
@@ -274,10 +296,10 @@ pub fn draw_sheets(ui: Ui, s: OfficeNativeState):
         val on = c >= sel.c0 and c <= sel.c1
         if on:
             ui.rect(x, hy, w, COLH_H, pal.soft)
-        ui.centered(x, hy, w, COLH_H, col_to_letter(c.to_i32()), if on: pal.accent_ink else: pal.dim, 12)
+        ui.centered(x, hy, w, COLH_H, col_grid_name(0, c), if on: pal.accent_ink else: pal.dim, 12)
         ui.rect(x + w - 1, hy, 1, COLH_H, pal.line)
-        ui.hit("colhead:" + c.to_text(), x, hy, w - 4, COLH_H)
-        ui.hit("coledge:" + c.to_text(), x + w - 4, hy, 8, COLH_H)
+        ui.hit(col_grid_name(1, c), x, hy, w - 4, COLH_H)
+        ui.hit(col_grid_name(2, c), x + w - 4, hy, 8, COLH_H)
         x = x + w
         c = c + 1
     ui.rect(0, hy + COLH_H - 1, s.win_w, 1, pal.line)
@@ -307,16 +329,19 @@ pub fn draw_sheets(ui: Ui, s: OfficeNativeState):
             val w = col_width(s, c)
             val ref_str = grid_name(c, r)
             # Most of the grid is empty: nothing to look up or draw there.
-            if sheet.cells.contains_key(ref_str) or fmt.keys.contains(ref_str):
-                val cell = sheet.get_cell(ref_str)
-                val spec = formats_get(fmt, ref_str)
+            val has_cell = sheet.cells.contains_key(ref_str)
+            val fmt_idx = if fmt.keys.len() > 0: formats_find(fmt, ref_str) else: -1
+            if has_cell or fmt_idx >= 0:
+                val spec = if fmt_idx >= 0: fmt.specs[fmt_idx] else: default_format_spec()
                 if spec.bg != "":
                     ui.rect(x, y, w - 1, ROW_H - 1, hex_color(spec.bg, pal.well))
-                val shown = if is_blank_result(cell): "" else: short_number(cell_shown(cell, spec))
-                if shown != "":
-                    draw_cell_text(ui, cell, spec, shown, x, y, w, sheet, c, r)
-                if s.dlg == "find" and s.focus != "" and shown != "" and ref_str == sess.selected_ref:
-                    ui.rect(x, y, w, ROW_H, argb(255, 196, 0, 90))
+                if has_cell:
+                    val cell = sheet.cells[ref_str]
+                    val shown = if is_blank_result(cell): "" else: short_number(cell_shown(cell, spec))
+                    if shown != "":
+                        draw_cell_text(ui, cell, spec, shown, x, y, w, sheet, c, r)
+                    if s.dlg == "find" and s.focus != "" and shown != "" and ref_str == sess.selected_ref:
+                        ui.rect(x, y, w, ROW_H, argb(255, 196, 0, 90))
             x = x + w
             c = c + 1
         y = y + ROW_H
@@ -374,7 +399,7 @@ fn is_blank_result(cell: Cell) -> bool:
 fn draw_cell_text(ui: Ui, cell: Cell, spec: FormatSpec, shown: text, x: i64, y: i64, w: i64, sheet: Sheet, col: i64, row: i64):
     val numeric = match cell.value:
         CellValue.NumberVal(_): true
-        CellValue.FormulaVal(_, _): not shown.starts_with("#") and shown.len() > 0 and "0123456789-$.(+".contains(shown.slice(0, 1))
+        CellValue.FormulaVal(_, _): not shown.starts_with("#") and _starts_numeric_char(shown)
         _: false
     val al = cell.style.align
     val fill = hex_color(spec.bg, ui.pal.well)

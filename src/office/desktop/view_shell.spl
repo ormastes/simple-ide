@@ -59,22 +59,24 @@ pub fn draw_menu_bar(ui: Ui, s: OfficeNativeState):
     ui.app_icon(if s.active_app == "counter": "launcher" else: s.active_app, 12, 8, 24)
     ui.hit("cmd:home", 8, 4, 32, 32)
     val names = menu_names(s.active_app)
+    var x: i64 = 48
     var i: i64 = 0
     while i < names.len():
-        val x = menu_x(ui, s, i)
-        val w = ui.text_w(names[i], 13) + 22
+        val tw = ui.text_w(names[i], 13)
+        val w = tw + 22
         if s.menu_open == i:
             ui.round(x, 7, w, 26, 6, pal.soft)
         elif ui.over(x, 7, w, 26):
             ui.round(x, 7, w, 26, 6, pal.hover)
-        ui.centered(x, 7, w, 26, names[i], pal.ink, 13)
+        ui.label(x + 11, 7, 26, names[i], pal.ink, 13)
         ui.hit("menu:" + i.to_text(), x, 4, w, 32)
+        x = x + w
         i = i + 1
     # The document name, centred when the menus leave room.
     val name = if app_slot(s.active_app) < 0: "Simple Office" elif s.active_app == "mail" and doc_path(s) == "": "Mailbox" else: doc_name(s)
     val shown = ui.fit(name + (if doc_dirty(s): " - Edited" else: ""), 360, 13)
     val nw = ui.text_w(shown, 13)
-    val left = menu_x(ui, s, names.len()) + 20
+    val left = x + 20
     val mid = (s.win_w - nw) / 2
     ui.strong(if mid > left: mid else: left, 0, MENU_H, shown, pal.ink, 13)
     val app = office_title(s.active_app)

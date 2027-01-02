@@ -48,13 +48,14 @@ pub fn status_detail(s: OfficeNativeState) -> text:
             pages.to_text() + (if pages == 1: " page" else: " pages") + "     " + word_count(s.word_text).to_text() + " words     " + s.word_zoom.to_text() + "%"
         "sheets":
             val a = selected_area(s)
-            val st = area_stats(s.sheet_session.sheet, a)
             if a.c0 == a.c1 and a.r0 == a.r1:
                 "Sheet " + (s.sheet_idx + 1).to_text() + " of " + s.sheets.len().to_text()
-            elif st.0 == 0:
-                area_text(a) + "     Count " + st.1.to_text()
             else:
-                area_text(a) + "     Average " + short_num(st.2 / st.0.to_f64()) + "     Count " + st.1.to_text() + "     Sum " + short_num(st.2)
+                val st = area_stats(s.sheet_session.sheet, a)
+                if st.0 == 0:
+                    area_text(a) + "     Count " + st.1.to_text()
+                else:
+                    area_text(a) + "     Average " + short_num(st.2 / st.0.to_f64()) + "     Count " + st.1.to_text() + "     Sum " + short_num(st.2)
         "slides": "Slide " + (s.slide_index + 1).to_text() + " of " + s.deck.len().to_text()
         "mail":
             var n: i64 = 0

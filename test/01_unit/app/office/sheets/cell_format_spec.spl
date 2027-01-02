@@ -23,9 +23,10 @@ use std.spec.step
 use std.spec
 use std.spec.step
 use app.office.sheets.spreadsheet.{Sheet}
+use app.office.sheets.cell.{parse_cell_ref, letter_to_col}
 use app.office.sheets.cell_format.{
     FormatSpec, SheetFormats, default_format_spec, empty_sheet_formats,
-    formats_set, formats_get, format_cell_display, format_cell_css
+    formats_set, formats_find, formats_get, format_cell_display, format_cell_css
 }
 use app.office.sheets.cond_format.{CondRule}
 use app.office.render_adapter.{render_sheet_html_formatted}
@@ -231,3 +232,49 @@ describe "render_sheet_html_formatted: number format + style css + cond-format r
         val formats = empty_sheet_formats()
         val html = render_sheet_html_formatted(sheet, formats, [])
         expect(html).to_contain("<td style=\"border: 1px solid #d0d7de; padding: 6px 12px;\">42</td>")
+
+describe "parse_cell_ref / letter_to_col / formats_find":
+    """ASCII byte-scan parsing and case-insensitive format lookup."""
+
+    it "parses valid mixed-case references and rejects invalid or overflowing ones":
+        # @req REQ-SSPEC-APP
+        step("parses valid mixed-case references and rejects invalid or overflowing ones")
+        val a1 = parse_cell_ref("a1")
+        expect(a1.is_some()).to_equal(true)
+        expect(a1.unwrap().col).to_equal(0)
+        expect(a1.unwrap().row).to_equal(0)
+        val aa10 = parse_cell_ref("AA10")
+        expect(aa10.is_some()).to_equal(true)
+        expect(aa10.unwrap().col).to_equal(26)
+        expect(aa10.unwrap().row).to_equal(9)
+        val z99 = parse_cell_ref("Z99")
+        expect(z99.is_some()).to_equal(true)
+        expect(z99.unwrap().col).to_equal(25)
+        expect(z99.unwrap().row).to_equal(98)
+        expect(parse_cell_ref("").is_some()).to_equal(false)
+        expect(parse_cell_ref("A0").is_some()).to_equal(false)
+        expect(parse_cell_ref("A1B").is_some()).to_equal(false)
+        expect(parse_cell_ref("123").is_some()).to_equal(false)
+        expect(parse_cell_ref("ABC").is_some()).to_equal(false)
+        expect(parse_cell_ref("A1!").is_some()).to_equal(false)
+        expect(parse_cell_ref("é1").is_some()).to_equal(false)
+        expect(parse_cell_ref("A99999999999999999999").is_some()).to_equal(false)
+
+    it "converts column letters case-insensitively and preserves edge returns":
+        # @req REQ-SSPEC-APP
+        step("converts column letters case-insensitively and preserves edge returns")
+        expect(letter_to_col("")).to_equal(-1)
+        expect(letter_to_col("A")).to_equal(0)
+        expect(letter_to_col("z")).to_equal(25)
+        expect(letter_to_col("AA")).to_equal(26)
+        expect(letter_to_col("A!")).to_equal(0)
+
+    it "finds format entries case-insensitively and returns -1 when missing":
+        # @req REQ-SSPEC-APP
+        step("finds format entries case-insensitively and returns -1 when missing")
+        var formats = empty_sheet_formats()
+        formats = formats_set(formats, "A2", FormatSpec(num_fmt: "0.00", bold: false, bg: "", fg: ""))
+        expect(formats_find(formats, "a2")).to_equal(0)
+        expect(formats_find(formats, "A2")).to_equal(0)
+        expect(formats_find(formats, "B2")).to_equal(-1)
+        expect(formats_get(formats, "a2").num_fmt).to_equal("0.00")
