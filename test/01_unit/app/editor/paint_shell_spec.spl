@@ -189,6 +189,15 @@ describe "paint documents in the HTML shell":
         expect(state.ctrl.commandline).to_equal("paint 가나é日")
         file_delete(path)
 
+    it "exports a picture under its whole non-ASCII name":
+        val path = _file("그림")
+        val picture = "paint_shell_spec_그림.png"
+        val state = _command(_html(path), "paint export")
+        expect(state.ctrl.status_msg).to_contain(picture)
+        expect(file_exists(picture)).to_equal(true)
+        file_delete(path)
+        file_delete(picture)
+
 fn _html(path: text) -> GuiShellState:
     var session = EditSession.new()
     session.open_file(path)
