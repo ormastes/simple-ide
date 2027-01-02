@@ -1,0 +1,284 @@
+#![allow(primitive_api)] # IDE Office bridge exposes bounded byte/line counts and preview sizing
+# Simple IDE <-> Simple Office Bridge
+#
+# Narrow IDE-side adapter over the pinned `ormastes/simple-office` dependency
+# (`app.office.*`). Consumes lightweight Office metadata (`file_types`, `plugins`)
+# without duplicating any Office codec or owning any `office/` source directory.
+#
+# Works against the current pinned `simple-office@119156d` AND smoothly picks up
+# newer formats (`pdf`, `hwpx`, `hwp`, `odp`, `rtf`, `snb`, `spub`, `sdb`) as
+# `app.office.file_types` expands.
+
+use app.office.file_types.{FileType, file_types, file_ext, base_name, save_type, app_for_path}
+use app.ide.capabilities.{IdeCapability, ide_capability_new}
+use std.io_runtime.{file_exists, file_read}
+
+val OFFICE_PREVIEW_MAX_LINES: i64 = 16
+val OFFICE_PREVIEW_MAX_LINE_CHARS: i64 = 120
+
+pub struct OfficeIdeDocumentSummary:
+    path: text
+    file_name: text
+    extension: text
+    app_id: text
+    kind: text
+    exists: bool
+    is_binary_format: bool
+    byte_count: i64
+    line_count: i64
+    preview_lines: [text]
+    summary_line: text
+
+fn _office_escape_html(s: text) -> text:
+    s.replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace("\"", "&quot;")
+        .replace("'", "&#39;")
+
+fn _office_text_contains(items: [text], needle: text) -> bool:
+    var i = 0
+    while i < items.len():
+        if items[i] == needle:
+            return true
+        i = i + 1
+    false
+
+# Forward-compatible mapping for Office formats arriving after simple-office@119156d.
+fn _office_forward_format_app(ext: text) -> text:
+    match ext:
+        case "pdf": "word"
+        case "hwpx": "word"
+        case "hwp": "word"
+        case "rtf": "word"
+        case "odp": "slides"
+        case "snb": "notes"
+        case "spub": "publisher"
+        case "sdb": "database"
+        case _: ""
+
+fn _office_is_binary_extension(ext: text) -> bool:
+    match ext:
+        case "docx" | "odt" | "pdf" | "hwpx" | "hwp": true
+        case "xlsx" | "ods" | "swbk": true
+        case "pptx" | "odp": true
+        case "spub" | "sdb": true
+        case _: false
+
+# All Office document extensions recognized by the IDE (live `app.office.file_types`
+# plus forward-compatible extensions: pdf, hwpx, hwp, odp, rtf, snb, spub, sdb).
+pub fn office_ide_supported_extensions() -> [text]:
+    var exts: [text] = []
+    for ft in file_types():
+        if ft.opens and ft.ext != "" and not _office_text_contains(exts, ft.ext):
+            exts.push(ft.ext)
+    val extra = ["pdf", "hwpx", "hwp", "odp", "rtf", "snb", "spub", "sdb"]
+    for ext in extra:
+        if not _office_text_contains(exts, ext):
+            exts.push(ext)
+    exts
+
+# Resolve the owning Simple Office app id for `path` ("" if not an Office document).
+pub fn office_ide_app_for_path(path: text) -> text:
+    if path == "":
+        return ""
+    val from_office = app_for_path(path)
+    if from_office != "":
+        return from_office
+    _office_forward_format_app(save_type(path))
+
+pub fn office_ide_document_kind(app_id: text) -> text:
+    if app_id == "":
+        return ""
+    "office." + app_id
+
+pub fn office_ide_owner_module(app_id: text) -> text:
+    match app_id:
+        case "word": "app.office.word"
+        case "sheets": "app.office.sheets"
+        case "slides": "app.office.slides"
+        case "planner": "app.office.planner"
+        case "mail": "app.office.mail"
+        case "notes": "app.office.notes"
+        case "publisher": "app.office.publisher"
+        case "database": "app.office.database"
+        case _: "app.office"
+
+fn _office_clip_line(line: text) -> text:
+    val trimmed = line.trim_end()
+    if trimmed.len() <= OFFICE_PREVIEW_MAX_LINE_CHARS:
+        return trimmed
+    trimmed.slice(0, OFFICE_PREVIEW_MAX_LINE_CHARS - 3) + "..."
+
+# Produce a lightweight, crash-safe summary of an Office document without
+# eagerly loading heavy binary codecs or formula engines.
+pub fn office_ide_open_summary(path: text) -> OfficeIdeDocumentSummary:
+    val name = base_name(path)
+    val ext = save_type(path)
+    val app_id = office_ide_app_for_path(path)
+    val kind = office_ide_document_kind(app_id)
+    val is_bin = _office_is_binary_extension(ext)
+    val exists = path != "" and file_exists(path)
+    var byte_count: i64 = 0
+    var line_count: i64 = 0
+    var preview: [text] = []
+
+    if exists and not is_bin:
+        val raw = file_read(path)
+        byte_count = raw.byte_len()
+        if raw != "":
+            val lines = raw.split("\n")
+            line_count = lines.len()
+            var i: i64 = 0
+            while i < lines.len() and preview.len() < OFFICE_PREVIEW_MAX_LINES:
+                val clipped = _office_clip_line(lines[i])
+                if clipped != "":
+                    preview.push(clipped)
+                i = i + 1
+    elif exists and is_bin:
+        preview.push("Binary Office container (." + ext + ") handled by " + office_ide_owner_module(app_id))
+    else:
+        preview.push("New or unpersisted Office document (." + ext + ")")
+
+    val app_label = if app_id != "": app_id else: "unknown"
+    val state_label = if exists: "on disk" else: "new"
+    val summary_line = "office:" + app_label + " " + name + " (." + ext + ", " + state_label + ")"
+    OfficeIdeDocumentSummary(
+        path: path,
+        file_name: name,
+        extension: ext,
+        app_id: app_id,
+        kind: kind,
+        exists: exists,
+        is_binary_format: is_bin,
+        byte_count: byte_count,
+        line_count: line_count,
+        preview_lines: preview,
+        summary_line: summary_line
+    )
+
+# Render a safe, embeddable HTML preview fragment for an Office document path.
+pub fn office_ide_render_preview_html(path: text) -> text:
+    val summary = office_ide_open_summary(path)
+    val owner = office_ide_owner_module(summary.app_id)
+    var body = ""
+    var i = 0
+    while i < summary.preview_lines.len():
+        body = body + "<div class=\"office-preview-line\">" + _office_escape_html(summary.preview_lines[i]) + "</div>"
+        i = i + 1
+    if body == "":
+        body = "<div class=\"office-preview-empty\">No preview lines available</div>"
+    "<div class=\"office-ide-preview\" data-office-app=\"" + _office_escape_html(summary.app_id) +
+        "\" data-office-ext=\"" + _office_escape_html(summary.extension) +
+        "\" data-office-owner=\"" + _office_escape_html(owner) +
+        "\" data-office-path=\"" + _office_escape_html(summary.path) + "\">" +
+        "<div class=\"office-preview-header\">" +
+        "<span class=\"office-preview-title\">" + _office_escape_html(summary.file_name) + "</span>" +
+        "<span class=\"office-preview-badge\">" + _office_escape_html(summary.app_id) + " / ." + _office_escape_html(summary.extension) + "</span>" +
+        "</div>" +
+        "<div class=\"office-preview-meta\">" + _office_escape_html(summary.summary_line) + "</div>" +
+        "<div class=\"office-preview-body\">" + body + "</div>" +
+        "</div>"
+
+# Project supported Simple Office document families into IDE capability entries
+# using `app.office.file_types` plus forward-compatible Office app surfaces.
+pub fn office_ide_capability_entries() -> [IdeCapability]:
+    var word_exts: [text] = []
+    var sheets_exts: [text] = []
+    var slides_exts: [text] = []
+    var planner_exts: [text] = []
+    var mail_exts: [text] = []
+    for ft in file_types():
+        if not ft.opens:
+            continue
+        if ft.app == "word" and not _office_text_contains(word_exts, ft.ext):
+            word_exts.push(ft.ext)
+        elif ft.app == "sheets" and not _office_text_contains(sheets_exts, ft.ext):
+            sheets_exts.push(ft.ext)
+        elif ft.app == "slides" and not _office_text_contains(slides_exts, ft.ext):
+            slides_exts.push(ft.ext)
+        elif ft.app == "planner" and not _office_text_contains(planner_exts, ft.ext):
+            planner_exts.push(ft.ext)
+        elif ft.app == "mail" and not _office_text_contains(mail_exts, ft.ext):
+            mail_exts.push(ft.ext)
+    for ext in ["pdf", "hwpx", "hwp", "rtf"]:
+        if not _office_text_contains(word_exts, ext):
+            word_exts.push(ext)
+    if not _office_text_contains(slides_exts, "odp"):
+        slides_exts.push("odp")
+
+    [
+        ide_capability_new(
+            "office-word",
+            "Simple Office Word",
+            "office-app",
+            "app.office.word",
+            word_exts,
+            "office.word.open"
+        ),
+        ide_capability_new(
+            "office-sheets",
+            "Simple Office Sheets",
+            "office-app",
+            "app.office.sheets",
+            sheets_exts,
+            "office.sheets.open"
+        ),
+        ide_capability_new(
+            "office-slides",
+            "Simple Office Slides",
+            "office-app",
+            "app.office.slides",
+            slides_exts,
+            "office.slides.open"
+        ),
+        ide_capability_new(
+            "office-planner",
+            "Simple Office Planner",
+            "office-app",
+            "app.office.planner",
+            planner_exts,
+            "office.planner.open"
+        ),
+        ide_capability_new(
+            "office-mail",
+            "Simple Office Mail",
+            "office-app",
+            "app.office.mail",
+            mail_exts,
+            "office.mail.open"
+        ),
+        ide_capability_new(
+            "office-notes",
+            "Simple Office Notes",
+            "office-app",
+            "app.office.notes",
+            ["snb", "notebook", "notes"],
+            "office.notes.open"
+        ),
+        ide_capability_new(
+            "office-publisher",
+            "Simple Office Publisher",
+            "office-app",
+            "app.office.publisher",
+            ["spub", "publisher"],
+            "office.publisher.open"
+        ),
+        ide_capability_new(
+            "office-database",
+            "Simple Office Database",
+            "office-app",
+            "app.office.database",
+            ["sdb", "database", "table"],
+            "office.database.open"
+        )
+    ]
+
+export OfficeIdeDocumentSummary
+export office_ide_supported_extensions
+export office_ide_app_for_path
+export office_ide_document_kind
+export office_ide_owner_module
+export office_ide_open_summary
+export office_ide_render_preview_html
+export office_ide_capability_entries

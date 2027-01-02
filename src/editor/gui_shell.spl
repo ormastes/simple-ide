@@ -38,7 +38,7 @@ use nogc_sync_mut.ui.gui_renderer.{gui_ime_preedit_cp_range}
 use nogc_sync_mut.ui.studio_text_buffer.{StudioTextBuffer, stb_clamp, stb_cp_len, stb_normalize_newlines}
 use app.editor.ide_a2ui_shell_render.{
     ide_a2ui_resolve_view_id,
-    ide_a2ui_render_panel_html,
+    ide_a2ui_render_panel_html_cached,
     ide_a2ui_handle_gui_action,
     ide_a2ui_handle_gui_draft
 }
@@ -1468,7 +1468,7 @@ fn gui_shell_render_frame(state: GuiShellState, spatial_dock: bool = false) -> G
 fn gui_render_side_panel_html(state: GuiShellState, panel_id: text) -> text:
     val a2ui_view_id = ide_a2ui_resolve_view_id(panel_id)
     if state.ctrl.a2ui_host.has_surface(a2ui_view_id) or panel_id.starts_with("a2ui:"):
-        return ide_a2ui_render_panel_html(state.ctrl.a2ui_host, a2ui_view_id)
+        return ide_a2ui_render_panel_html_cached(state.ctrl.a2ui_host, state.ctrl.a2ui_html_cache, a2ui_view_id)
     var right_panel_html = ""
     val doc_frame = state.ctrl.session.active_document()
     if panel_id == "wiki-panel":

@@ -43,7 +43,7 @@ use app.editor.md_dispatch.*
 use std.editor.extensions.builtin.md_commands.{md_buffer_content}
 use app.editor.editor_extension_roots.*
 use app.editor.editor_controller_types.*
-use app.editor.ide_a2ui_shell_render.{ide_a2ui_poll_watcher_into_status}
+use app.editor.ide_a2ui_shell_render.{IdeA2uiHtmlCache, ide_a2ui_poll_watcher_into_status}
 use app.editor.diagram_viewport.{DiagramViewports}
 use app.editor.paint_viewport.{PaintViewports}
 
@@ -138,6 +138,7 @@ class EditorController:
     simple_lsp_state: SimpleLspState
     a2ui_host: IdeA2uiHost
     a2ui_watcher: IdeA2uiFileWatchCoordinator
+    a2ui_html_cache: IdeA2uiHtmlCache
     diagrams: DiagramViewports
     paints: PaintViewports
 
@@ -219,6 +220,7 @@ impl EditorController:
             simple_lsp_state: simple_lsp_state_new("."),
             a2ui_host: IdeA2uiHost.create(),
             a2ui_watcher: IdeA2uiFileWatchCoordinator.create(),
+            a2ui_html_cache: IdeA2uiHtmlCache.create(),
             diagrams: DiagramViewports.new(),
             paints: PaintViewports.new()
         )
@@ -2832,6 +2834,8 @@ impl EditorController:
     me _poll_file_watcher() -> EditorAction:
         val events = me.file_watcher.check_events()
         val doc_action = me._apply_file_watch_events(events)
+        if me.a2ui_watcher.bindings.len() == 0:
+            return doc_action
         val a2ui_res = ide_a2ui_poll_watcher_into_status(me.a2ui_watcher, me.a2ui_host, 0, false, time_now_monotonic_ms())
         if a2ui_res.0:
             me.status_msg = a2ui_res.1
@@ -2841,6 +2845,8 @@ impl EditorController:
     me _poll_file_watcher_after(elapsed_ms: i64) -> EditorAction:
         val events = me.file_watcher.check_events_debounced(elapsed_ms)
         val doc_action = me._apply_file_watch_events(events)
+        if me.a2ui_watcher.bindings.len() == 0:
+            return doc_action
         val a2ui_res = ide_a2ui_poll_watcher_into_status(me.a2ui_watcher, me.a2ui_host, elapsed_ms, true, time_now_monotonic_ms())
         if a2ui_res.0:
             me.status_msg = a2ui_res.1

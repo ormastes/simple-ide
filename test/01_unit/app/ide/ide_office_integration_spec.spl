@@ -1,0 +1,273 @@
+# Purpose and audience: executable specification evidence for the owning engineering team.
+# @req REQ-IDE-OFFICE-INTEGRATION
+#
+# Verifies clean IDE <-> Simple Office integration (zero owned office/ dirs):
+# - `app.ide.office_bridge` format routing (pinned + pdf/hwpx/hwp/odp/rtf/snb/spub/sdb),
+#   open summary, HTML preview, and capability entries
+# - `app.editor.office_viewport` custom-document ViewportLease lifecycle, dirty sync,
+#   HTML/TUI rendering, and non-interference with code/markdown files
+# - `app.ide.office_a2ui_views` default-deny AuthorityPolicy mounting, syncing, action
+#   routing, and deactivation cleanup for the 3 dockable Office A2UI panels
+# - `app.editor.ide_a2ui_shell_render.IdeA2uiHtmlCache` O(1) cache hit behavior
+#   (100 unchanged renders -> rebuilds == 1, hits == 99) and invalidation on revision bump
+
+use std.spec
+use std.spec.step
+use std.io_runtime.{file_write, file_delete}
+use std.common.ui.a2ui.types.{A2uiValue, A2uiObjectEntry}
+use std.editor.core.session.{EditSession}
+use std.editor.extensions.host.{ExtensionHost, extension_host_with_builtins}
+use std.editor.extensions.a2ui_bridge.{
+    extension_a2ui_can_mount,
+    extension_a2ui_route_action,
+    extension_a2ui_deactivate
+}
+use std.editor.a2ui.{IdeA2uiHost, IdeA2uiFileWatchCoordinator}
+use app.editor.ide_a2ui_shell_render.{
+    IdeA2uiHtmlCache,
+    ide_a2ui_render_panel_html_cached,
+    ide_a2ui_poll_watcher_into_status
+}
+use app.ide.office_bridge.{
+    office_ide_supported_extensions,
+    office_ide_app_for_path,
+    office_ide_open_summary,
+    office_ide_render_preview_html,
+    office_ide_capability_entries
+}
+use app.editor.office_viewport.{
+    OfficeViewportAction,
+    OfficeViewports,
+    office_document_path,
+    office_viewport_html,
+    office_viewport_tui_lines
+}
+use app.ide.office_a2ui_views.{
+    OFFICE_A2UI_EXTENSION_ID,
+    OFFICE_PANEL_PLANNER_BOARD,
+    OFFICE_PANEL_NOTES_EXPLORER,
+    OFFICE_PANEL_DOCUMENT_OUTLINE,
+    OFFICE_VIEW_PLANNER_BOARD,
+    OFFICE_VIEW_NOTES_EXPLORER,
+    OFFICE_VIEW_DOCUMENT_OUTLINE,
+    office_a2ui_register_extension,
+    office_a2ui_mount_all,
+    office_a2ui_sync_planner_tasks,
+    office_a2ui_sync_notes_pages,
+    office_a2ui_sync_document_outline,
+    office_a2ui_render_panel_cached
+}
+
+describe "IDE Office Bridge: format routing, preview HTML, and capability entries":
+
+    it "routes pinned simple-office and forward-compatible formats without crashing":
+        step("Check supported extensions include pinned and new Office formats")
+        val exts = office_ide_supported_extensions()
+        expect(exts.contains("docx")).to_equal(true)
+        expect(exts.contains("xlsx")).to_equal(true)
+        expect(exts.contains("pptx")).to_equal(true)
+        expect(exts.contains("odt")).to_equal(true)
+        expect(exts.contains("ods")).to_equal(true)
+        expect(exts.contains("splan")).to_equal(true)
+        expect(exts.contains("pdf")).to_equal(true)
+        expect(exts.contains("hwpx")).to_equal(true)
+        expect(exts.contains("hwp")).to_equal(true)
+        expect(exts.contains("odp")).to_equal(true)
+        expect(exts.contains("rtf")).to_equal(true)
+        expect(exts.contains("snb")).to_equal(true)
+        expect(exts.contains("spub")).to_equal(true)
+        expect(exts.contains("sdb")).to_equal(true)
+
+        step("Verify per-path Office app resolution")
+        expect(office_ide_app_for_path("docs/report.docx")).to_equal("word")
+        expect(office_ide_app_for_path("docs/budget.xlsx")).to_equal("sheets")
+        expect(office_ide_app_for_path("docs/deck.pptx")).to_equal("slides")
+        expect(office_ide_app_for_path("docs/manual.pdf")).to_equal("word")
+        expect(office_ide_app_for_path("docs/form.hwpx")).to_equal("word")
+        expect(office_ide_app_for_path("docs/legacy.hwp")).to_equal("word")
+        expect(office_ide_app_for_path("docs/slides.odp")).to_equal("slides")
+        expect(office_ide_app_for_path("docs/memo.rtf")).to_equal("word")
+        expect(office_ide_app_for_path("docs/book.snb")).to_equal("notes")
+        expect(office_ide_app_for_path("docs/flyer.spub")).to_equal("publisher")
+        expect(office_ide_app_for_path("docs/records.sdb")).to_equal("database")
+        expect(office_ide_app_for_path("src/main.spl")).to_equal("")
+        expect(office_ide_app_for_path("")).to_equal("")
+
+    it "builds safe open summaries, escaped HTML previews, and IDE capability entries":
+        step("Create a temporary Office planner file and inspect summary + preview HTML")
+        val plan_path = "/tmp/ide_office_bridge_test.splan"
+        expect(file_write(plan_path, "Sprint <1> & Release\n- Ship IDE bridge\n")).to_equal(true)
+        val summary = office_ide_open_summary(plan_path)
+        expect(summary.app_id).to_equal("planner")
+        expect(summary.extension).to_equal("splan")
+        expect(summary.exists).to_equal(true)
+        expect(summary.is_binary_format).to_equal(false)
+        expect(summary.line_count > 0).to_equal(true)
+
+        val html = office_ide_render_preview_html(plan_path)
+        expect(html).to_contain("class=\"office-ide-preview\"")
+        expect(html).to_contain("data-office-app=\"planner\"")
+        expect(html).to_contain("Sprint &lt;1&gt; &amp; Release")
+        val _del = file_delete(plan_path)
+
+        step("Verify capability entries point to app.office.* owners")
+        val caps = office_ide_capability_entries()
+        expect(caps.len() >= 7).to_equal(true)
+        var all_office_owned = true
+        for cap in caps:
+            if not cap.owner_module.starts_with("app.office."):
+                all_office_owned = false
+        expect(all_office_owned).to_equal(true)
+
+describe "OfficeViewports: custom-document routing, ViewportLease lifecycle, and rendering":
+
+    it "distinguishes structured Office paths from IDE code and markdown files":
+        expect(office_document_path("spec/report.docx")).to_equal(true)
+        expect(office_document_path("spec/budget.xlsx")).to_equal(true)
+        expect(office_document_path("spec/slides.odp")).to_equal(true)
+        expect(office_document_path("spec/paper.pdf")).to_equal(true)
+        expect(office_document_path("spec/korean.hwpx")).to_equal(true)
+        expect(office_document_path("spec/notes.snb")).to_equal(true)
+        expect(office_document_path("spec/layout.spub")).to_equal(true)
+        expect(office_document_path("spec/data.sdb")).to_equal(true)
+        expect(office_document_path("src/main.spl")).to_equal(false)
+        expect(office_document_path("README.md")).to_equal(false)
+        expect(office_document_path("notes.txt")).to_equal(false)
+        expect(office_document_path("page.html")).to_equal(false)
+        expect(office_document_path("art.spaint")).to_equal(false)
+        expect(office_document_path("")).to_equal(false)
+
+    it "manages ViewportLease, EditSession dirty sync, actions, and HTML/TUI rendering":
+        val host = extension_host_with_builtins()
+        var viewports = OfficeViewports.new()
+
+        step("Plain code document incurs zero Office viewport creation")
+        var session = EditSession.new()
+        val code_path = "/tmp/ide_office_vp_code.spl"
+        expect(file_write(code_path, "fn main(): 0\n")).to_equal(true)
+        session.open_file(code_path)
+        expect(viewports.sync(host, session).is_none()).to_equal(true)
+        expect(viewports.views.len()).to_equal(0)
+
+        step("Opening an Office document acquires a ViewportLease and marks custom_editor_id")
+        val doc_path = "/tmp/ide_office_vp_plan.splan"
+        expect(file_write(doc_path, "Roadmap Q1\nTask A\n")).to_equal(true)
+        session.open_file(doc_path)
+        val open_msg = viewports.sync(host, session)
+        expect(open_msg.is_some()).to_equal(true)
+        expect(viewports.views.len()).to_equal(1)
+        expect(session.active_document().custom_editor_id).to_equal("ide.office.viewport")
+
+        step("Mutating viewport updates dirty flag, revision, zoom, mode, and renders HTML + TUI")
+        val dirty_msg = viewports.act(host, session, OfficeViewportAction.SetDirty(dirty: true))
+        expect(dirty_msg).to_equal("office modified")
+        expect(session.active_buffer().dirty).to_equal(true)
+        expect(viewports.unsaved().is_some()).to_equal(true)
+
+        val zoom_msg = viewports.act(host, session, OfficeViewportAction.ZoomBy(delta_percent: 25))
+        expect(zoom_msg).to_equal("office zoom: 125%")
+        val mode_msg = viewports.act(host, session, OfficeViewportAction.ToggleMode)
+        expect(mode_msg).to_equal("office view mode: outline")
+
+        val active_view = viewports.active(session).unwrap()
+        val html = office_viewport_html(active_view)
+        expect(html).to_contain("class=\"office-viewport\"")
+        expect(html).to_contain("data-view-mode=\"outline\"")
+        expect(html).to_contain("data-zoom=\"125\"")
+        expect(html).to_contain("data-dirty=\"true\"")
+
+        val tui_lines = office_viewport_tui_lines(active_view, 48, 4)
+        expect(tui_lines.len() > 0).to_equal(true)
+        expect(tui_lines.len() <= 4).to_equal(true)
+        expect(tui_lines[0]).to_contain("OFFICE [planner]")
+        for tl in tui_lines:
+            expect(tl.len() <= 48).to_equal(true)
+
+        step("mark_saved clears dirty flag cleanly")
+        expect(viewports.mark_saved(session)).to_equal("saved")
+        expect(session.active_buffer().dirty).to_equal(false)
+        expect(viewports.unsaved().is_none()).to_equal(true)
+
+        val _d1 = file_delete(code_path)
+        val _d2 = file_delete(doc_path)
+
+describe "Office A2UI Workbench Views & IdeA2uiHtmlCache O(1) hit behavior":
+
+    it "enforces default-deny before activation, mounts all 3 panels, and hits IdeA2uiHtmlCache 99/100 times":
+        var ext_host = extension_host_with_builtins()
+        var a2ui_host = IdeA2uiHost.create()
+        var cache = IdeA2uiHtmlCache.create()
+
+        step("Verify zero-binding A2UI watcher fast path returns (false, \"\")")
+        var watcher = IdeA2uiFileWatchCoordinator.create()
+        val empty_poll = ide_a2ui_poll_watcher_into_status(watcher, a2ui_host, 0, false, 1000)
+        expect(empty_poll.0).to_equal(false)
+        expect(empty_poll.1).to_equal("")
+
+        step("Register Office A2UI extension (inactive by default) and verify default-deny mount refusal")
+        office_a2ui_register_extension(ext_host)
+        expect(extension_a2ui_can_mount(ext_host, OFFICE_A2UI_EXTENSION_ID, OFFICE_VIEW_PLANNER_BOARD)).to_equal(false)
+        expect(extension_a2ui_can_mount(ext_host, OFFICE_A2UI_EXTENSION_ID, OFFICE_VIEW_NOTES_EXPLORER)).to_equal(false)
+        expect(extension_a2ui_can_mount(ext_host, OFFICE_A2UI_EXTENSION_ID, OFFICE_VIEW_DOCUMENT_OUTLINE)).to_equal(false)
+        expect(office_a2ui_mount_all(ext_host, a2ui_host, "alice", "office_a2ui_secret_2027", 1000).is_err()).to_equal(true)
+
+        step("Activate extension and mount all 3 dockable Office A2UI views")
+        expect(ext_host.activate(OFFICE_A2UI_EXTENSION_ID)).to_equal(true)
+        expect(extension_a2ui_can_mount(ext_host, OFFICE_A2UI_EXTENSION_ID, OFFICE_VIEW_PLANNER_BOARD)).to_equal(true)
+        val mounted = office_a2ui_mount_all(ext_host, a2ui_host, "alice", "office_a2ui_secret_2027", 1001)
+        expect(mounted.is_ok()).to_equal(true)
+        expect(a2ui_host.surface_ids().len()).to_equal(3)
+
+        step("Sync live data into Planner Board, Notes Explorer, and Document Outline")
+        expect(office_a2ui_sync_planner_tasks(a2ui_host, "Release Board", ["Wire A2UI cache", "Verify CI"], "task_0").is_ok()).to_equal(true)
+        expect(office_a2ui_sync_notes_pages(a2ui_host, "Engineering", ["Architecture", "Benchmarks"], "page_0").is_ok()).to_equal(true)
+        expect(office_a2ui_sync_document_outline(a2ui_host, "docs/spec.docx", ["Introduction", "API Contract"], "h_0").is_ok()).to_equal(true)
+
+        step("Render Planner Board 100 times with unchanged revisions -> rebuilds == 1, hits == 99")
+        var last_html = ""
+        var i: i64 = 0
+        while i < 100:
+            last_html = office_a2ui_render_panel_cached(a2ui_host, cache, OFFICE_PANEL_PLANNER_BOARD)
+            i = i + 1
+        expect(cache.rebuilds).to_equal(1)
+        expect(cache.hits).to_equal(99)
+        expect(last_html).to_contain("Office Planner Board")
+        expect(last_html).to_contain("Wire A2UI cache")
+
+        step("Data revision bump invalidates cache cleanly and rebuilds once")
+        expect(a2ui_host.publish_surface_view_data(
+            OFFICE_VIEW_PLANNER_BOARD,
+            "/view/status/summary",
+            A2uiValue.Text(value: "Release Board Updated")
+        ).is_ok()).to_equal(true)
+        val updated_html = ide_a2ui_render_panel_html_cached(a2ui_host, cache, OFFICE_PANEL_PLANNER_BOARD)
+        expect(cache.rebuilds).to_equal(2)
+        expect(cache.hits).to_equal(99)
+        expect(updated_html).to_contain("Release Board Updated")
+
+        step("Render Notes Explorer and Document Outline and dispatch actions")
+        val notes_html = office_a2ui_render_panel_cached(a2ui_host, cache, OFFICE_PANEL_NOTES_EXPLORER)
+        expect(notes_html).to_contain("Office Notes Explorer")
+        expect(notes_html).to_contain("Architecture")
+
+        val outline_html = office_a2ui_render_panel_cached(a2ui_host, cache, OFFICE_PANEL_DOCUMENT_OUTLINE)
+        expect(outline_html).to_contain("Office Document Outline")
+        expect(outline_html).to_contain("Introduction")
+
+        val act_res = extension_a2ui_route_action(
+            ext_host,
+            a2ui_host,
+            OFFICE_VIEW_PLANNER_BOARD,
+            "office_planner.select",
+            [A2uiObjectEntry(key: "key", value: A2uiValue.Text(value: "task_0"))],
+            1010
+        )
+        expect(act_res.is_ok()).to_equal(true)
+        match act_res:
+            case Ok(msg): expect(msg).to_equal("office_planner.select:task_0")
+            case Err(_): expect(false).to_equal(true)
+
+        step("Deactivate extension and verify zero leftovers")
+        expect(extension_a2ui_deactivate(ext_host, a2ui_host, OFFICE_A2UI_EXTENSION_ID)).to_equal(3)
+        expect(a2ui_host.surface_ids().len()).to_equal(0)
+        expect(ext_host.extension_leftover_count(OFFICE_A2UI_EXTENSION_ID)).to_equal(0)

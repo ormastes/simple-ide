@@ -29,7 +29,7 @@ use app.editor.gui_shell.{GuiShellState, DragState, MouseCoords, gui_shell_dock_
 use app.editor.ide_gui_frame.{IdeGuiFrame, ide_render_gui_frame}
 use std.editor.services.sdn_graph_edit.{sdn_session_export_svg}
 use app.editor.paint_viewport.{paint_html}
-use app.editor.ide_a2ui_shell_render.{ide_a2ui_resolve_view_id, ide_a2ui_render_panel_html}
+use app.editor.ide_a2ui_shell_render.{ide_a2ui_resolve_view_id, ide_a2ui_render_panel_html_cached}
 
 
 fn gui_shell_render_frame(state: GuiShellState, spatial_dock: bool = false) -> GuiFrame:
@@ -110,7 +110,7 @@ fn gui_shell_render_frame(state: GuiShellState, spatial_dock: bool = false) -> G
 fn gui_render_side_panel_html(state: GuiShellState, panel_id: text) -> text:
     val a2ui_view_id = ide_a2ui_resolve_view_id(panel_id)
     if state.ctrl.a2ui_host.has_surface(a2ui_view_id) or panel_id.starts_with("a2ui:"):
-        return ide_a2ui_render_panel_html(state.ctrl.a2ui_host, a2ui_view_id)
+        return ide_a2ui_render_panel_html_cached(state.ctrl.a2ui_host, state.ctrl.a2ui_html_cache, a2ui_view_id)
     var right_panel_html = ""
     val doc_frame = state.ctrl.session.active_document()
     if panel_id == "wiki-panel":

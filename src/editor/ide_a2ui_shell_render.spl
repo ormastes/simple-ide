@@ -42,35 +42,173 @@ fn _push_bounded_line(lines: [text], line: text, max_width: i64, max_lines: i64)
     out.push(_fit_tui_line(trimmed, max_width))
     out
 
+val MAX_A2UI_HTML_CACHE_ENTRIES: i64 = 64
+
+pub struct IdeA2uiHtmlCacheEntry:
+    view_id: text
+    extension_id: text
+    principal_id: text
+    surface_generation: i64
+    composition_revision: i64
+    data_revision: i64
+    draft_revision: i64
+    code_generation: i64
+    active_variant: text
+    component_count: i64
+    screen_hash: text
+    html: text
+
+# Revision-keyed HTML fragment cache for mounted IDE A2UI dock panels.
+# Keyed by (view_id, surface_generation, composition_revision, data_revision)
+# plus draft/code/variant/component/screen-hash guards so unchanged repaints
+# return cached HTML in O(1) without rebuilding HTML fragments.
+pub class IdeA2uiHtmlCache:
+    entries: [IdeA2uiHtmlCacheEntry]
+    last_index: i64
+    hits: i64
+    rebuilds: i64
+
+    static fn create() -> IdeA2uiHtmlCache:
+        IdeA2uiHtmlCache(entries: [], last_index: -1, hits: 0, rebuilds: 0)
+
+    fn _find_entry_index(self, view_id: text) -> i64:
+        if self.last_index >= 0 and self.last_index < self.entries.len():
+            if self.entries[self.last_index].view_id == view_id:
+                return self.last_index
+        var i = 0
+        while i < self.entries.len():
+            if self.entries[i].view_id == view_id:
+                return i
+            i = i + 1
+        -1
+
+    me invalidate(view_id: text):
+        val resolved = ide_a2ui_resolve_view_id(view_id)
+        val idx = self._find_entry_index(resolved)
+        if idx < 0:
+            return
+        var kept: [IdeA2uiHtmlCacheEntry] = []
+        var i = 0
+        while i < self.entries.len():
+            if i != idx:
+                kept.push(self.entries[i])
+            i = i + 1
+        self.entries = kept
+        self.last_index = -1
+
+    me clear():
+        self.entries = []
+        self.last_index = -1
+
+    me render_panel_html(host: IdeA2uiHost, view_id: text) -> text:
+        val resolved = ide_a2ui_resolve_view_id(view_id)
+        val mount_idx = _ide_a2ui_find_mount_index(host, resolved)
+        if mount_idx < 0:
+            self.invalidate(resolved)
+            return "<div class=\"a2ui-dock-pane a2ui-dock-missing\" data-a2ui-view=\"" +
+                _esc_html_attr(resolved) + "\" data-event=\"a2ui-action\">A2UI surface unavailable: " +
+                _esc_html_attr(resolved) + "</div>"
+        val mount = host.mounts[mount_idx]
+        val ext_id = mount.extension_id
+        match host.surface_registry.get_surface(ext_id, resolved):
+            case None:
+                self.invalidate(resolved)
+                "<div class=\"a2ui-dock-pane a2ui-dock-missing\" data-a2ui-view=\"" +
+                    _esc_html_attr(resolved) + "\" data-event=\"a2ui-action\">A2UI surface missing: " +
+                    _esc_html_attr(resolved) + "</div>"
+            case Some(surf):
+                val sgen = mount.runtime.revisions.surface_generation
+                val comp_rev = mount.runtime.revisions.composition_revision
+                val data_rev = mount.runtime.revisions.data_revision
+                val draft_rev = mount.runtime.revisions.draft_revision
+                val code_gen = mount.runtime.revisions.code_generation
+                val variant = mount.active_variant_label
+                val comp_count = surf.components.len()
+                val screen_hash = mount.last_screen_hash
+                val cached_idx = self._find_entry_index(resolved)
+                if cached_idx >= 0:
+                    val entry = self.entries[cached_idx]
+                    if entry.extension_id == ext_id and
+                            entry.principal_id == mount.principal_id and
+                            entry.surface_generation == sgen and
+                            entry.composition_revision == comp_rev and
+                            entry.data_revision == data_rev and
+                            entry.draft_revision == draft_rev and
+                            entry.code_generation == code_gen and
+                            entry.active_variant == variant and
+                            entry.component_count == comp_count and
+                            entry.screen_hash == screen_hash:
+                        self.last_index = cached_idx
+                        self.hits = self.hits + 1
+                        return entry.html
+                val fragment = a2ui_surface_to_html_fragment(surf)
+                val html = "<div class=\"a2ui-dock-pane\" data-a2ui-view=\"" + _esc_html_attr(resolved) +
+                    "\" data-event=\"a2ui-action\" data-code-gen=\"" + code_gen.to_text() +
+                    "\" data-comp-rev=\"" + comp_rev.to_text() +
+                    "\" data-variant=\"" + _esc_html_attr(variant) + "\">" +
+                    fragment + "</div>"
+                val next_entry = IdeA2uiHtmlCacheEntry(
+                    view_id: resolved,
+                    extension_id: ext_id,
+                    principal_id: mount.principal_id,
+                    surface_generation: sgen,
+                    composition_revision: comp_rev,
+                    data_revision: data_rev,
+                    draft_revision: draft_rev,
+                    code_generation: code_gen,
+                    active_variant: variant,
+                    component_count: comp_count,
+                    screen_hash: screen_hash,
+                    html: html
+                )
+                if cached_idx >= 0:
+                    self.entries[cached_idx] = next_entry
+                    self.last_index = cached_idx
+                else:
+                    if self.entries.len() >= MAX_A2UI_HTML_CACHE_ENTRIES:
+                        self.entries = self.entries.slice(1, self.entries.len())
+                    self.entries.push(next_entry)
+                    self.last_index = self.entries.len() - 1
+                self.rebuilds = self.rebuilds + 1
+                html
+
+var _ide_a2ui_default_html_cache: IdeA2uiHtmlCache? = None
+
+fn _ide_a2ui_find_mount_index(host: IdeA2uiHost, view_id: text) -> i64:
+    var i = 0
+    while i < host.mounts.len():
+        if host.mounts[i].view_id == view_id:
+            return i
+        i = i + 1
+    -1
+
+pub fn ide_a2ui_default_html_cache() -> IdeA2uiHtmlCache:
+    if val existing = _ide_a2ui_default_html_cache:
+        return existing
+    val created = IdeA2uiHtmlCache.create()
+    _ide_a2ui_default_html_cache = Some(created)
+    created
+
+pub fn ide_a2ui_reset_default_html_cache():
+    _ide_a2ui_default_html_cache = None
+
 # Normalize `"a2ui:<view_id>"` or `"<view_id>"` dock panel IDs to the underlying surface ID.
 pub fn ide_a2ui_resolve_view_id(panel_id: text) -> text:
     if panel_id.starts_with("a2ui:"):
         return panel_id.slice(5, panel_id.byte_len())
     panel_id
 
-# Render a mounted A2UI view as an embeddable dock-pane HTML wrapper.
+# Render a mounted A2UI view using an explicit revision-keyed `IdeA2uiHtmlCache`.
+pub fn ide_a2ui_render_panel_html_cached(
+    host: IdeA2uiHost,
+    cache: IdeA2uiHtmlCache,
+    view_id: text
+) -> text:
+    cache.render_panel_html(host, view_id)
+
+# Render a mounted A2UI view as an embeddable dock-pane HTML wrapper (O(1) on unchanged frames).
 pub fn ide_a2ui_render_panel_html(host: IdeA2uiHost, view_id: text) -> text:
-    val resolved = ide_a2ui_resolve_view_id(view_id)
-    val ext_id = host.surface_extension_id(resolved)
-    if ext_id == "":
-        return "<div class=\"a2ui-dock-pane a2ui-dock-missing\" data-a2ui-view=\"" +
-            _esc_html_attr(resolved) + "\" data-event=\"a2ui-action\">A2UI surface unavailable: " +
-            _esc_html_attr(resolved) + "</div>"
-    match host.surface_registry.get_surface(ext_id, resolved):
-        case None:
-            "<div class=\"a2ui-dock-pane a2ui-dock-missing\" data-a2ui-view=\"" +
-                _esc_html_attr(resolved) + "\" data-event=\"a2ui-action\">A2UI surface missing: " +
-                _esc_html_attr(resolved) + "</div>"
-        case Some(surf):
-            val fragment = a2ui_surface_to_html_fragment(surf)
-            val code_gen = host.surface_code_generation(resolved)
-            val comp_rev = host.surface_composition_revision(resolved)
-            val variant = host.surface_active_variant(resolved)
-            "<div class=\"a2ui-dock-pane\" data-a2ui-view=\"" + _esc_html_attr(resolved) +
-                "\" data-event=\"a2ui-action\" data-code-gen=\"" + code_gen.to_text() +
-                "\" data-comp-rev=\"" + comp_rev.to_text() +
-                "\" data-variant=\"" + _esc_html_attr(variant) + "\">" +
-                fragment + "</div>"
+    ide_a2ui_default_html_cache().render_panel_html(host, view_id)
 
 fn _collect_button_label(node: WidgetNode, depth: i64) -> text:
     if depth > 8:
@@ -276,6 +414,8 @@ pub fn ide_a2ui_poll_watcher_into_status(
     debounced: bool,
     now_ms: i64
 ) -> (bool, text):
+    if watcher.bindings.len() == 0:
+        return (false, "")
     val diags = if debounced:
         watcher.poll_and_reload_debounced(host, elapsed_ms, now_ms)
     else:
@@ -361,7 +501,10 @@ pub fn ide_a2ui_execute_command(
         return (true, "a2ui view: " + bare_view)
     (false, "a2ui unknown subcommand: " + trimmed)
 
+export IdeA2uiHtmlCacheEntry, IdeA2uiHtmlCache
+export ide_a2ui_default_html_cache, ide_a2ui_reset_default_html_cache
 export ide_a2ui_resolve_view_id
+export ide_a2ui_render_panel_html_cached
 export ide_a2ui_render_panel_html
 export ide_a2ui_render_panel_tui_lines
 export ide_a2ui_parse_action_args
