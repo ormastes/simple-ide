@@ -10,7 +10,7 @@ use common.rich_text.attributed_text.{RichDocument}
 use app.office.odt_text.{odf_text_document}
 use app.office.sheets.spreadsheet.{Sheet}
 use app.office.sheets.cell.{Cell, CellValue, CellRef, cell_display_text, cell_ref_to_string, parse_cell_ref}
-use app.office.sheets.cell_format.{FormatSpec, SheetFormats, formats_get}
+use app.office.sheets.cell_format.{FormatSpec, SheetFormats}
 
 fn _xml_escape(s: text) -> text:
     var r = s
@@ -53,47 +53,13 @@ fn _fods_num_str(value: f64) -> text:
         return "{i}"
     "{value}"
 
-fn _cell_to_odf(sheet: Sheet, ref_str: text) -> text:
-    val cell = sheet.get_cell(ref_str)
-    val display = _xml_escape(cell_display_text(cell))
-    match cell.value:
-        CellValue.NumberVal(value):
-            val num_val = _fods_num_str(value)
-            return "<table:table-cell office:value-type=\"float\" office:value=\"{num_val}\"><text:p>{display}</text:p></table:table-cell>"
-        CellValue.FormulaVal(expr, cached_display):
-            val formula = _xml_escape("of:={expr}")
-            return "<table:table-cell table:formula=\"{formula}\"><text:p>{display}</text:p></table:table-cell>"
-        CellValue.BoolVal(value):
-            val b = if value: "true" else: "false"
-            return "<table:table-cell office:value-type=\"boolean\" office:boolean-value=\"{b}\"><text:p>{display}</text:p></table:table-cell>"
-        CellValue.Empty:
-            return "<table:table-cell/>"
-        _:
-            return "<table:table-cell office:value-type=\"string\"><text:p>{display}</text:p></table:table-cell>"
-
 fn sheet_to_fods(sheet: Sheet) -> text:
-    """Serialize a Sheet's used range as a flat ODF spreadsheet (.fods) that
-    LibreOffice Calc opens directly — numbers typed, formulas preserved."""
-    val range_str = sheet.used_range()
-    val parts = range_str.split(":")
-    val start = parse_cell_ref(parts[0])
-    val end_ref = parse_cell_ref(parts[1])
-    var rows = ""
-    if start.is_some() and end_ref.is_some():
-        var r = start.row
-        while r <= end_ref.row:
-            var row_xml = ""
-            var c = start.col
-            while c <= end_ref.col:
-                val ref_str = cell_ref_to_string(CellRef(col: c, row: r))
-                row_xml = "{row_xml}{_cell_to_odf(sheet, ref_str)}"
-                c = c + 1
-            rows = "{rows}<table:table-row>{row_xml}</table:table-row>"
-            r = r + 1
-    val name = _xml_escape(sheet.name)
+    """Serialize a sparse sheet without declaring styles or extra namespaces."""
+    val no_styles: Dict<text, text> = {}
+    val table_xml = _odf_table(sheet, no_styles)
     var out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
     out = "{out}<office:document {_ODF_NS} office:mimetype=\"application/vnd.oasis.opendocument.spreadsheet\">"
-    out = "{out}<office:body><office:spreadsheet><table:table table:name=\"{name}\">{rows}</table:table></office:spreadsheet></office:body></office:document>"
+    out = "{out}<office:body><office:spreadsheet>{table_xml}</office:spreadsheet></office:body></office:document>"
     out
 
 # =========================================================================
@@ -164,10 +130,10 @@ fn _odf_cell_style(spec: FormatSpec, style_name: text, data_style_name: text) ->
     var out = "<style:style style:family=\"table-cell\" style:name=\"{style_name}\"{data_ref}>"
     if spec.bold or spec.fg != "":
         val weight = if spec.bold: " fo:font-weight=\"bold\"" else: ""
-        val color = if spec.fg != "": " fo:color=\"{spec.fg}\"" else: ""
+        val color = if spec.fg != "": " fo:color=\"{_xml_escape(spec.fg)}\"" else: ""
         out = "{out}<style:text-properties{weight}{color}/>"
     if spec.bg != "":
-        out = "{out}<style:table-cell-properties fo:background-color=\"{spec.bg}\"/>"
+        out = "{out}<style:table-cell-properties fo:background-color=\"{_xml_escape(spec.bg)}\"/>"
     "{out}</style:style>"
 
 fn _cell_to_odf_styled(sheet: Sheet, ref_str: text, style_name: text) -> text:
@@ -193,69 +159,84 @@ fn _cell_to_odf_styled(sheet: Sheet, ref_str: text, style_name: text) -> text:
         _:
             return "<table:table-cell{style_attr} office:value-type=\"string\"><text:p>{display}</text:p></table:table-cell>"
 
-fn sheet_to_fods_formatted(sheet: Sheet, formats: SheetFormats) -> text:
-    """Serialize a Sheet as a flat ODF spreadsheet (.fods) carrying the cell
-    formatting from `formats`: one table-cell automatic style per distinct
-    FormatSpec (bold / fo:color / fo:background-color) plus ODF data styles
-    for the supported number formats, referenced via table:style-name.
-    With an empty SheetFormats the cell content matches sheet_to_fods."""
-    # Distinct non-default specs, in first-seen order. Style ceN pairs with
-    # data style nfN (nfN emitted only when the num_fmt is supported).
-    var style_keys: [text] = []
-    var style_specs: [FormatSpec] = []
-    var fi = 0
-    while fi < formats.keys.len():
-        val spec = formats.specs[fi]
-        if not _fmt_spec_is_default(spec):
-            val key = _fmt_spec_key(spec)
-            var seen = false
-            var si = 0
-            while si < style_keys.len():
-                if style_keys[si] == key:
-                    seen = true
-                si = si + 1
-            if not seen:
-                style_keys.push(key)
-                style_specs.push(spec)
-        fi = fi + 1
-    var styles_xml = ""
-    var di = 0
-    while di < style_specs.len():
-        val spec = style_specs[di]
-        val n = di + 1
-        val data_style = _odf_data_style(spec.num_fmt, "nf{n}")
-        val data_name = if data_style != "": "nf{n}" else: ""
-        val cell_style = _odf_cell_style(spec, "ce{n}", data_name)
-        styles_xml = "{styles_xml}{data_style}{cell_style}"
-        di = di + 1
-    val range_str = sheet.used_range()
-    val parts = range_str.split(":")
-    val start = parse_cell_ref(parts[0])
-    val end_ref = parse_cell_ref(parts[1])
-    var rows = ""
-    if start.is_some() and end_ref.is_some():
-        var r = start.row
-        while r <= end_ref.row:
-            var row_xml = ""
-            var c = start.col
-            while c <= end_ref.col:
-                val ref_str = cell_ref_to_string(CellRef(col: c, row: r))
-                val spec = formats_get(formats, ref_str)
-                var style_name = ""
+fn _odf_table(sheet: Sheet, cell_styles: Dict<text, text>) -> text:
+    """Sort the union of populated and formatted addresses in row-major order.
+    Empty spans cost one repeat tag, including gaps before the first cell."""
+    # CellRef coordinates are nonnegative i32 values. Reserve 31 bits for the column.
+    val stride: i64 = 2147483648
+    var positions: [i64] = []
+    val addresses: [text] = sheet.cells.keys() + cell_styles.keys()
+    for address in addresses:
+        val pos = parse_cell_ref(address)
+        if pos.is_some():
+            positions.push(pos.row.to_i64() * stride + pos.col.to_i64())
+    var parts: [text] = []
+    var row: i64 = -1
+    var next_col: i64 = 0
+    for position in positions.sort():
+        val r = position / stride
+        val c = position % stride
+        if r != row:
+            if row >= 0:
+                parts.push("</table:table-row>")
+            val gap = r - row - 1
+            if gap > 0:
+                parts.push("<table:table-row table:number-rows-repeated=\"{gap}\"><table:table-cell/></table:table-row>")
+            parts.push("<table:table-row>")
+            row = r
+            next_col = 0
+        # A populated cell with a style occurs in both key lists.
+        if c < next_col:
+            continue
+        if c > next_col:
+            val blanks = c - next_col
+            parts.push("<table:table-cell table:number-columns-repeated=\"{blanks}\"/>")
+        val ref_str = cell_ref_to_string(CellRef(col: c.to_i32(), row: r.to_i32()))
+        val style_name = if cell_styles.contains_key(ref_str): cell_styles[ref_str] else: ""
+        parts.push(_cell_to_odf_styled(sheet, ref_str, style_name))
+        next_col = c + 1
+    if row >= 0:
+        parts.push("</table:table-row>")
+    else:
+        parts.push("<table:table-row><table:table-cell/></table:table-row>")
+    val name = _xml_escape(sheet.name)
+    val rows = parts.join("")
+    "<table:table table:name=\"{name}\">{rows}</table:table>"
+
+pub fn sheet_to_fods_formatted(sheet: Sheet, formats: SheetFormats) -> text:
+    """Serialize one sheet using the workbook's automatic style conventions."""
+    workbook_to_fods_formatted([sheet], [formats])
+
+pub fn workbook_to_fods_formatted(sheets: [Sheet], formats: [SheetFormats]) -> text:
+    """Serialize sheets in workbook order. A style has one name across all
+    tables, and each table has its own mapping from addresses to those names."""
+    var names: Dict<text, text> = {}
+    var styles: [text] = []
+    var tables: [text] = []
+    var i = 0
+    while i < sheets.len():
+        var cell_styles: Dict<text, text> = {}
+        if i < formats.len():
+            val fmt = formats[i]
+            var j = 0
+            while j < fmt.keys.len():
+                val spec = fmt.specs[j]
                 if not _fmt_spec_is_default(spec):
                     val key = _fmt_spec_key(spec)
-                    var si = 0
-                    while si < style_keys.len():
-                        if style_keys[si] == key:
-                            style_name = "ce{si + 1}"
-                        si = si + 1
-                row_xml = "{row_xml}{_cell_to_odf_styled(sheet, ref_str, style_name)}"
-                c = c + 1
-            rows = "{rows}<table:table-row>{row_xml}</table:table-row>"
-            r = r + 1
-    val name = _xml_escape(sheet.name)
+                    if not names.contains_key(key):
+                        val n = styles.len() + 1
+                        val data_style = _odf_data_style(spec.num_fmt, "nf{n}")
+                        val data_name = if data_style != "": "nf{n}" else: ""
+                        names[key] = "ce{n}"
+                        styles.push(data_style + _odf_cell_style(spec, "ce{n}", data_name))
+                    cell_styles[fmt.keys[j]] = names[key]
+                j = j + 1
+        tables.push(_odf_table(sheets[i], cell_styles))
+        i = i + 1
+    val styles_xml = styles.join("")
+    val tables_xml = tables.join("")
     var out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
     out = "{out}<office:document {_ODF_NS_FMT} office:mimetype=\"application/vnd.oasis.opendocument.spreadsheet\">"
     out = "{out}<office:automatic-styles>{styles_xml}</office:automatic-styles>"
-    out = "{out}<office:body><office:spreadsheet><table:table table:name=\"{name}\">{rows}</table:table></office:spreadsheet></office:body></office:document>"
+    out = "{out}<office:body><office:spreadsheet>{tables_xml}</office:spreadsheet></office:body></office:document>"
     out
